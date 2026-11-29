@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Restrict the composer's Effort list to the selected model's declared reasoning efforts (plus the native `auto`/`off` values) instead of offering every level the harness knows about.
 - List every account-catalog model in the conversation composer's model picker instead of only the values the running harness reports, prefer the account default over a stale native `auto` value, publish all harness-compatible catalog models through the workspace model gateway, and let Settings offer any catalog model as the account default.
 - Answer `POST /api/workspaces` as soon as the workspace record exists and run runtime registration plus defaults, Skills, MCP, and Tool synchronization in the background, so the new workspace appears in the list immediately instead of freezing the create form until provisioning ends.
 - Restore the executable mode on the `acp-agent`, `codex-app-server`, and `omp-config` test fixtures so the runner and harness-settings suites can spawn them.

@@ -1728,6 +1728,26 @@ export function Conversation({
     ({ id }) =>
       id === selectedModelId || selectedModelId?.endsWith(`/${id}`) === true,
   );
+
+  const currentEffort = snapshot?.configOptions.find(
+    (option) => option.type === "select" && option.category === "thought_level",
+  );
+  const allowedEfforts = !selectedModel
+    ? null
+    : new Set(
+        selectedModel.reasoning
+          ? ["auto", "off", ...selectedModel.efforts]
+          : ["off"],
+      );
+  const thoughtLevelOptions =
+    currentEffort?.type !== "select"
+      ? []
+      : !allowedEfforts
+        ? currentEffort.options
+        : currentEffort.options.filter(
+            ({ value }) =>
+              value === currentEffort.currentValue || allowedEfforts.has(value),
+          );
   const acceptsImages =
     selectedModel?.imageInput ??
     (imageModels && currentModel?.type === "select"
@@ -2733,7 +2753,9 @@ export function Conversation({
                             >
                               {(option.category === "model"
                                 ? modelOptions
-                                : option.options
+                                : option.category === "thought_level"
+                                  ? thoughtLevelOptions
+                                  : option.options
                               ).map(({ value, name }) => (
                                 <option key={value} value={value}>
                                   {name}
