@@ -238,6 +238,24 @@ export async function registerPortal(
     return result.status === 204;
   }
 
+  async function provisionWorkspace(
+    actor: Actor,
+    id: string,
+    harness: HarnessId,
+  ): Promise<void> {
+    await skills.ensure(actor.id);
+    if (!(await registerWorkspace(actor, id)))
+      throw new Error("Workspace runtime could not be initialized.");
+    if (!(await syncWorkspaceSettings(actor, harness, id)))
+      throw new Error("Workspace defaults could not be initialized.");
+    if (!(await syncGlobalSkills(actor.id, id)))
+      throw new Error("Global Skills could not be installed.");
+    if (!(await syncGlobalMcps(actor.id, id)))
+      throw new Error("Global MCPs could not be installed.");
+    if (!(await syncGlobalTools(actor.id, id)))
+      throw new Error("Global Tools could not be installed.");
+  }
+
   async function syncGlobalSkills(
     accountId: string,
     workspaceId?: string,
@@ -699,26 +717,18 @@ export async function registerPortal(
       input.data.name,
       input.data.harness,
     );
-    await skills.ensure(actor.id);
-    if (!(await registerWorkspace(actor, workspace.id)))
-      return responseError(
-        reply,
-        502,
-        "Workspace runtime could not be initialized.",
-      );
-    if (!(await syncWorkspaceSettings(actor, input.data.harness, workspace.id)))
-      return responseError(
-        reply,
-        502,
-        "Workspace defaults could not be initialized.",
-      );
-    if (!(await syncGlobalSkills(actor.id, workspace.id)))
-      return responseError(reply, 502, "Global Skills could not be installed.");
-    if (!(await syncGlobalMcps(actor.id, workspace.id)))
-      return responseError(reply, 502, "Global MCPs could not be installed.");
-    if (!(await syncGlobalTools(actor.id, workspace.id)))
-      return responseError(reply, 502, "Global Tools could not be installed.");
-    return reply.code(201).send(publicWorkspace.parse(workspace));
+    const created = publicWorkspace.parse(workspace);
+    // Provisioning (runtime registration, defaults, global Skills/MCPs/Tools)
+    // starts here but is not awaited: the row exists, so the browser can list
+    // the workspace at once instead of freezing until the container settles.
+    void provisionWorkspace(actor, workspace.id, input.data.harness).catch(
+      (failure: unknown) =>
+        console.error(
+          `Workspace ${workspace.id} provisioning failed:`,
+          failure instanceof Error ? failure.message : failure,
+        ),
+    );
+    return reply.code(201).send(created);
   });
   app.post("/api/workspaces/:id/auto-stop", async (request, reply) => {
     const actor = authenticate(request, reply);

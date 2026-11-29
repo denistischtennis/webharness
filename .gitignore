@@ -8,6 +8,7 @@ test-results/
 .env.*
 !.env.example
 .live-env
+.admin-credentials
 .m*.tmp.mjs
 core.*
 

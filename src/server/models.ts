@@ -594,17 +594,10 @@ export class ModelAccounts {
     const requiredFormat = harnessRegistry[row.harness].modelApiFormat;
     const catalogs = await this.catalogs(row.account_id);
     const allowed = catalogs.models
-      .filter(
-        ({ providerId, apiFormat }) =>
-          apiFormat === requiredFormat &&
-          catalogs.providers.some(
-            ({ id, auth, connected: active }) =>
-              id === providerId && (auth === "none" || active),
-          ),
-      )
+      .filter(({ apiFormat }) => apiFormat === requiredFormat)
       .map(({ id }) => id);
     if (!allowed.length) {
-      throw new Error("No connected model supports this workspace harness.");
+      throw new Error("No model supports this workspace harness.");
     }
     const model = allowed.includes(row.model) ? row.model : allowed[0];
     if (!model)

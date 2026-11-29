@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- List every account-catalog model in the conversation composer's model picker instead of only the values the running harness reports, prefer the account default over a stale native `auto` value, publish all harness-compatible catalog models through the workspace model gateway, and let Settings offer any catalog model as the account default.
+- Answer `POST /api/workspaces` as soon as the workspace record exists and run runtime registration plus defaults, Skills, MCP, and Tool synchronization in the background, so the new workspace appears in the list immediately instead of freezing the create form until provisioning ends.
+- Restore the executable mode on the `acp-agent`, `codex-app-server`, and `omp-config` test fixtures so the runner and harness-settings suites can spawn them.
 - Add an account-global Skill ZIP library synchronized to every existing and future OMP, Codex, and Claude Code workspace; preload the reviewed `docx`, `pdf`, `pptx`, and `xlsx` sources as removable ZIP assets, support bounded drag-and-drop custom ZIPs, and keep workspace bundle/MCP controls separate.
 - Add account-global MCP ZIP packages with bounded upload, enablement, removal, and synchronization across existing and future workspaces; preload PubMed through the same package contract for OMP and Claude Code while keeping executable paths runner-derived.
 - Add account-global executable Tool ZIP packages with raw upload, download, enablement, removal, runner-controlled PATH links, optional setup, and synchronization across existing and future workspaces; seed x64 Linux IDA Pro 9.4 through the same durable account ZIP lifecycle.

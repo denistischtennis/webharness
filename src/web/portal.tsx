@@ -2388,20 +2388,13 @@ function SettingsPage({
                       <span className="sr-only">Default model</span>
                       <select name="model" defaultValue={account.model ?? ""}>
                         <option value="" disabled>
-                          Choose a connected model
+                          Choose a model
                         </option>
-                        {models
-                          .filter(({ providerId }) =>
-                            providers.some(
-                              ({ id, connected }) =>
-                                id === providerId && connected,
-                            ),
-                          )
-                          .map((model) => (
-                            <option key={model.id} value={model.id}>
-                              {model.name}
-                            </option>
-                          ))}
+                        {models.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
                       </select>
                     </label>
                     <button type="submit" className="primary" disabled={busy}>

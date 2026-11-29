@@ -49,7 +49,7 @@ import {
 } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { HarnessDescriptor } from "../shared/harness.ts";
+import { type HarnessDescriptor, harnessRegistry } from "../shared/harness.ts";
 import type { ModelCatalog, WorkspaceUsage } from "../shared/portal.ts";
 import {
   type PromptFileInput,
@@ -1697,8 +1697,33 @@ export function Conversation({
   const currentModel = snapshot?.configOptions.find(
     (option) => option.type === "select" && option.category === "model",
   );
+  const sessionModelOptions =
+    currentModel?.type === "select" ? currentModel.options : [];
+  const modelOptions = [
+    ...sessionModelOptions,
+    ...(models ?? [])
+      .filter(
+        (model) =>
+          model.apiFormat === harnessRegistry[harness.id].modelApiFormat,
+      )
+      .filter(
+        ({ id }) =>
+          !sessionModelOptions.some(
+            ({ value }) => value === id || value.endsWith(`/${id}`),
+          ),
+      )
+      .map(({ id, name }) => ({ value: id, name })),
+  ];
+  const desiredModelId =
+    accountModel ??
+    (currentModel?.type === "select" ? currentModel.currentValue : undefined);
   const selectedModelId =
-    currentModel?.type === "select" ? currentModel.currentValue : accountModel;
+    (desiredModelId &&
+      modelOptions.find(
+        ({ value }) =>
+          value === desiredModelId || value.endsWith(`/${desiredModelId}`),
+      )?.value) ??
+    (currentModel?.type === "select" ? currentModel.currentValue : undefined);
   const selectedModel = models?.find(
     ({ id }) =>
       id === selectedModelId || selectedModelId?.endsWith(`/${id}`) === true,
@@ -2693,7 +2718,11 @@ export function Conversation({
                                   ? "Effort"
                                   : option.name
                               }
-                              value={option.currentValue}
+                              value={
+                                option.category === "model"
+                                  ? (selectedModelId ?? option.currentValue)
+                                  : option.currentValue
+                              }
                               disabled={actionsDisabled || busy}
                               onChange={(event) =>
                                 void action("config", {
@@ -2702,7 +2731,10 @@ export function Conversation({
                                 })
                               }
                             >
-                              {option.options.map(({ value, name }) => (
+                              {(option.category === "model"
+                                ? modelOptions
+                                : option.options
+                              ).map(({ value, name }) => (
                                 <option key={value} value={value}>
                                   {name}
                                 </option>
@@ -2718,7 +2750,7 @@ export function Conversation({
                         {startOnSend && !connected
                           ? "Workspace starts automatically"
                           : currentModel?.type === "select"
-                            ? `${harness.agentName} · ${currentModel.options.find(({ value }) => value === currentModel.currentValue)?.name ?? currentModel.currentValue}`
+                            ? `${harness.agentName} · ${modelOptions.find(({ value }) => value === selectedModelId)?.name ?? selectedModelId ?? harness.protocol}`
                             : `${harness.agentName} · ${harness.protocol}`}
                       </span>
                     )}
