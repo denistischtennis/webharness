@@ -267,6 +267,7 @@ export class WorkspaceManager {
           `wh.account=${accountId}`,
         ],
         network,
+        shmMb: this.#config.shmMb,
         volumes: [
           `${volumeName(id)}:${containerPaths.home}`,
           `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,

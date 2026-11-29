@@ -49,6 +49,7 @@ else process.exitCode = 1;
       imageId: `sha256:${"0".repeat(64)}`,
       dockerBin: docker,
       network: { mode: "none" },
+      shmMb: 1024,
       idleStopMs: 0,
       harnesses: new Map(),
       accounts: new Map([

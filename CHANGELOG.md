@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ship Chromium in the workspace image behind launch wrappers that always pass `--no-sandbox --disable-dev-shm-usage` (workspace containers drop all capabilities, so the setuid/userns sandbox cannot work), export `CHROME_PATH`/`PUPPETEER_EXECUTABLE_PATH` for tooling, and size container `/dev/shm` through `WH_WORKSPACE_SHM_MB` (default 1024) instead of Docker's 64 MiB default.
 - Surface the **webharness** name everywhere it is shown: document title and `application-name`, PWA manifest `name`/`short_name`, the sidebar and sign-in wordmark (`<span>omp</span>web` → `<span>web</span>harness`), file-preview copy, and the theme stylesheet filename (`src/web/ompweb.css` → `src/web/webharness.css`).
 - Restrict the composer's Effort list to the selected model's declared reasoning efforts (plus the native `auto`/`off` values) instead of offering every level the harness knows about.
 - List every account-catalog model in the conversation composer's model picker instead of only the values the running harness reports, prefer the account default over a stale native `auto` value, publish all harness-compatible catalog models through the workspace model gateway, and let Settings offer any catalog model as the account default.

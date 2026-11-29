@@ -2,9 +2,10 @@ FROM node:24-bookworm-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-    ca-certificates git imagemagick libreoffice-calc libreoffice-impress libreoffice-writer \
-    make pandoc poppler-utils python3 python3-defusedxml python3-lxml python3-openpyxl \
-    python3-pandas python3-pip python3-pypdf python3-reportlab qpdf tesseract-ocr zip g++ \
+   ca-certificates chromium chromium-driver fonts-liberation fonts-noto-color-emoji git \
+   imagemagick libreoffice-calc libreoffice-impress libreoffice-writer \
+   make pandoc poppler-utils python3 python3-defusedxml python3-lxml python3-openpyxl \
+   python3-pandas python3-pip python3-pypdf python3-reportlab qpdf tesseract-ocr zip g++ \
  && rm -rf /var/lib/apt/lists/* \
  && npm install --global \
     bun@1.4.5 \
@@ -29,6 +30,11 @@ RUN apt-get update \
     python-pptx==1.0.2 \
     pytesseract==0.3.13
 
+RUN for name in chromium-browser chrome google-chrome google-chrome-stable; do \
+    printf '#!/bin/sh\n# Workspace containers drop all capabilities, so the Chromium setuid/userns\n# sandbox cannot work and the Docker 64 MiB /dev/shm default is too small:\n# always pass both flags.\nexec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage "$@"\n' > "/usr/local/bin/$name"; \
+    chmod 755 "/usr/local/bin/$name"; \
+  done
+
 WORKDIR /opt/workspace-harness
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN corepack pnpm install --frozen-lockfile --prod
@@ -44,6 +50,8 @@ RUN install -d -o node -g node /home/node/workspace /home/node/.omp \
  && install -d -m 0700 -o node -g node /home/node/.workspace-harness
 
 ENV HOME=/home/node \
+    CHROME_PATH=/usr/local/bin/chromium-browser \
+    PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium-browser \
     NODE_PATH=/usr/local/lib/node_modules \
     PATH=/home/node/.workspace-harness/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     WH_WORKSPACE=/home/node/workspace \

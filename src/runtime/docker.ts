@@ -194,6 +194,8 @@ export interface CreateContainerArgs {
   volumes: readonly string[];
   /** Fixed environment derived by the runtime; never supplied by clients. */
   environment?: Readonly<Record<string, string>>;
+  /** /dev/shm size in MiB; Docker's 64 MiB default is too small for Chromium. */
+  shmMb: number;
 }
 
 /** Fixed container configuration; nothing here comes from clients. */
@@ -215,6 +217,8 @@ export async function createContainer(
     "no-new-privileges=true",
     "--restart",
     "no",
+    "--shm-size",
+    `${args.shmMb}m`,
     "--network",
     args.network,
     ...args.volumes.flatMap((mount) => ["--volume", mount]),

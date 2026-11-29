@@ -32,7 +32,7 @@ The conversation toolbar opens a real PTY terminal in the workspace side panel. 
 
 - Linux or macOS with Unix-domain sockets.
 - Node.js 24 and pnpm 10.32.1. The examples use Corepack; replace `corepack pnpm` with `pnpm` if it is already installed at the pinned version.
-- The account workspace image pins `bun@1.4.5`, `@oh-my-pi/pi-coding-agent@19.2.1`, the official `@openai/codex@0.172.0` CLI, and `@anthropic-ai/claude-code@2.1.332`.
+- The account workspace image pins `bun@1.4.5`, `@oh-my-pi/pi-coding-agent@19.2.1`, the official `@openai/codex@0.172.0` CLI, `@anthropic-ai/claude-code@2.1.332`, and Debian `chromium` plus its driver and fonts. Workspace containers run as uid 1000 with `--cap-drop ALL`, so the Chromium setuid/userns sandbox cannot work: `/usr/local/bin/{chromium-browser,chrome,google-chrome,google-chrome-stable}` wrappers always add `--no-sandbox --disable-dev-shm-usage`, `CHROME_PATH` and `PUPPETEER_EXECUTABLE_PATH` point at them, and each container gets `--shm-size=${WH_WORKSPACE_SHM_MB:-1024}m` instead of Docker's 64 MiB default. Installing system packages at runtime needs root, so anything requiring native libraries belongs in the image, not in a workspace shell.
 
 ## Start local mode
 
@@ -91,6 +91,7 @@ export WH_GATEWAY_SECRET='replace-with-at-least-32-random-bytes'
 export WH_CREDENTIAL_KEY='different-at-least-32-byte-encryption-key'
 export WH_MODELS_FILE="$PWD/models.gateway.json"
 export WH_IDLE_STOP_MINUTES=30
+export WH_WORKSPACE_SHM_MB=1024
 corepack pnpm accounts:bootstrap admin
 ```
 

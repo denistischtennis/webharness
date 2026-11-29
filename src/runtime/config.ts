@@ -25,6 +25,8 @@ export interface RuntimeConfig {
   imageId: string;
   dockerBin: string;
   network: RuntimeNetwork;
+  /** /dev/shm size in MiB; Chromium needs more than the 64 MiB default. */
+  shmMb: number;
   idleStopMs: number;
   modelGatewayUrl?: string;
   modelGatewaySecret?: string;
@@ -80,11 +82,18 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
   );
   mkdirSync(configuredToolsRoot, { recursive: true, mode: 0o700 });
   const toolArchivesRoot = realpathSync(configuredToolsRoot);
+  const shmMb = z.coerce
+    .number()
+    .int()
+    .min(64)
+    .max(65_536)
+    .parse(env.WH_WORKSPACE_SHM_MB ?? "1024");
   return {
     socketPath,
     imageId: imageParse.data,
     dockerBin: env.WH_DOCKER_BIN || "docker",
     network,
+    shmMb,
     idleStopMs: idleMinutes * 60_000,
     modelGatewayUrl,
     modelGatewaySecret,
