@@ -109,7 +109,7 @@ function LocalWorkspace({ harness }: { harness: HarnessDescriptor }) {
       >
         <div className="brand">
           <span className="brand-wordmark">
-            <span>omp</span>web
+            <span>web</span>harness
           </span>
           <button
             type="button"

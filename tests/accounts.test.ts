@@ -127,8 +127,8 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   assert.match(manifest.headers.get("content-type") ?? "", /manifest\+json/);
   assert.deepEqual(await manifest.json(), {
     id: "/",
-    name: "Workspace Harness",
-    short_name: "ompweb",
+    name: "webharness",
+    short_name: "webharness",
     description: "Browser workspace for coding-agent sessions.",
     start_url: "/",
     scope: "/",

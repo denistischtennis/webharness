@@ -210,7 +210,7 @@ function AuthPanel({ onSuccess }: { onSuccess: () => void }) {
       <div className="auth-card">
         <div className="brand auth-brand">
           <span className="brand-wordmark">
-            <span>omp</span>web
+            <span>web</span>harness
           </span>
         </div>
         <div className="tabs" role="tablist" aria-label="Authentication">
@@ -673,7 +673,7 @@ function AccountHome({
       >
         <div className="brand">
           <span className="brand-wordmark">
-            <span>omp</span>web
+            <span>web</span>harness
           </span>
           <button
             type="button"

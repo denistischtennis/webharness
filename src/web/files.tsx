@@ -395,8 +395,8 @@ function FileViewer({
       <div className="file-viewer-content" ref={contentRef}>
         {file.truncated ? (
           <div className="file-viewer-state">
-            File too large for preview. ompweb limits text previews to 256 KB
-            and image or document previews to 10 MB.
+            File too large for preview. webharness limits text previews to 256
+            KB and image or document previews to 10 MB.
           </div>
         ) : previewError ? (
           <div className="file-viewer-state error">{previewError}</div>

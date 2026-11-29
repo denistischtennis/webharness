@@ -3,7 +3,7 @@ import "@fontsource-variable/jetbrains-mono";
 import { createRoot } from "react-dom/client";
 import { App } from "./app.tsx";
 import "./styles.css";
-import "./ompweb.css";
+import "./webharness.css";
 import "./files.css";
 import "./changes.css";
 

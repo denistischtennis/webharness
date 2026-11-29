@@ -12,7 +12,7 @@ import {
   workspaceDownloadInput,
 } from "../src/shared/session.ts";
 
-test("file previews use ompweb limits and presentation metadata", () => {
+test("file previews use webharness limits and presentation metadata", () => {
   assert.equal(textPreviewMaxBytes, 256 * 1024);
   assert.equal(imagePreviewMaxBytes, 10 * 1024 * 1024);
   assert.equal(documentPreviewMaxBytes, 10 * 1024 * 1024);

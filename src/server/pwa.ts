@@ -2,8 +2,8 @@ import type { FastifyReply } from "fastify";
 
 export const pwaManifest = {
   id: "/",
-  name: "Workspace Harness",
-  short_name: "ompweb",
+  name: "webharness",
+  short_name: "webharness",
   description: "Browser workspace for coding-agent sessions.",
   start_url: "/",
   scope: "/",
