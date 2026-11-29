@@ -1,0 +1,671 @@
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  scrypt,
+  timingSafeEqual,
+} from "node:crypto";
+import { lstat, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { stateDir } from "../shared/config.ts";
+import type {
+  HarnessId,
+  PublicAccount,
+  PublicWorkspace,
+} from "../shared/portal.ts";
+
+const inviteLifetime = 24 * 60 * 60 * 1000;
+export const sessionLifetime = 12 * 60 * 60 * 1000;
+const digest = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
+const token = () => randomBytes(32).toString("base64url");
+const fakeSalt = randomBytes(16).toString("hex");
+const legacyUsername = (identity: string, used: Set<string>): string => {
+  const stem =
+    identity
+      .split("@", 1)[0]
+      ?.toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^[^a-z0-9]+|[^a-z0-9._-]+$/g, "")
+      .slice(0, 64) || "user";
+  let username = stem;
+  for (let suffix = 2; used.has(username); suffix += 1)
+    username = `${stem.slice(0, 64 - String(suffix).length - 1)}-${suffix}`;
+  used.add(username);
+  return username;
+};
+
+function derive(password: string, salt: string): Promise<Buffer> {
+  const { promise, resolve, reject } = Promise.withResolvers<Buffer>();
+  scrypt(
+    password,
+    salt,
+    32,
+    { N: 32768, maxmem: 64 * 1024 * 1024 },
+    (error, key) => {
+      if (error) reject(error);
+      else resolve(key);
+    },
+  );
+  return promise;
+}
+
+export type Actor = PublicAccount & { session: string; expiresAt: number };
+type Outcome = "success" | "denied" | "failed";
+type AccountRow = PublicAccount & {
+  salt: string;
+  passwordHash: string;
+  disabled: number;
+};
+
+export async function openAccounts() {
+  await mkdir(stateDir, { recursive: true, mode: 0o700 });
+  const stat = await lstat(stateDir);
+  if (
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid?.() ||
+    (stat.mode & 0o077) !== 0
+  ) {
+    throw new Error(
+      "WH_STATE_DIR must be an operator-owned directory with mode 0700.",
+    );
+  }
+  const file = join(stateDir, "accounts.sqlite");
+  const existing = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (existing && (!existing.isFile() || existing.uid !== stat.uid)) {
+    throw new Error("The account database must be an operator-owned file.");
+  }
+  return new Accounts(new DatabaseSync(file));
+}
+
+export class Accounts {
+  readonly #db: DatabaseSync;
+
+  constructor(db: DatabaseSync) {
+    this.#db = db;
+    const accountColumns = db.prepare("PRAGMA table_info(accounts)").all() as {
+      name: string;
+    }[];
+    if (
+      accountColumns.some(({ name }) => name === "email") &&
+      !accountColumns.some(({ name }) => name === "username")
+    ) {
+      const accounts = db
+        .prepare("SELECT id, email FROM accounts ORDER BY id")
+        .all() as { id: string; email: string }[];
+      const used = new Set<string>();
+      const migrated = new Map<string, string>();
+      db.exec("ALTER TABLE accounts RENAME COLUMN email TO username");
+      const updateAccount = db.prepare(
+        "UPDATE accounts SET username = ? WHERE id = ?",
+      );
+      for (const account of accounts) {
+        const username = legacyUsername(account.email, used);
+        migrated.set(account.email, username);
+        updateAccount.run(username, account.id);
+      }
+      const invitationColumns = db
+        .prepare("PRAGMA table_info(invitations)")
+        .all() as { name: string }[];
+      if (invitationColumns.some(({ name }) => name === "email")) {
+        const invitations = db
+          .prepare("SELECT digest, email FROM invitations ORDER BY digest")
+          .all() as { digest: string; email: string }[];
+        db.exec("ALTER TABLE invitations RENAME COLUMN email TO username");
+        const updateInvitation = db.prepare(
+          "UPDATE invitations SET username = ? WHERE digest = ?",
+        );
+        for (const invitation of invitations)
+          updateInvitation.run(
+            migrated.get(invitation.email) ??
+              legacyUsername(invitation.email, used),
+            invitation.digest,
+          );
+      }
+      const auditColumns = db.prepare("PRAGMA table_info(audit)").all() as {
+        name: string;
+      }[];
+      if (auditColumns.some(({ name }) => name === "actor_email")) {
+        const entries = db
+          .prepare(
+            "SELECT id, actor_email AS actorEmail FROM audit ORDER BY id",
+          )
+          .all() as { id: number; actorEmail: string }[];
+        db.exec(
+          "ALTER TABLE audit RENAME COLUMN actor_email TO actor_username",
+        );
+        const updateAudit = db.prepare(
+          "UPDATE audit SET actor_username = ? WHERE id = ?",
+        );
+        for (const entry of entries)
+          updateAudit.run(
+            migrated.get(entry.actorEmail) ??
+              legacyUsername(entry.actorEmail, new Set()),
+            entry.id,
+          );
+      }
+    }
+    const shape = db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'",
+      )
+      .get() as { sql: string } | undefined;
+    if (shape && !shape.sql.includes("harness")) {
+      // One workspace per owner was enforced by a UNIQUE column; owners may
+      // now hold several named workspaces across different harnesses.
+      db.exec(`
+        CREATE TABLE workspaces_new (
+          id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id),
+          name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp'
+        ) STRICT;
+        INSERT INTO workspaces_new (id, owner_id, name, harness)
+          SELECT id, owner_id, 'Workspace', 'omp' FROM workspaces;
+        DROP TABLE workspaces;
+        ALTER TABLE workspaces_new RENAME TO workspaces;
+      `);
+    } else if (shape && !shape.sql.includes("name TEXT")) {
+      db.exec(
+        "ALTER TABLE workspaces ADD COLUMN name TEXT NOT NULL DEFAULT 'Workspace'",
+      );
+    }
+    if (shape && !shape.sql.includes("auto_stop"))
+      db.exec(
+        "ALTER TABLE workspaces ADD COLUMN auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1))",
+      );
+    const sessionShape = db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace_sessions'",
+      )
+      .get() as { sql: string } | undefined;
+    if (sessionShape && !sessionShape.sql.includes("archived_at"))
+      db.exec("ALTER TABLE workspace_sessions ADD COLUMN archived_at INTEGER");
+    db.exec(`
+      PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('admin', 'owner')),
+        salt TEXT NOT NULL, password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0, 1))
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id),
+        name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp',
+        auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1))
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS workspace_sessions (
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, created_at INTEGER NOT NULL, archived_at INTEGER
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS account_harness_settings (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        harness TEXT NOT NULL, settings TEXT NOT NULL,
+        PRIMARY KEY (account_id, harness)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS workspace_sessions_by_workspace ON workspace_sessions(workspace_id, archived_at, created_at, id);
+      INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at)
+        SELECT id, id, 'Session 1', 0, NULL FROM workspaces
+        WHERE NOT EXISTS (SELECT 1 FROM workspace_sessions WHERE workspace_sessions.workspace_id = workspaces.id);
+      CREATE TABLE IF NOT EXISTS invitations (
+        digest TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('admin', 'owner')),
+        expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS sessions (
+        digest TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS sessions_by_account ON sessions(account_id);
+      CREATE TABLE IF NOT EXISTS audit (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor_username TEXT NOT NULL, action TEXT NOT NULL,
+        target TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('success', 'denied', 'failed'))
+      ) STRICT;
+    `);
+  }
+
+  close() {
+    this.#db.close();
+  }
+
+  #transaction<T>(fn: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const value = fn();
+      this.#db.exec("COMMIT");
+      return value;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  #account(username: string): AccountRow | undefined {
+    return this.#db
+      .prepare(
+        "SELECT id, username, role, salt, password_hash AS passwordHash, disabled FROM accounts WHERE username = ?",
+      )
+      .get(username) as AccountRow | undefined;
+  }
+  #session(accountId: string) {
+    const bare = token();
+    const now = Date.now();
+    this.#db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now);
+    this.#db
+      .prepare("INSERT INTO sessions VALUES (?, ?, ?)")
+      .run(digest(bare), accountId, now + sessionLifetime);
+    return bare;
+  }
+
+  actor(bare: string | undefined): Actor | undefined {
+    if (!bare || !/^[\w-]{43}$/.test(bare)) return;
+    return this.#db
+      .prepare(`
+      SELECT accounts.id, username, role, sessions.digest AS session, sessions.expires_at AS expiresAt
+      FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+      WHERE sessions.digest = ? AND sessions.expires_at > ? AND disabled = 0
+    `)
+      .get(digest(bare), Date.now()) as Actor | undefined;
+  }
+
+  async signIn(username: string, password: string) {
+    const account = this.#account(username);
+    const candidate = await derive(password, account?.salt ?? fakeSalt);
+    const expected = account
+      ? Buffer.from(account.passwordHash, "hex")
+      : Buffer.alloc(32);
+    if (!timingSafeEqual(candidate, expected) || !account) return;
+    return this.#transaction(() => {
+      if (this.#account(username)?.disabled !== 0) return;
+      this.audit(username, "account.sign_in", account.id, "success");
+      return this.#session(account.id);
+    });
+  }
+
+  signOut(actor: Actor) {
+    this.#transaction(() => {
+      this.#db
+        .prepare("DELETE FROM sessions WHERE digest = ?")
+        .run(actor.session);
+      this.audit(actor.username, "account.sign_out", actor.id, "success");
+    });
+  }
+
+  invite(actorUsername: string, username: string, role: PublicAccount["role"]) {
+    return this.#transaction(() => {
+      if (
+        this.#account(username) ||
+        (role === "admin" &&
+          this.#db.prepare("SELECT 1 FROM accounts WHERE role = 'admin'").get())
+      )
+        return;
+      const code = token();
+      const expiresAt = Date.now() + inviteLifetime;
+      if (role === "admin")
+        this.#db.exec("DELETE FROM invitations WHERE role = 'admin'");
+      this.#db
+        .prepare(`
+        INSERT INTO invitations VALUES (?, ?, ?, ?)
+        ON CONFLICT(username) DO UPDATE SET digest = excluded.digest, role = excluded.role, expires_at = excluded.expires_at
+      `)
+        .run(digest(code), username, role, expiresAt);
+      this.audit(actorUsername, "account.invite", username, "success");
+      return { code, expiresAt: new Date(expiresAt).toISOString() };
+    });
+  }
+
+  async redeem(code: string, password: string) {
+    const hashedCode = digest(code);
+    const lookup = this.#db.prepare(
+      "SELECT username, role FROM invitations WHERE digest = ? AND expires_at > ?",
+    );
+    if (!lookup.get(hashedCode, Date.now())) return;
+    const salt = randomBytes(16).toString("hex");
+    const key = await derive(password, salt);
+    return this.#transaction(() => {
+      const invitation = lookup.get(hashedCode, Date.now()) as
+        | Pick<PublicAccount, "username" | "role">
+        | undefined;
+      if (!invitation) return;
+      const id = randomUUID();
+      const { username, role } = invitation;
+      this.#db
+        .prepare("DELETE FROM invitations WHERE digest = ?")
+        .run(hashedCode);
+      this.#db
+        .prepare(
+          "INSERT INTO accounts (id, username, role, salt, password_hash) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(id, username, role, salt, key.toString("hex"));
+      if (role === "owner") {
+        const workspace = randomUUID();
+        this.#db
+          .prepare(
+            "INSERT INTO workspaces (id, owner_id, name, harness) VALUES (?, ?, 'Workspace', 'omp')",
+          )
+          .run(workspace, id);
+        this.#db
+          .prepare(
+            "INSERT INTO workspace_sessions (id, workspace_id, name, created_at) VALUES (?, ?, 'Session 1', ?)",
+          )
+          .run(workspace, workspace, Date.now());
+      }
+      this.audit(username, "account.redeem", id, "success");
+      return this.#session(id);
+    });
+  }
+
+  listAccounts() {
+    return (
+      this.#db
+        .prepare(
+          "SELECT id, username, role, disabled FROM accounts ORDER BY username",
+        )
+        .all() as Pick<AccountRow, "id" | "username" | "role" | "disabled">[]
+    ).map((row) => ({ ...row, disabled: row.disabled === 1 }));
+  }
+
+  disable(actor: Actor, id: string) {
+    return this.#transaction(() => {
+      const disabled = this.#db
+        .prepare(
+          "UPDATE accounts SET disabled = 1 WHERE id = ? AND role = 'owner'",
+        )
+        .run(id);
+      if (!disabled.changes) return false;
+      this.#db.prepare("DELETE FROM sessions WHERE account_id = ?").run(id);
+      this.audit(actor.username, "account.disable", id, "success");
+      return true;
+    });
+  }
+
+  workspaces(actor: Actor): PublicWorkspace[] {
+    const workspaces = this.#db
+      .prepare(`
+      SELECT workspaces.id, workspaces.name, accounts.username AS ownerUsername, workspaces.harness,
+             workspaces.auto_stop AS autoStop
+      FROM workspaces JOIN accounts ON accounts.id = workspaces.owner_id
+      WHERE ? = 'admin' OR owner_id = ? ORDER BY ownerUsername, workspaces.name, workspaces.id
+    `)
+      .all(actor.role, actor.id) as (Omit<
+      PublicWorkspace,
+      "sessions" | "autoStop"
+    > & {
+      autoStop: number;
+    })[];
+    const sessionQuery = this.#db.prepare(
+      "SELECT id, name, CASE WHEN archived_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', archived_at / 1000.0, 'unixepoch') END AS archivedAt FROM workspace_sessions WHERE workspace_id = ? ORDER BY archived_at IS NOT NULL, created_at, id",
+    );
+    return workspaces.map((workspace) => ({
+      ...workspace,
+      autoStop: workspace.autoStop === 1,
+      sessions: sessionQuery.all(workspace.id) as PublicWorkspace["sessions"],
+    }));
+  }
+
+  ownedWorkspaceIds(actor: Actor, harness: HarnessId): string[] {
+    return (
+      this.#db
+        .prepare(
+          "SELECT id FROM workspaces WHERE owner_id = ? AND harness = ? ORDER BY id",
+        )
+        .all(actor.id, harness) as { id: string }[]
+    ).map(({ id }) => id);
+  }
+  accountWorkspaces(
+    accountId: string,
+  ): Pick<PublicWorkspace, "id" | "harness" | "autoStop">[] {
+    return (
+      this.#db
+        .prepare(
+          "SELECT id, harness, auto_stop AS autoStop FROM workspaces WHERE owner_id = ? ORDER BY id",
+        )
+        .all(accountId) as {
+        id: string;
+        harness: HarnessId;
+        autoStop: number;
+      }[]
+    ).map((workspace) => ({
+      ...workspace,
+      autoStop: workspace.autoStop === 1,
+    }));
+  }
+
+  workspaceOwnerId(id: string): string | undefined {
+    return (
+      this.#db
+        .prepare("SELECT owner_id AS ownerId FROM workspaces WHERE id = ?")
+        .get(id) as { ownerId: string } | undefined
+    )?.ownerId;
+  }
+
+  harnessSettings(actor: Actor, harness: HarnessId): string | undefined {
+    return (
+      this.#db
+        .prepare(
+          "SELECT settings FROM account_harness_settings WHERE account_id = ? AND harness = ?",
+        )
+        .get(actor.id, harness) as { settings: string } | undefined
+    )?.settings;
+  }
+
+  saveHarnessSettings(
+    actor: Actor,
+    harness: HarnessId,
+    settings: string,
+  ): void {
+    this.#db
+      .prepare(`
+        INSERT INTO account_harness_settings (account_id, harness, settings)
+        VALUES (?, ?, ?)
+        ON CONFLICT(account_id, harness) DO UPDATE SET settings = excluded.settings
+      `)
+      .run(actor.id, harness, settings);
+  }
+
+  createWorkspace(
+    actor: Actor,
+    name: string,
+    harness: HarnessId,
+  ): PublicWorkspace {
+    return this.#transaction(() => {
+      const id = randomUUID();
+      this.#db
+        .prepare(
+          "INSERT INTO workspaces (id, owner_id, name, harness) VALUES (?, ?, ?, ?)",
+        )
+        .run(id, actor.id, name, harness);
+      const workspaceSession = { id, name: "Session 1", archivedAt: null };
+      this.#db
+        .prepare(
+          "INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at) VALUES (?, ?, ?, ?, NULL)",
+        )
+        .run(workspaceSession.id, id, workspaceSession.name, Date.now());
+      this.audit(actor.username, "workspace.create", id, "success");
+      return {
+        id,
+        name,
+        ownerUsername: actor.username,
+        harness,
+        autoStop: true,
+        sessions: [workspaceSession],
+      };
+    });
+  }
+
+  canAccess(actor: Actor, id: string) {
+    return Boolean(
+      this.#db
+        .prepare(
+          "SELECT 1 FROM workspaces WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+        )
+        .get(id, actor.role, actor.id),
+    );
+  }
+  workspaceHarness(actor: Actor, id: string): HarnessId | undefined {
+    return (
+      this.#db
+        .prepare(
+          "SELECT harness FROM workspaces WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+        )
+        .get(id, actor.role, actor.id) as { harness: HarnessId } | undefined
+    )?.harness;
+  }
+  setWorkspaceAutoStop(actor: Actor, id: string, enabled: boolean): boolean {
+    const result = this.#db
+      .prepare(
+        "UPDATE workspaces SET auto_stop = ? WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+      )
+      .run(enabled ? 1 : 0, id, actor.role, actor.id);
+    if (result.changes)
+      this.audit(
+        actor.username,
+        "workspace.auto-stop.configure",
+        id,
+        "success",
+      );
+    return result.changes > 0;
+  }
+  deleteWorkspace(actor: Actor, id: string): boolean {
+    return this.#transaction(() => {
+      if (!this.canAccess(actor, id)) return false;
+      const deleted = this.#db
+        .prepare("DELETE FROM workspaces WHERE id = ?")
+        .run(id);
+      if (!deleted.changes) return false;
+      this.audit(actor.username, "workspace.delete", id, "success");
+      return true;
+    });
+  }
+
+  session(actor: Actor, workspaceId: string, sessionId: string) {
+    if (!this.canAccess(actor, workspaceId)) return;
+    return this.#db
+      .prepare(
+        "SELECT id, name, CASE WHEN archived_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', archived_at / 1000.0, 'unixepoch') END AS archivedAt FROM workspace_sessions WHERE id = ? AND workspace_id = ?",
+      )
+      .get(sessionId, workspaceId) as
+      | PublicWorkspace["sessions"][number]
+      | undefined;
+  }
+
+  activeSession(actor: Actor, workspaceId: string, sessionId: string) {
+    const session = this.session(actor, workspaceId, sessionId);
+    return session?.archivedAt === null ? session : undefined;
+  }
+
+  createWorkspaceSession(actor: Actor, workspaceId: string, name?: string) {
+    return this.#transaction(() => {
+      if (!this.canAccess(actor, workspaceId)) return;
+      const row = this.#db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM workspace_sessions WHERE workspace_id = ?",
+        )
+        .get(workspaceId) as { count: number };
+      const session = {
+        id: randomUUID(),
+        name: name ?? `Session ${row.count + 1}`,
+        archivedAt: null,
+      };
+      this.#db
+        .prepare(
+          "INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at) VALUES (?, ?, ?, ?, NULL)",
+        )
+        .run(session.id, workspaceId, session.name, Date.now());
+      this.audit(
+        actor.username,
+        "workspace.session.create",
+        session.id,
+        "success",
+      );
+      return session;
+    });
+  }
+
+  renameWorkspaceSession(
+    actor: Actor,
+    workspaceId: string,
+    sessionId: string,
+    name: string,
+  ) {
+    return this.#transaction(() => {
+      if (!this.canAccess(actor, workspaceId)) return;
+      const changed = this.#db
+        .prepare(
+          "UPDATE workspace_sessions SET name = ? WHERE id = ? AND workspace_id = ?",
+        )
+        .run(name, sessionId, workspaceId);
+      if (!changed.changes) return;
+      this.audit(
+        actor.username,
+        "workspace.session.rename",
+        sessionId,
+        "success",
+      );
+      return this.session(actor, workspaceId, sessionId);
+    });
+  }
+
+  setWorkspaceSessionArchived(
+    actor: Actor,
+    workspaceId: string,
+    sessionId: string,
+    archived: boolean,
+  ) {
+    return this.#transaction(() => {
+      if (!this.canAccess(actor, workspaceId)) return;
+      const changed = this.#db
+        .prepare(
+          "UPDATE workspace_sessions SET archived_at = ? WHERE id = ? AND workspace_id = ?",
+        )
+        .run(archived ? Date.now() : null, sessionId, workspaceId);
+      if (!changed.changes) return;
+      this.audit(
+        actor.username,
+        archived ? "workspace.session.archive" : "workspace.session.restore",
+        sessionId,
+        "success",
+      );
+      return this.session(actor, workspaceId, sessionId);
+    });
+  }
+
+  deleteWorkspaceSession(actor: Actor, workspaceId: string, sessionId: string) {
+    return this.#transaction(() => {
+      if (!this.canAccess(actor, workspaceId)) return false;
+      const deleted = this.#db
+        .prepare(
+          "DELETE FROM workspace_sessions WHERE id = ? AND workspace_id = ?",
+        )
+        .run(sessionId, workspaceId);
+      if (!deleted.changes) return false;
+      this.audit(
+        actor.username,
+        "workspace.session.delete",
+        sessionId,
+        "success",
+      );
+      return true;
+    });
+  }
+
+  audit(
+    actorUsername: string,
+    action: string,
+    target: string,
+    outcome: Outcome,
+  ) {
+    this.#db
+      .prepare(
+        "INSERT INTO audit (at, actor_username, action, target, outcome) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(new Date().toISOString(), actorUsername, action, target, outcome);
+  }
+
+  recentAudit() {
+    return this.#db
+      .prepare(
+        "SELECT id, at, actor_username AS actorUsername, action, target, outcome FROM audit ORDER BY id DESC LIMIT 100",
+      )
+      .all();
+  }
+}

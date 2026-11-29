@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { Accounts } from "../src/server/accounts.ts";
+
+test("migrates legacy email identities to unique usernames", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE accounts (
+      id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL CHECK(role IN ('admin', 'owner')),
+      salt TEXT NOT NULL, password_hash TEXT NOT NULL,
+      disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0, 1))
+    ) STRICT;
+    CREATE TABLE invitations (
+      digest TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL CHECK(role IN ('admin', 'owner')),
+      expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE audit (
+      id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor_email TEXT NOT NULL,
+      action TEXT NOT NULL, target TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK(outcome IN ('success', 'denied', 'failed'))
+    ) STRICT;
+    INSERT INTO accounts VALUES
+      ('one', 'alex@one.test', 'owner', 'salt', 'hash', 0),
+      ('two', 'alex@two.test', 'owner', 'salt', 'hash', 0);
+    INSERT INTO invitations VALUES
+      ('invite', 'next.owner@example.test', 'owner', 4102444800000);
+    INSERT INTO audit (at, actor_email, action, target, outcome) VALUES
+      ('2026-01-01T00:00:00.000Z', 'alex@one.test', 'account.sign_in', 'one', 'success');
+  `);
+
+  const accounts = new Accounts(db);
+  assert.deepEqual(
+    [...db.prepare("SELECT id, username FROM accounts ORDER BY id").all()].map(
+      (row) => ({ ...row }),
+    ),
+    [
+      { id: "one", username: "alex" },
+      { id: "two", username: "alex-2" },
+    ],
+  );
+  assert.deepEqual(
+    { ...db.prepare("SELECT username FROM invitations").get() },
+    { username: "next.owner" },
+  );
+  assert.deepEqual(
+    [...accounts.recentAudit()].map((row) => ({ ...row })),
+    [
+      {
+        id: 1,
+        at: "2026-01-01T00:00:00.000Z",
+        actorUsername: "alex",
+        action: "account.sign_in",
+        target: "one",
+        outcome: "success",
+      },
+    ],
+  );
+  for (const table of ["accounts", "invitations", "audit"])
+    assert.equal(
+      (
+        db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+      ).some(({ name }) => name.includes("email")),
+      false,
+    );
+  accounts.close();
+});

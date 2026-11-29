@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  documentPreviewMaxBytes,
+  fileLanguage,
+  filePresentation,
+  imagePreviewMaxBytes,
+  textPreviewMaxBytes,
+} from "../src/shared/files.ts";
+import {
+  fileContentResponse,
+  workspaceDownloadInput,
+} from "../src/shared/session.ts";
+
+test("file previews use ompweb limits and presentation metadata", () => {
+  assert.equal(textPreviewMaxBytes, 256 * 1024);
+  assert.equal(imagePreviewMaxBytes, 10 * 1024 * 1024);
+  assert.equal(documentPreviewMaxBytes, 10 * 1024 * 1024);
+  assert.deepEqual(filePresentation("docs/logo.png"), {
+    mime: "image/png",
+    previewKind: "image",
+  });
+  assert.deepEqual(filePresentation("docs/manual.pdf"), {
+    mime: "application/pdf",
+    previewKind: "pdf",
+  });
+  assert.equal(fileLanguage("README.md"), "markdown");
+  assert.equal(fileLanguage("Dockerfile.dev"), "dockerfile");
+});
+
+test("file contracts reject traversal and describe bounded previews", () => {
+  assert.equal(
+    workspaceDownloadInput.safeParse({
+      path: "../secret",
+      disposition: "attachment",
+    }).success,
+    false,
+  );
+  assert.deepEqual(
+    fileContentResponse.parse({
+      path: "README.md",
+      content: "# Fixture",
+      language: "markdown",
+      mime: "text/plain; charset=utf-8",
+      previewKind: "text",
+      size: 9,
+      truncated: false,
+    }),
+    {
+      path: "README.md",
+      content: "# Fixture",
+      language: "markdown",
+      mime: "text/plain; charset=utf-8",
+      previewKind: "text",
+      size: 9,
+      truncated: false,
+    },
+  );
+});

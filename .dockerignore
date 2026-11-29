@@ -1,0 +1,13 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!src
+!src/runner
+!src/runner/**
+!src/shared
+!src/shared/**
+!src/runtime
+!src/runtime/**
+!defaults
+!defaults/**

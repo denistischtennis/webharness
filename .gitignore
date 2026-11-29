@@ -1,0 +1,15 @@
+node_modules/
+.pnpm-store/
+dist/
+playwright-report/
+test-results/
+.workspace-harness/
+.env
+.env.*
+!.env.example
+.live-env
+.m*.tmp.mjs
+core.*
+
+# Proprietary Hex-Rays binaries and license; not published on GitHub
+defaults/v2/tools/idapro/payload/

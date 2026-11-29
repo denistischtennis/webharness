@@ -1,0 +1,318 @@
+import { type ChildProcess, spawn } from "node:child_process";
+
+/** The Docker CLI itself could not be started (missing binary). */
+export class DockerUnavailableError extends Error {
+  override readonly name = "DockerUnavailableError";
+}
+
+/** A Docker command ran but reported a failure; never carries raw output. */
+export class DockerCommandError extends Error {
+  override readonly name = "DockerCommandError";
+  readonly command: string;
+  readonly exitCode: number | null;
+  constructor(command: string, exitCode: number | null) {
+    super(
+      `docker ${command} failed${exitCode === null ? "" : ` (exit ${exitCode})`}.`,
+    );
+    this.command = command;
+    this.exitCode = exitCode;
+  }
+}
+
+export interface DockerResult {
+  code: number | null;
+  stdout: Buffer;
+}
+
+const maxBuffer = 4 * 1024 * 1024;
+
+/** Run one Docker CLI invocation without exposing subprocess data. */
+export function runDocker(
+  dockerBin: string,
+  args: readonly string[],
+  input?: string,
+): Promise<DockerResult> {
+  const { promise, resolve, reject } = Promise.withResolvers<DockerResult>();
+  const child = spawn(dockerBin, [...args], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let settled = false;
+  const fail = () => {
+    if (settled) return false;
+    settled = true;
+    return true;
+  };
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    if (!fail()) return;
+    reject(
+      error.code === "ENOENT"
+        ? new DockerUnavailableError("The Docker command is not available.")
+        : new DockerCommandError(args.join(" "), null),
+    );
+  });
+  child.stdout.on("data", (chunk: Buffer) => {
+    size += chunk.length;
+    if (size > maxBuffer) {
+      if (fail()) {
+        child.kill("SIGKILL");
+        reject(new DockerCommandError(args.join(" "), null));
+      }
+      return;
+    }
+    chunks.push(chunk);
+  });
+  child.stderr.resume();
+  child.on("close", (code) => {
+    if (!fail()) return;
+    const stdout = Buffer.concat(chunks);
+    if (code === 0) resolve({ code, stdout });
+    else reject(new DockerCommandError(args.join(" "), code));
+  });
+  if (input === undefined) child.stdin.end();
+  else {
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(input);
+  }
+  return promise;
+}
+
+/** First identifier listed by a fixed `docker <kind> ls` query. */
+async function listFirst(
+  dockerBin: string,
+  lsArgs: readonly string[],
+  filter: string,
+  format: string,
+): Promise<string | undefined> {
+  const result = await runDocker(dockerBin, [
+    ...lsArgs,
+    "--filter",
+    filter,
+    "--format",
+    format,
+  ]);
+  const id = result.stdout.toString("utf8").split("\n")[0]?.trim() ?? "";
+  return id === "" ? undefined : id;
+}
+
+export interface ContainerInspect {
+  Id: string;
+  Name: string;
+  Config?: {
+    Image?: string;
+    Labels?: Record<string, string> | null;
+    Env?: string[] | null;
+  };
+  NetworkSettings?: { Networks?: Record<string, unknown> | null };
+  State?: { Status?: string };
+}
+
+export interface VolumeInspect {
+  Name: string;
+  Labels?: Record<string, string> | null;
+}
+
+export interface NetworkInspect {
+  Name: string;
+  Driver?: string;
+  Labels?: Record<string, string> | null;
+}
+
+/** Images are addressed by their strict ID; `reference=` filters do not match IDs. */
+export async function findImage(
+  dockerBin: string,
+  imageId: string,
+): Promise<string> {
+  const result = await runDocker(dockerBin, [
+    "image",
+    "inspect",
+    "--format",
+    "{{ .Id }}",
+    imageId,
+  ]);
+  const id = result.stdout.toString("utf8").trim();
+  if (id !== imageId) {
+    throw new DockerCommandError(`image inspect ${imageId}`, null);
+  }
+  return id;
+}
+
+/** Container, volume, and network existence uses exact-name listing. */
+export async function lookupContainer(
+  dockerBin: string,
+  name: string,
+): Promise<ContainerInspect | undefined> {
+  const id = await listFirst(
+    dockerBin,
+    ["container", "ls", "-a"],
+    `name=^/${name}$`,
+    "{{ .ID }}",
+  );
+  if (id === undefined) return undefined;
+  const result = await runDocker(dockerBin, ["container", "inspect", id]);
+  return (JSON.parse(result.stdout.toString("utf8")) as ContainerInspect[])[0];
+}
+
+export async function lookupVolume(
+  dockerBin: string,
+  name: string,
+): Promise<VolumeInspect | undefined> {
+  const listed = await listFirst(
+    dockerBin,
+    ["volume", "ls"],
+    `name=^${name}$`,
+    "{{ .Name }}",
+  );
+  if (listed === undefined) return undefined;
+  const result = await runDocker(dockerBin, ["volume", "inspect", listed]);
+  return (JSON.parse(result.stdout.toString("utf8")) as VolumeInspect[])[0];
+}
+
+export async function lookupNetwork(
+  dockerBin: string,
+  name: string,
+): Promise<NetworkInspect | undefined> {
+  const id = await listFirst(
+    dockerBin,
+    ["network", "ls"],
+    `name=^${name}$`,
+    "{{ .ID }}",
+  );
+  if (id === undefined) return undefined;
+  const result = await runDocker(dockerBin, ["network", "inspect", id]);
+  return (JSON.parse(result.stdout.toString("utf8")) as NetworkInspect[])[0];
+}
+
+export interface CreateContainerArgs {
+  name: string;
+  workspaceId: string;
+  imageId: string;
+  labels: readonly string[];
+  network: string;
+  /** Named-volume mounts only, e.g. `wh-<uuid>-data:/home/node`. */
+  volumes: readonly string[];
+  /** Fixed environment derived by the runtime; never supplied by clients. */
+  environment?: Readonly<Record<string, string>>;
+}
+
+/** Fixed container configuration; nothing here comes from clients. */
+export async function createContainer(
+  dockerBin: string,
+  args: CreateContainerArgs,
+): Promise<string> {
+  const cli = [
+    "create",
+    "--name",
+    args.name,
+    "-e",
+    `WH_WORKSPACE_ID=${args.workspaceId}`,
+    "--user",
+    "1000:1000",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges=true",
+    "--restart",
+    "no",
+    "--network",
+    args.network,
+    ...args.volumes.flatMap((mount) => ["--volume", mount]),
+  ];
+  for (const [name, value] of Object.entries(args.environment ?? {})) {
+    cli.push("-e", `${name}=${value}`);
+  }
+  for (const label of args.labels) cli.push("--label", label);
+  cli.push(args.imageId);
+  const result = await runDocker(dockerBin, cli);
+  return result.stdout.toString("utf8").trim();
+}
+
+export async function startContainer(
+  dockerBin: string,
+  name: string,
+): Promise<void> {
+  await runDocker(dockerBin, ["start", name]);
+}
+
+export async function stopContainer(
+  dockerBin: string,
+  name: string,
+): Promise<void> {
+  await runDocker(dockerBin, ["stop", "--time", "10", name]);
+}
+
+export async function removeContainer(
+  dockerBin: string,
+  name: string,
+): Promise<void> {
+  await runDocker(dockerBin, ["remove", "--force", name]);
+}
+export async function removeVolume(
+  dockerBin: string,
+  name: string,
+): Promise<void> {
+  await runDocker(dockerBin, ["volume", "remove", name]);
+}
+
+export async function removeNetwork(
+  dockerBin: string,
+  name: string,
+): Promise<void> {
+  await runDocker(dockerBin, ["network", "remove", name]);
+}
+
+export async function createVolume(
+  dockerBin: string,
+  name: string,
+  labels: readonly string[],
+): Promise<void> {
+  await runDocker(dockerBin, [
+    "volume",
+    "create",
+    ...labels.flatMap((label) => ["--label", label]),
+    name,
+  ]);
+}
+
+export async function createNetwork(
+  dockerBin: string,
+  name: string,
+  labels: readonly string[],
+): Promise<void> {
+  await runDocker(dockerBin, [
+    "network",
+    "create",
+    "--driver",
+    "bridge",
+    ...labels.flatMap((label) => ["--label", label]),
+    name,
+  ]);
+}
+
+/** Execute a fixed argv inside a container and capture its stdout. */
+export async function execCapture(
+  dockerBin: string,
+  container: string,
+  argv: readonly string[],
+  input?: string,
+): Promise<{ code: number | null; stdout: Buffer }> {
+  return runDocker(
+    dockerBin,
+    ["exec", "-i", "--user", "1000:1000", container, ...argv],
+    input,
+  );
+}
+
+/** Execute a fixed argv inside a container as a streaming child process. */
+export function execStream(
+  dockerBin: string,
+  container: string,
+  argv: readonly string[],
+): ChildProcess {
+  return spawn(
+    dockerBin,
+    ["exec", "-i", "--user", "1000:1000", container, ...argv],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+}

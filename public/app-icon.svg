@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Workspace Harness</title>
+  <rect width="512" height="512" rx="88" fill="#1b1916"/>
+  <rect x="72" y="92" width="368" height="328" rx="42" fill="#231f1b" stroke="#38322b" stroke-width="16"/>
+  <path d="M128 176h256M128 256h128M128 336h208" stroke="#ebe6dc" stroke-width="28" stroke-linecap="round"/>
+  <circle cx="376" cy="336" r="40" fill="#e07b54"/>
+</svg>

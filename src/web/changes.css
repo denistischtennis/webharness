@@ -1,0 +1,169 @@
+.git-changes {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.git-changes[hidden] {
+  display: none;
+}
+.changes-header {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+.changes-header > div {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+.changes-header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.changes-header code {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.changes-layout {
+  display: grid;
+  grid-template-columns: minmax(170px, 32%) minmax(0, 1fr);
+  min-height: 0;
+  height: calc(100% - 40px);
+}
+.changes-list {
+  min-width: 0;
+  overflow: auto;
+  padding: 7px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+.changes-list h3 {
+  margin: 8px 6px 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+.changes-list section > p {
+  margin: 4px 6px 10px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.change-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: left;
+}
+.change-row:hover,
+.change-row.active {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.change-row > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.change-kind {
+  flex: 0 0 16px;
+  font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+  font-weight: 700;
+  text-align: center;
+}
+.change-kind.added,
+.change-kind.untracked {
+  color: var(--status-success);
+}
+.change-kind.deleted,
+.change-kind.conflicted {
+  color: var(--status-error);
+}
+.change-kind.modified,
+.change-kind.renamed,
+.change-kind.copied {
+  color: var(--status-warning);
+}
+.changes-detail {
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+.changes-empty {
+  display: grid;
+  min-height: 180px;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.git-diff pre {
+  min-width: 100%;
+  width: max-content;
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font:
+    11px / 1.55 "JetBrains Mono Variable",
+    ui-monospace,
+    monospace;
+}
+.diff-line {
+  display: block;
+  min-height: 17px;
+  padding: 0 12px;
+  white-space: pre;
+}
+.git-diff .diff-add {
+  background: color-mix(in srgb, var(--status-success) 12%, transparent);
+  color: var(--status-success);
+}
+.git-diff .diff-delete {
+  background: color-mix(in srgb, var(--status-error) 10%, transparent);
+  color: var(--status-error);
+}
+.git-diff .diff-hunk {
+  color: var(--status-renamed);
+}
+.binary-change,
+.changes-limit {
+  margin: 8px 10px;
+  color: var(--status-warning);
+  font-size: 11px;
+}
+@media (max-width: 600px) {
+  .changes-layout {
+    grid-template-columns: minmax(120px, 38%) minmax(0, 1fr);
+  }
+  .changes-list {
+    padding: 5px;
+  }
+  .change-row {
+    min-height: 40px;
+  }
+  .diff-line {
+    padding-inline: 8px;
+  }
+}

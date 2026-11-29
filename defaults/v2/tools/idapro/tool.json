@@ -1,0 +1,11 @@
+{
+  "id": "idapro",
+  "name": "IDA Pro 9.4",
+  "description": "Hex-Rays IDA Pro 9.4 for x64 Linux with the bundled license and patched libraries.",
+  "version": "9.4",
+  "commands": [
+    { "name": "ida", "path": "app/ida" },
+    { "name": "idat", "path": "app/idat" }
+  ],
+  "setup": "setup.sh"
+}

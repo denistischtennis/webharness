@@ -1,0 +1,7 @@
+{
+  "id": "pubmed",
+  "name": "PubMed",
+  "description": "Search PubMed and Europe PMC, retrieve article metadata and available full text.",
+  "harnesses": ["omp", "claude"],
+  "entry": "server.mjs"
+}

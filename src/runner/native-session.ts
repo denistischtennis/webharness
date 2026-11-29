@@ -1,0 +1,288 @@
+import {
+  lstat,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  unlink,
+} from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+import type { SessionEntry } from "../shared/session.ts";
+import {
+  historyPage,
+  type NativeHistoryInput,
+  type NativeHistoryResponse,
+} from "../shared/session-lifecycle.ts";
+
+const sessionFilePattern = /_([0-9a-f-]{36})\.jsonl$/;
+// Keep only the most recently read projection. The native file is authoritative.
+let cachedHistory:
+  | { file: string; version: string; entries: SessionEntry[] }
+  | undefined;
+
+async function findSessionFile(
+  root: string,
+  sessionId: string,
+): Promise<string | null> {
+  const entries = await readdir(root, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  for (const entry of entries) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) {
+      const found = await findSessionFile(path, sessionId);
+      if (found) return found;
+    } else if (
+      entry.isFile() &&
+      sessionFilePattern.exec(entry.name)?.[1] === sessionId
+    ) {
+      return path;
+    }
+  }
+  return null;
+}
+
+type NativeBlock = {
+  type?: string;
+  text?: string;
+  thinking?: string;
+  id?: string;
+  name?: string;
+  arguments?: unknown;
+};
+type NativeMessage = {
+  role?: string;
+  content?: NativeBlock[];
+  toolCallId?: string;
+  toolName?: string;
+  isError?: boolean;
+};
+type NativeLine = {
+  type?: string;
+  id?: string;
+  timestamp?: string;
+  summary?: string;
+  message?: NativeMessage;
+};
+
+const historyTextLimit = 48_000;
+const clip = (text: string) =>
+  text.length <= historyTextLimit
+    ? text
+    : `${text.slice(0, historyTextLimit)}\n[Display limit reached]`;
+
+/** Parse the native omp session file into transcript entries (newest last). */
+export function parseOmpSession(
+  fileContent: string,
+  nativeSessionId: string,
+): SessionEntry[] | null {
+  const lines = fileContent.split("\n");
+  let headerMatched = false;
+  const entries: SessionEntry[] = [];
+  const tools = new Map<string, Extract<SessionEntry, { kind: "tool" }>>();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let parsed: NativeLine;
+    try {
+      parsed = JSON.parse(line) as NativeLine;
+    } catch {
+      return null;
+    }
+    if (!headerMatched) {
+      if (parsed.type === "title") continue;
+      if (parsed.type !== "session" || parsed.id !== nativeSessionId)
+        return null;
+      headerMatched = true;
+      continue;
+    }
+    if (parsed.type === "session") return null;
+    if (parsed.type === "compaction") {
+      if (parsed.summary)
+        entries.push({
+          id: parsed.id ?? `compaction-${entries.length}`,
+          kind: "assistant",
+          text: clip(parsed.summary),
+          ...(parsed.timestamp ? { timestamp: parsed.timestamp } : {}),
+        });
+      continue;
+    }
+    const message = parsed.message;
+    if (parsed.type !== "message" || !message) continue;
+    const entryId = parsed.id ?? `entry-${entries.length}`;
+    if (message.role === "user") {
+      const text = (message.content ?? [])
+        .filter((block) => block.type === "text")
+        .map((block) => block.text ?? "")
+        .join("");
+      const entry: SessionEntry = {
+        id: entryId,
+        kind: "user",
+        text: clip(text),
+        ...(parsed.timestamp ? { timestamp: parsed.timestamp } : {}),
+      };
+      entries.push(entry);
+    } else if (message.role === "assistant") {
+      const blocks = message.content ?? [];
+      const thinking = blocks
+        .filter((block) => block.type === "thinking")
+        .map((block) => block.thinking ?? "")
+        .join("");
+      const stamp = parsed.timestamp ? { timestamp: parsed.timestamp } : {};
+      if (thinking)
+        entries.push({
+          id: `${entryId}-thinking`,
+          kind: "thinking",
+          text: clip(thinking),
+          ...stamp,
+        });
+      const text = blocks
+        .filter((block) => block.type === "text")
+        .map((block) => block.text ?? "")
+        .join("");
+      if (text)
+        entries.push({
+          id: entryId,
+          kind: "assistant",
+          text: clip(text),
+          ...stamp,
+        });
+      for (const block of blocks) {
+        if (block.type !== "toolCall" || !block.id || !block.name) continue;
+        const tool: Extract<SessionEntry, { kind: "tool" }> = {
+          id: block.id,
+          kind: "tool",
+          title: block.name,
+          name: block.name,
+          status: "pending",
+          input: clip(JSON.stringify(block.arguments ?? {}, null, 2)),
+          text: "",
+          locations: [],
+          ...(parsed.timestamp ? { timestamp: parsed.timestamp } : {}),
+        };
+        tools.set(block.id, tool);
+        entries.push(tool);
+      }
+    } else if (message.role === "toolResult") {
+      const text = clip(
+        (message.content ?? [])
+          .filter((block) => block.type === "text")
+          .map((block) => block.text ?? "")
+          .join(""),
+      );
+      const tool = message.toolCallId
+        ? tools.get(message.toolCallId)
+        : undefined;
+      if (tool) {
+        tool.status = message.isError ? "failed" : "completed";
+        tool.text = text;
+        if (message.toolName) {
+          tool.title = message.toolName;
+          tool.name = message.toolName;
+        }
+      } else {
+        entries.push({
+          id: entryId,
+          kind: "tool",
+          title: message.toolName ?? "Tool call",
+          name: message.toolName ?? "tool",
+          status: message.isError ? "failed" : "completed",
+          input: "",
+          text,
+          locations: [],
+          ...(parsed.timestamp ? { timestamp: parsed.timestamp } : {}),
+        });
+      }
+    }
+  }
+  return headerMatched ? entries : null;
+}
+
+/** Locate the native transcript for a session id, rejecting outside paths. */
+async function locateOmpSession(
+  agentDir: string,
+  nativeSessionId: string,
+): Promise<string | null> {
+  const root = resolve(agentDir, "sessions");
+  const file = await findSessionFile(root, nativeSessionId);
+  if (!file) return null;
+  const canonicalRoot = await realpath(root);
+  const canonicalFile = await realpath(file);
+  if (!canonicalFile.startsWith(`${canonicalRoot}${sep}`)) return null;
+  return canonicalFile;
+}
+
+/** Read one page of the native transcript, optionally filtered by query. */
+export async function readOmpSessionPage(
+  agentDir: string,
+  nativeSessionId: string,
+  input: NativeHistoryInput,
+): Promise<NativeHistoryResponse | null> {
+  const file = await locateOmpSession(agentDir, nativeSessionId);
+  if (file === null) return null;
+  const info = await stat(file, { bigint: true });
+  const version = `${info.ino}:${info.size}:${info.ctimeNs}`;
+  let all =
+    cachedHistory?.file === file && cachedHistory.version === version
+      ? cachedHistory.entries
+      : null;
+  if (!all) {
+    all = parseOmpSession(await readFile(file, "utf8"), nativeSessionId);
+    if (!all) return null;
+    cachedHistory = { file, version, entries: all };
+  }
+  const needle = input.query?.toLocaleLowerCase();
+  const matches = needle
+    ? all.filter((entry) =>
+        [entry.kind === "tool" ? `${entry.title} ${entry.text}` : entry.text]
+          .join(" ")
+          .toLocaleLowerCase()
+          .includes(needle),
+      )
+    : all;
+  return historyPage(matches, input);
+}
+
+export async function deleteOmpSession(
+  agentDir: string,
+  nativeSessionId: string,
+): Promise<boolean> {
+  const root = resolve(agentDir, "sessions");
+  const file = await locateOmpSession(agentDir, nativeSessionId);
+  if (file === null) {
+    // A missing transcript is success only when sessions/ exists.
+    if (
+      !(await lstat(root).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return true;
+    return false;
+  }
+  if (!parseOmpSession(await readFile(file, "utf8"), nativeSessionId))
+    return false;
+  if (cachedHistory?.file === file) cachedHistory = undefined;
+  await unlink(file);
+  await rm(file.slice(0, -".jsonl".length), { recursive: true, force: true });
+  const parent = dirname(file);
+  if (!(await readdir(parent)).length)
+    await rm(parent, { recursive: true, force: true });
+  return true;
+}
+
+/** The native omp session id recorded in a workspace session state file. */
+export async function nativeSessionIdFromFile(
+  stateFile: string,
+): Promise<string | null> {
+  const saved = await readFile(stateFile, "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    },
+  );
+  return saved.trim() || null;
+}

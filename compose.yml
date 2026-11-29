@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: workspace_harness
+      POSTGRES_USER: workspace_harness
+      POSTGRES_PASSWORD: ${WH_POSTGRES_PASSWORD:?set WH_POSTGRES_PASSWORD}
+    volumes:
+      - workspace-harness-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        ["CMD-SHELL", "pg_isready -U workspace_harness -d workspace_harness"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "127.0.0.1:${WH_POSTGRES_PORT:-5432}:5432"
+
+volumes:
+  workspace-harness-postgres:
