@@ -1,3 +1,4 @@
+name: webharness
 services:
   postgres:
     image: postgres:17-bookworm
