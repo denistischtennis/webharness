@@ -50,6 +50,9 @@ else process.exitCode = 1;
       dockerBin: docker,
       network: { mode: "none" },
       shmMb: 1024,
+      capAdd: ["ALL"],
+      user: "0:0",
+      devices: ["/dev/net/tun"],
       idleStopMs: 0,
       harnesses: new Map(),
       accounts: new Map([

@@ -101,8 +101,14 @@ export interface ContainerInspect {
   Name: string;
   Config?: {
     Image?: string;
+    User?: string | null;
     Labels?: Record<string, string> | null;
     Env?: string[] | null;
+  };
+  HostConfig?: {
+    CapAdd?: string[] | null;
+    CapDrop?: string[] | null;
+    Devices?: { PathOnHost: string; PathInContainer: string }[] | null;
   };
   NetworkSettings?: { Networks?: Record<string, unknown> | null };
   State?: { Status?: string };
@@ -196,6 +202,12 @@ export interface CreateContainerArgs {
   environment?: Readonly<Record<string, string>>;
   /** /dev/shm size in MiB; Docker's 64 MiB default is too small for Chromium. */
   shmMb: number;
+  /** Capabilities granted on top of the drop set; `["ALL"]` means everything. */
+  capAdd: readonly string[];
+  /** Host device paths passed with `--device`, e.g. `["/dev/net/tun"]`. */
+  devices: readonly string[];
+  /** Container user passed to `--user`; root keeps TUN/ioctl available. */
+  user: string;
 }
 
 /** Fixed container configuration; nothing here comes from clients. */
@@ -210,9 +222,10 @@ export async function createContainer(
     "-e",
     `WH_WORKSPACE_ID=${args.workspaceId}`,
     "--user",
-    "1000:1000",
+    args.user,
     "--cap-drop",
     "ALL",
+    ...args.capAdd.flatMap((capability) => ["--cap-add", capability]),
     "--security-opt",
     "no-new-privileges=true",
     "--restart",
@@ -222,6 +235,7 @@ export async function createContainer(
     "--network",
     args.network,
     ...args.volumes.flatMap((mount) => ["--volume", mount]),
+    ...args.devices.flatMap((device) => ["--device", device]),
   ];
   for (const [name, value] of Object.entries(args.environment ?? {})) {
     cli.push("-e", `${name}=${value}`);
@@ -301,11 +315,7 @@ export async function execCapture(
   argv: readonly string[],
   input?: string,
 ): Promise<{ code: number | null; stdout: Buffer }> {
-  return runDocker(
-    dockerBin,
-    ["exec", "-i", "--user", "1000:1000", container, ...argv],
-    input,
-  );
+  return runDocker(dockerBin, ["exec", "-i", container, ...argv], input);
 }
 
 /** Execute a fixed argv inside a container as a streaming child process. */
@@ -314,9 +324,7 @@ export function execStream(
   container: string,
   argv: readonly string[],
 ): ChildProcess {
-  return spawn(
-    dockerBin,
-    ["exec", "-i", "--user", "1000:1000", container, ...argv],
-    { stdio: ["pipe", "pipe", "pipe"] },
-  );
+  return spawn(dockerBin, ["exec", "-i", container, ...argv], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
 }

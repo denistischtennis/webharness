@@ -35,6 +35,8 @@ RUN for name in chromium-browser chrome google-chrome google-chrome-stable; do \
     chmod 755 "/usr/local/bin/$name"; \
   done
 
+RUN git config --system --add safe.directory '*'
+
 WORKDIR /opt/workspace-harness
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN corepack pnpm install --frozen-lockfile --prod

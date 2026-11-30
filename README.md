@@ -92,6 +92,9 @@ export WH_CREDENTIAL_KEY='different-at-least-32-byte-encryption-key'
 export WH_MODELS_FILE="$PWD/models.gateway.json"
 export WH_IDLE_STOP_MINUTES=30
 export WH_WORKSPACE_SHM_MB=1024
+export WH_WORKSPACE_CAP_ADD=ALL
+export WH_WORKSPACE_DEVICES=/dev/net/tun
+export WH_WORKSPACE_USER=0:0
 corepack pnpm accounts:bootstrap admin
 ```
 

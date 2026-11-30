@@ -27,6 +27,12 @@ export interface RuntimeConfig {
   network: RuntimeNetwork;
   /** /dev/shm size in MiB; Chromium needs more than the 64 MiB default. */
   shmMb: number;
+  /** Capabilities granted to workspace containers; `["ALL"]` keeps them inside their own rootfs. */
+  capAdd: string[];
+  /** Host device paths passed to workspace containers, e.g. `["/dev/net/tun"]`. */
+  devices: string[];
+  /** Container user; TUN/ioctl work requires root, so the default is `0:0`. */
+  user: string;
   idleStopMs: number;
   modelGatewayUrl?: string;
   modelGatewaySecret?: string;
@@ -88,12 +94,37 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     .min(64)
     .max(65_536)
     .parse(env.WH_WORKSPACE_SHM_MB ?? "1024");
+  const capAdd = (env.WH_WORKSPACE_CAP_ADD ?? "ALL")
+    .split(",")
+    .map((entry) => entry.trim().toUpperCase())
+    .filter(Boolean);
+  if (
+    !capAdd.length ||
+    capAdd.some((entry) => !/^[A-Z][A-Z0-9_]*$/.test(entry))
+  )
+    throw new Error(
+      "WH_WORKSPACE_CAP_ADD must be ALL or a comma-separated capability list.",
+    );
+  const devices = (env.WH_WORKSPACE_DEVICES ?? "/dev/net/tun")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (devices.some((entry) => !entry.startsWith("/")))
+    throw new Error(
+      "WH_WORKSPACE_DEVICES entries must be absolute device paths.",
+    );
+  const user = env.WH_WORKSPACE_USER ?? "0:0";
+  if (!/^\d+(:\d+)?$/.test(user))
+    throw new Error("WH_WORKSPACE_USER must be `uid` or `uid:gid`.");
   return {
     socketPath,
     imageId: imageParse.data,
     dockerBin: env.WH_DOCKER_BIN || "docker",
     network,
     shmMb,
+    user,
+    capAdd,
+    devices,
     idleStopMs: idleMinutes * 60_000,
     modelGatewayUrl,
     modelGatewaySecret,

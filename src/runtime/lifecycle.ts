@@ -59,22 +59,36 @@ function assertOwned(
   }
 }
 
-/** True when the container's actual image and attached network match config. */
+/** True when the container's image, user, capabilities and network match config. */
 function matchesConfig(
   container: ContainerInspect,
   imageId: string,
   network: string,
   harness: string,
   accountId: string,
+  capAdd: readonly string[],
+  devices: readonly string[],
+  user: string,
 ): boolean {
   if (container.Config?.Image !== imageId) return false;
   if (container.Config?.Labels?.["wh.harness"] !== harness) return false;
   if (container.Config?.Labels?.["wh.account"] !== accountId) return false;
+  if ((container.Config?.User ?? "") !== user) return false;
   const attached = Object.keys(container.NetworkSettings?.Networks ?? {});
   const expected = network === "none" ? [] : [network];
+  // Docker records `--cap-add ALL` verbatim rather than expanding it, so the
+  // requested capability and device sets are compared directly.
+  const actualCaps = container.HostConfig?.CapAdd ?? [];
+  const actualDevices = (container.HostConfig?.Devices ?? []).map(
+    ({ PathInContainer }) => PathInContainer,
+  );
   return (
     attached.length === expected.length &&
-    expected.every((name) => attached.includes(name))
+    expected.every((name) => attached.includes(name)) &&
+    actualCaps.length === capAdd.length &&
+    capAdd.every((capability) => actualCaps.includes(capability)) &&
+    actualDevices.length === devices.length &&
+    devices.every((device) => actualDevices.includes(device))
   );
 }
 
@@ -251,7 +265,18 @@ export class WorkspaceManager {
       if (existing !== undefined) {
         assertOwned("container", id, existing.Config?.Labels);
         const running = existing.State?.Status === "running";
-        if (matchesConfig(existing, imageId, network, harness, accountId)) {
+        if (
+          matchesConfig(
+            existing,
+            imageId,
+            network,
+            harness,
+            accountId,
+            this.#config.capAdd,
+            this.#config.devices,
+            this.#config.user,
+          )
+        ) {
           if (!running) await startContainer(dockerBin, name);
           return "running";
         }
@@ -268,6 +293,9 @@ export class WorkspaceManager {
         ],
         network,
         shmMb: this.#config.shmMb,
+        capAdd: this.#config.capAdd,
+        devices: this.#config.devices,
+        user: this.#config.user,
         volumes: [
           `${volumeName(id)}:${containerPaths.home}`,
           `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,
