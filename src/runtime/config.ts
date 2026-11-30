@@ -50,7 +50,12 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
   if (!isAbsolute(socketPath)) {
     throw new Error("WH_RUNTIME_SOCKET must be an absolute path.");
   }
-  const imageParse = workspaceImageId.safeParse(env.WH_WORKSPACE_IMAGE ?? "");
+  // Docker reports `sha256:<hex>` while Podman's `image inspect` returns the
+  // bare hex, so normalise before validating.
+  const rawImage = env.WH_WORKSPACE_IMAGE ?? "";
+  const imageParse = workspaceImageId.safeParse(
+    /^[0-9a-f]{64}$/.test(rawImage) ? `sha256:${rawImage}` : rawImage,
+  );
   if (!imageParse.success) {
     throw new Error(
       "WH_WORKSPACE_IMAGE must be a strict sha256:<64 hex> local image ID.",
