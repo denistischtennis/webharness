@@ -139,8 +139,13 @@ export async function findImage(
     "{{ .Id }}",
     imageId,
   ]);
-  const id = result.stdout.toString("utf8").trim();
-  if (id !== imageId) {
+  const raw = result.stdout.toString("utf8").trim();
+  // Docker prints `sha256:<hex>` while Podman prints the bare hex.
+  const id = raw.startsWith("sha256:") ? raw : `sha256:${raw}`;
+  const expected = imageId.startsWith("sha256:")
+    ? imageId
+    : `sha256:${imageId}`;
+  if (id !== expected) {
     throw new DockerCommandError(`image inspect ${imageId}`, null);
   }
   return id;
