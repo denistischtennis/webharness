@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Stop force-expanding a running tool card when **Keep tool calls collapsed** is enabled; the compact header, spinner, and status badge stay visible and the output opens on demand.
 - Ship Chromium in the workspace image behind launch wrappers that always pass `--no-sandbox --disable-dev-shm-usage` (workspace containers drop all capabilities, so the setuid/userns sandbox cannot work), export `CHROME_PATH`/`PUPPETEER_EXECUTABLE_PATH` for tooling, and size container `/dev/shm` through `WH_WORKSPACE_SHM_MB` (default 1024) instead of Docker's 64 MiB default.
 - Surface the **webharness** name everywhere it is shown: document title and `application-name`, PWA manifest `name`/`short_name`, the sidebar and sign-in wordmark (`<span>omp</span>web` → `<span>web</span>harness`), file-preview copy, and the theme stylesheet filename (`src/web/ompweb.css` → `src/web/webharness.css`).
 - Restrict the composer's Effort list to the selected model's declared reasoning efforts (plus the native `auto`/`off` values) instead of offering every level the harness knows about.

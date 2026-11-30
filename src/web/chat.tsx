@@ -972,7 +972,7 @@ function TranscriptEntryView({
         className="activity-row tool"
         data-status={entry.status}
         aria-label={`${toolStatusLabel(entry.status)} tool: ${entry.title}`}
-        open={activeTool || open}
+        open={activeTool && !preferences.keepToolCallsCollapsed ? true : open}
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
         <summary className="activity-row-trigger">
