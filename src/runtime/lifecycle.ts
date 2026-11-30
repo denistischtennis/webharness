@@ -59,9 +59,10 @@ function assertOwned(
   }
 }
 
-/** True when the container's image, user, capabilities, mounts and network match config. */
-function matchesConfig(
+/** True when the existing container already reflects the current configuration. */
+async function matchesConfig(
   container: ContainerInspect,
+  dockerBin: string,
   imageId: string,
   network: string,
   harness: string,
@@ -70,11 +71,24 @@ function matchesConfig(
   devices: readonly string[],
   user: string,
   volumes: readonly string[],
-): boolean {
-  if (container.Config?.Image !== imageId) return false;
+): Promise<boolean> {
+  const hex = (value: string) => value.replace(/^sha256:/, "");
+  // Docker reports the image id while Podman reports the tag reference, so a
+  // non-hex value is resolved through the engine before comparing.
+  const reported = container.Config?.Image ?? "";
+  const actualImage =
+    hex(reported).length === 64
+      ? hex(reported)
+      : hex(await findImage(dockerBin, reported).catch(() => ""));
+  if (actualImage !== hex(imageId)) return false;
   if (container.Config?.Labels?.["wh.harness"] !== harness) return false;
   if (container.Config?.Labels?.["wh.account"] !== accountId) return false;
-  if ((container.Config?.User ?? "") !== user) return false;
+  const reportedUser = container.Config?.User ?? "";
+  const wantUser = user.includes(":") ? user : `${user}:0`;
+  const haveUser = reportedUser.includes(":")
+    ? reportedUser
+    : `${reportedUser}:0`;
+  if (haveUser !== wantUser) return false;
   const attached = Object.keys(container.NetworkSettings?.Networks ?? {});
   const expected = network === "none" ? [] : [network];
   // Docker records `--cap-add ALL` verbatim while Podman expands it into the
@@ -87,18 +101,27 @@ function matchesConfig(
           .sort()
           .join(",");
   const actualCaps = container.HostConfig?.CapAdd ?? [];
+  // Podman leaves HostConfig.Devices empty for some `--device` entries, so an
+  // empty report never contradicts the request.
   const actualDevices = (container.HostConfig?.Devices ?? []).map(
-    ({ PathInContainer }) => PathInContainer,
+    ({ PathOnHost, PathInContainer }) => PathInContainer ?? PathOnHost,
   );
-  const actualBinds = container.HostConfig?.Binds ?? [];
+  const devicesOk =
+    devices.length === 0 ||
+    actualDevices.length === 0 ||
+    (actualDevices.length === devices.length &&
+      devices.every((device) => actualDevices.includes(device)));
+  // Docker reports `source:target`, Podman appends mount options.
+  const bindKey = (entry: string) => entry.split(":").slice(0, 2).join(":");
+  const actualBinds = (container.HostConfig?.Binds ?? []).map(bindKey);
+  const expectedBinds = volumes.map(bindKey);
   return (
     attached.length === expected.length &&
     expected.every((name) => attached.includes(name)) &&
     capKey(actualCaps) === capKey(capAdd) &&
-    actualDevices.length === devices.length &&
-    devices.every((device) => actualDevices.includes(device)) &&
-    actualBinds.length === volumes.length &&
-    volumes.every((mount) => actualBinds.includes(mount))
+    devicesOk &&
+    actualBinds.length === expectedBinds.length &&
+    expectedBinds.every((mount) => actualBinds.includes(mount))
   );
 }
 
@@ -281,8 +304,9 @@ export class WorkspaceManager {
         assertOwned("container", id, existing.Config?.Labels);
         const running = existing.State?.Status === "running";
         if (
-          matchesConfig(
+          await matchesConfig(
             existing,
+            dockerBin,
             imageId,
             network,
             harness,
