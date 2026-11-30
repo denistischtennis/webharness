@@ -100,6 +100,7 @@ export async function handleChat(
   }
   manager.touch(rawId);
   if (
+    route === "session" ||
     route === "prompt" ||
     route === "steer" ||
     route === "events" ||

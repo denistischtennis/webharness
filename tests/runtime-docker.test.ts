@@ -178,6 +178,14 @@ test("Docker runtime streams through omp and preserves a workspace across replac
     ).status,
     204,
   );
+  const stoppedSession = randomUUID();
+  const stoppedRead = await call(`${sessionRoute(stoppedSession)}/session`);
+  assert.equal(stoppedRead.status, 200, stoppedRead.output);
+  assert.equal(
+    sessionSnapshot.parse(JSON.parse(stoppedRead.output)).status,
+    "ready",
+  );
+  await call("/stop", {});
   const stream = await open(`${sessionRoute(firstSession)}/events`);
   t.after(() => {
     stream.destroy();

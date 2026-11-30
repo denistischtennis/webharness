@@ -16,6 +16,7 @@ import {
   diagnosticReport,
   inviteInput,
   loginInput,
+  type PublicWorkspace,
   providerConnectInput,
   publicWorkspace,
   publicWorkspaceSession,
@@ -251,6 +252,37 @@ export async function registerPortal(
       },
     );
     return result.status === 204;
+  }
+
+  function workspaceReady(
+    actor: Actor,
+    id: string,
+    reply: FastifyReply,
+  ): PublicWorkspace | undefined {
+    const workspace = accounts
+      .workspaces(actor)
+      .find(({ id: candidate }) => candidate === id);
+    if (!workspace) {
+      responseError(reply, 404, "Workspace not found.");
+      return;
+    }
+    if (workspace.provisioning.state === "provisioning") {
+      responseError(
+        reply,
+        409,
+        `Workspace creation is ${workspace.provisioning.progress}% complete: ${workspace.provisioning.message}.`,
+      );
+      return;
+    }
+    if (workspace.provisioning.state === "failed") {
+      responseError(
+        reply,
+        409,
+        workspace.provisioning.error ?? "Workspace creation failed.",
+      );
+      return;
+    }
+    return workspace;
   }
 
   async function provisionWorkspace(
@@ -2036,8 +2068,13 @@ export async function registerPortal(
           !accounts.activeSession(actor, input.data.id, input.data.sessionId)
         )
           return responseError(reply, 404, "Workspace session not found.");
+        if (!workspaceReady(actor, input.data.id, reply)) return reply;
         if (!(await registerWorkspace(actor, input.data.id)))
-          return responseError(reply, 502, "Workspace harness is unavailable.");
+          return responseError(
+            reply,
+            502,
+            "Workspace runtime registration failed.",
+          );
         track(reply, actor);
         forward(
           socket,
@@ -2070,8 +2107,13 @@ export async function registerPortal(
           !accounts.activeSession(actor, input.data.id, input.data.sessionId)
         )
           return responseError(reply, 404, "Workspace session not found.");
+        if (!workspaceReady(actor, input.data.id, reply)) return reply;
         if (!(await registerWorkspace(actor, input.data.id)))
-          return responseError(reply, 502, "Workspace harness is unavailable.");
+          return responseError(
+            reply,
+            502,
+            "Workspace runtime registration failed.",
+          );
         const body = schema.safeParse(request.body);
         if (!body.success)
           return invalidWorkspaceAction(reply, action, body.error);
@@ -2102,8 +2144,13 @@ export async function registerPortal(
       if (!input.success || !accounts.canAccess(actor, input.data.id))
         return responseError(reply, 404, "Workspace not found.");
       const id = input.data.id;
+      if (!workspaceReady(actor, id, reply)) return reply;
       if (!(await registerWorkspace(actor, id)))
-        return responseError(reply, 502, "Workspace harness is unavailable.");
+        return responseError(
+          reply,
+          502,
+          "Workspace runtime registration failed.",
+        );
       track(reply, actor);
       const onResult =
         actor.role === "admin" && suffix !== ""
@@ -2135,8 +2182,13 @@ export async function registerPortal(
       const input = workspaceParams.safeParse(request.params);
       if (!input.success || !accounts.canAccess(actor, input.data.id))
         return responseError(reply, 404, "Workspace not found.");
+      if (!workspaceReady(actor, input.data.id, reply)) return reply;
       if (!(await registerWorkspace(actor, input.data.id)))
-        return responseError(reply, 502, "Workspace harness is unavailable.");
+        return responseError(
+          reply,
+          502,
+          "Workspace runtime registration failed.",
+        );
       const body = schema.safeParse(request.body);
       if (!body.success)
         return invalidWorkspaceAction(reply, action, body.error);
