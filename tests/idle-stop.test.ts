@@ -36,12 +36,18 @@ test("idle sweep stops only expired idle workspaces, never busy or connected one
   manager.touch(idle);
   manager.touch(busy);
   const disconnect = manager.connect(connected);
+  const passive = randomUUID();
+  const disconnectPassive = manager.connect(passive, "passive");
 
   assert.deepEqual(await manager.sweepIdle(Date.now()), []);
-  assert.deepEqual(await manager.sweepIdle(Date.now() + 1_001), [idle]);
+  assert.deepEqual(await manager.sweepIdle(Date.now() + 1_001), [
+    idle,
+    passive,
+  ]);
   assert.deepEqual(await manager.sweepIdle(Date.now() + 2_001), []);
 
   disconnect();
+  disconnectPassive();
   assert.deepEqual(await manager.sweepIdle(Date.now() + 3_002), [connected]);
 
   const persistent = randomUUID();

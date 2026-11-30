@@ -98,20 +98,33 @@ export async function handleChat(
       return reply.code(400).send({ error: "Invalid chat action." });
     input = JSON.stringify(parsed.data);
   }
-  manager.touch(rawId);
+  const passive =
+    route === "events" ||
+    route === "file-events" ||
+    route === "activity" ||
+    route === "file";
+  if (!passive) manager.touch(rawId);
+  if (passive && (await manager.status(rawId)) !== "running")
+    return reply.code(409).send({ error: "Workspace stopped while idle." });
   if (
     route === "session" ||
     route === "prompt" ||
     route === "steer" ||
-    route === "events" ||
     route === "delete" ||
     route === "history" ||
     route === "subagent"
   ) {
     await manager.start(rawId);
     await manager.waitUntilReady(rawId, sessionId);
+  } else if (route === "events") {
+    await manager.waitUntilReady(rawId, sessionId);
   } else if (
     route === "file-events" ||
+    route === "activity" ||
+    route === "file"
+  ) {
+    await manager.waitUntilRunnerReady(rawId);
+  } else if (
     route === "settings" ||
     route === "setting" ||
     route === "extensions" ||
@@ -122,7 +135,6 @@ export async function handleChat(
     route === "global-mcps-sync" ||
     route === "global-tools-sync" ||
     route === "diagnostic" ||
-    route === "activity" ||
     route === "tasks" ||
     route === "tasks-run" ||
     route === "extensions-upgrade" ||
@@ -130,7 +142,6 @@ export async function handleChat(
     route === "extensions-rollback" ||
     route === "tree" ||
     route === "search-files" ||
-    route === "file" ||
     route === "download" ||
     route === "git-status" ||
     route === "git-diff" ||
@@ -143,7 +154,7 @@ export async function handleChat(
   const downstream = reply.raw;
   if (downstream.destroyed) return;
 
-  const disconnect = manager.connect(rawId);
+  const disconnect = manager.connect(rawId, passive ? "passive" : "active");
   const child = execStream(config.dockerBin, container.Id, [
     "node",
     "--experimental-strip-types",
@@ -246,7 +257,7 @@ export async function handleChat(
     clearTimeout(deadline);
     downstream.removeListener("close", stop);
     disconnect();
-    manager.touch(rawId);
+    if (!passive) manager.touch(rawId);
     stop();
   }
   if (!downstream.headersSent && !downstream.destroyed) {

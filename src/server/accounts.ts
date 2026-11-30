@@ -501,6 +501,36 @@ export class Accounts {
     }));
   }
 
+  runtimeWorkspaces(): {
+    id: string;
+    harness: HarnessId;
+    autoStop: boolean;
+    accountId: string;
+    imageId: string | null;
+  }[] {
+    return (
+      this.#db
+        .prepare(`
+          SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
+                 workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId
+          FROM workspaces
+          LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
+          WHERE workspaces.provisioning_state = 'ready'
+          ORDER BY workspaces.id
+        `)
+        .all() as {
+        id: string;
+        harness: HarnessId;
+        autoStop: number;
+        accountId: string;
+        imageId: string | null;
+      }[]
+    ).map((workspace) => ({
+      ...workspace,
+      autoStop: workspace.autoStop === 1,
+    }));
+  }
+
   workspaceOwnerId(id: string): string | undefined {
     return (
       this.#db

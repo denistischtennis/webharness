@@ -202,6 +202,26 @@ export async function registerPortal(
   let failedAuth = 0;
   let authReset = Date.now() + 60_000;
 
+  await Promise.all(
+    accounts.runtimeWorkspaces().map(async (workspace) => {
+      await models.registerWorkspace(
+        workspace.accountId,
+        workspace.id,
+        workspace.harness,
+      );
+      const registration = await runtimeCall(
+        runtimeSocket,
+        "POST",
+        "/api/workspaces/register",
+        workspace,
+      );
+      if (registration.status !== 204)
+        throw new Error(
+          `Workspace ${workspace.id} could not be registered with the runtime.`,
+        );
+    }),
+  );
+
   function identify(request: FastifyRequest) {
     const cookies = request.headers.cookie?.split(";");
     const prefix = `${cookieName}=`;

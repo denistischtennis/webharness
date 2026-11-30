@@ -87,6 +87,7 @@ test("Docker runtime streams through omp and preserves a workspace across replac
       WH_RUNTIME_SOCKET: socket,
       WH_WORKSPACE_IMAGE: image,
       WH_NETWORK: network,
+      WH_IDLE_STOP_MINUTES: "0.05",
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -186,12 +187,8 @@ test("Docker runtime streams through omp and preserves a workspace across replac
     "ready",
   );
   await call("/stop", {});
-  const stream = await open(`${sessionRoute(firstSession)}/events`);
-  t.after(() => {
-    stream.destroy();
-  });
-  assert.equal(stream.statusCode, 200);
-  assert.match(stream.headers["content-type"] ?? "", /^text\/event-stream/);
+  const stoppedStream = await call(`${sessionRoute(firstSession)}/events`);
+  assert.equal(stoppedStream.status, 409, stoppedStream.output);
   assert.equal(
     (
       await call(`${sessionRoute(firstSession)}/prompt`, {
@@ -202,6 +199,12 @@ test("Docker runtime streams through omp and preserves a workspace across replac
     202,
   );
   await ready(firstSession);
+  const stream = await open(`${sessionRoute(firstSession)}/events`);
+  t.after(() => {
+    stream.destroy();
+  });
+  assert.equal(stream.statusCode, 200);
+  assert.match(stream.headers["content-type"] ?? "", /^text\/event-stream/);
   const secondStream = await open(`${sessionRoute(secondSession)}/events`);
   t.after(() => secondStream.destroy());
   assert.equal(secondStream.statusCode, 200);
@@ -304,4 +307,8 @@ test("Docker runtime streams through omp and preserves a workspace across replac
     ).stdout.trim(),
     "approved",
   );
+  await until(async () => {
+    const status = runtimeWorkspace.parse(JSON.parse((await call("")).output));
+    if (status.status === "stopped") return true;
+  }, "idle shutdown with a passive event stream open");
 });

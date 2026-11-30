@@ -165,16 +165,24 @@ export class WorkspaceManager {
     return state;
   }
   setAutoStop(rawId: string, enabled: boolean): void {
-    this.#autoStop.set(WorkspaceManager.#validate(rawId), enabled);
+    const id = WorkspaceManager.#validate(rawId);
+    const previous = this.#autoStop.get(id);
+    this.#autoStop.set(id, enabled);
+    const state = this.#state(id);
+    if (enabled && previous === false) state.lastActivity = Date.now();
   }
 
   touch(rawId: string): void {
     this.#state(WorkspaceManager.#validate(rawId)).lastActivity = Date.now();
   }
 
-  connect(rawId: string): () => void {
+  connect(
+    rawId: string,
+    activity: "active" | "passive" = "active",
+  ): () => void {
     const id = WorkspaceManager.#validate(rawId);
     const state = this.#state(id);
+    if (activity === "passive") return () => undefined;
     state.connections++;
     state.lastActivity = Date.now();
     let closed = false;

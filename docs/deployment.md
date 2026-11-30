@@ -184,7 +184,9 @@ administrator can invite Owner accounts from **Administration → Accounts**.
 
 The first prompt starts a stopped workspace automatically. Auto-stop is enabled
 for new workspaces and defaults to 30 idle minutes. A running turn, pending
-approval, open request, or live event stream prevents idle shutdown.
+approval, terminal, or active request prevents idle shutdown. Passive browser
+event streams do not keep a workspace running and do not restart it after an
+idle stop.
 
 ## Runtime permissions
 
