@@ -137,7 +137,9 @@ backups.
 ### Workspaces and sessions
 
 Each workspace owns one persistent environment and can contain several native
-agent sessions. Sessions can be renamed, archived, restored, bookmarked, and
+agent sessions. Creation shows measured progress through runtime, settings,
+Skills, MCP, and Tool provisioning; the workspace opens only after those phases
+are complete. Sessions can be renamed, archived, restored, bookmarked, and
 opened in tabs. Auto-stop pauses idle workspace containers without deleting
 their named volumes or native history.
 

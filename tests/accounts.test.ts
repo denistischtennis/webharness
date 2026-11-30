@@ -7,6 +7,8 @@ import {
   diagnosticReport,
   inviteResult,
   portalState,
+  publicWorkspace,
+  workspaceProvisioning,
 } from "../src/shared/portal.ts";
 import { sessionSnapshot } from "../src/shared/session.ts";
 import { nativeHistoryResponse } from "../src/shared/session-lifecycle.ts";
@@ -41,6 +43,29 @@ test("invited accounts cannot access other workspaces; revocation closes live st
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+  async function waitForProvisioning(id: string, cookie: string) {
+    let last = workspaceProvisioning.parse({
+      state: "provisioning",
+      phase: "database",
+      progress: 5,
+      message: "Creating workspace record",
+      error: null,
+    });
+    for (let attempt = 0; attempt < 10_000; attempt++) {
+      const response = await call(`workspaces/${id}/provisioning`, cookie);
+      assert.equal(response.status, 200);
+      last = workspaceProvisioning.parse(await response.json());
+      if (last.state === "ready") return;
+      if (last.state === "failed")
+        throw new Error(last.error ?? "Provisioning failed.");
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setImmediate(resolve);
+      await promise;
+    }
+    throw new Error(
+      `Workspace provisioning timed out at ${last.phase} (${last.progress}%).`,
+    );
+  }
   async function credentials(path: string, body: object) {
     const response = await call(path, undefined, body);
     assert.equal(response.status, 204);
@@ -152,20 +177,14 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     name: "Named workspace",
     harness: "omp",
   });
-  assert.equal(created.status, 201);
-  const createdWorkspace = (await created.json()) as {
-    id: string;
-    name: string;
-    ownerUsername: string;
-    harness: string;
-    sessions: { id: string; name: string; archivedAt: string | null }[];
-    autoStop: boolean;
-  };
+  assert.equal(created.status, 202);
+  const createdWorkspace = publicWorkspace.parse(await created.json());
   assert.equal(createdWorkspace.name, "Named workspace");
   assert.equal(createdWorkspace.ownerUsername, "first");
   assert.equal(createdWorkspace.harness, "omp");
   assert.equal(createdWorkspace.sessions.length, 1);
   assert.equal(createdWorkspace.autoStop, true);
+  await waitForProvisioning(createdWorkspace.id, first.cookie);
   const creationRegistration = runtime.forwarded.findIndex((path) =>
     path.startsWith(`registration:{"id":"${createdWorkspace.id}"`),
   );
@@ -185,8 +204,10 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     name: "Codex workspace",
     harness: "codex",
   });
-  assert.equal(codex.status, 201);
-  assert.equal(((await codex.json()) as { harness: string }).harness, "codex");
+  assert.equal(codex.status, 202);
+  const codexWorkspace = publicWorkspace.parse(await codex.json());
+  assert.equal(codexWorkspace.harness, "codex");
+  await waitForProvisioning(codexWorkspace.id, first.cookie);
   assert.equal(createdWorkspace.sessions[0]?.name, "Session 1");
   assert.equal(createdWorkspace.sessions[0]?.archivedAt, null);
   assert.equal(
@@ -287,8 +308,9 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     name: "Lifecycle workspace",
     harness: "omp",
   });
-  assert.equal(lifecycleWorkspace.status, 201);
+  assert.equal(lifecycleWorkspace.status, 202);
   const lifecycleId = ((await lifecycleWorkspace.json()) as { id: string }).id;
+  await waitForProvisioning(lifecycleId, first.cookie);
   assert.equal(
     (await call(`workspaces/${lifecycleId}/stop`, first.cookie, {})).status,
     204,
@@ -345,7 +367,11 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     name: "Workspace with saved defaults",
     harness: "omp",
   });
-  assert.equal(workspaceWithDefaults.status, 201);
+  assert.equal(workspaceWithDefaults.status, 202);
+  const defaultsWorkspace = publicWorkspace.parse(
+    await workspaceWithDefaults.json(),
+  );
+  await waitForProvisioning(defaultsWorkspace.id, second.cookie);
   assert.equal(secondState.providers[0]?.connected, false);
   assert.equal(secondState.account?.credentialsActive, false);
   const connectedResponse = await call("account/providers", second.cookie, {

@@ -25,6 +25,7 @@ import {
   usageReportInput,
   workspaceAutoStopInput,
   workspaceId,
+  workspaceProvisioning,
   workspaceSessionId,
   workspaceUsage,
 } from "../shared/portal.ts";
@@ -227,7 +228,16 @@ export async function registerPortal(
     }
     return actor;
   }
-  async function registerWorkspace(actor: Actor, id: string): Promise<boolean> {
+  async function registerWorkspace(
+    actor: Actor,
+    id: string,
+    requireReady = true,
+  ): Promise<boolean> {
+    const visible = accounts
+      .workspaces(actor)
+      .find(({ id: candidate }) => candidate === id);
+    if (!visible || (requireReady && visible.provisioning.state !== "ready"))
+      return false;
     const workspace = accounts.runtimeWorkspace(actor, id);
     if (!workspace) return false;
     await models.registerWorkspace(workspace.accountId, id, workspace.harness);
@@ -247,18 +257,25 @@ export async function registerPortal(
     actor: Actor,
     id: string,
     harness: HarnessId,
+    progress: (phase: z.infer<typeof workspaceProvisioning>["phase"]) => void,
   ): Promise<void> {
+    progress("runtime");
     await skills.ensure(actor.id);
-    if (!(await registerWorkspace(actor, id)))
+    if (!(await registerWorkspace(actor, id, false)))
       throw new Error("Workspace runtime could not be initialized.");
+    progress("settings");
     if (!(await syncWorkspaceSettings(actor, harness, id)))
       throw new Error("Workspace defaults could not be initialized.");
+    progress("skills");
     if (!(await syncGlobalSkills(actor.id, id)))
       throw new Error("Global Skills could not be installed.");
+    progress("mcps");
     if (!(await syncGlobalMcps(actor.id, id)))
       throw new Error("Global MCPs could not be installed.");
+    progress("tools");
     if (!(await syncGlobalTools(actor.id, id)))
       throw new Error("Global Tools could not be installed.");
+    progress("ready");
   }
 
   async function syncGlobalSkills(
@@ -713,27 +730,47 @@ export async function registerPortal(
       input.data.harness,
     );
     const created = publicWorkspace.parse(workspace);
-    try {
-      await provisionWorkspace(actor, workspace.id, input.data.harness);
-    } catch (failure) {
-      await runtimeCall(
-        runtimeSocket,
-        "POST",
-        `/api/workspaces/${workspace.id}/delete`,
-        {},
-      ).catch(() => undefined);
-      accounts.deleteWorkspace(actor, workspace.id);
-      console.error(
-        `Workspace ${workspace.id} provisioning failed:`,
-        failure instanceof Error ? failure.message : failure,
+    let currentPhase: z.infer<typeof workspaceProvisioning>["phase"] =
+      "database";
+    const progress = (phase: typeof currentPhase) => {
+      currentPhase = phase;
+      return accounts.setWorkspaceProvisioning(
+        workspace.id,
+        phase === "ready" ? "ready" : "provisioning",
+        phase,
       );
-      return responseError(
-        reply,
-        502,
-        "Workspace provisioning failed. No workspace was created.",
+    };
+    void provisionWorkspace(
+      actor,
+      workspace.id,
+      input.data.harness,
+      progress,
+    ).catch((failure) => {
+      const message =
+        failure instanceof Error
+          ? failure.message
+          : "Workspace provisioning failed.";
+      accounts.setWorkspaceProvisioning(
+        workspace.id,
+        "failed",
+        currentPhase,
+        message,
       );
-    }
-    return reply.code(201).send(created);
+      console.error(`Workspace ${workspace.id} provisioning failed:`, message);
+    });
+    return reply.code(202).send(created);
+  });
+  app.get("/api/workspaces/:id/provisioning", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = workspaceParams.safeParse(request.params);
+    if (!params.success)
+      return responseError(reply, 400, "Invalid workspace ID.");
+    const workspace = accounts
+      .workspaces(actor)
+      .find(({ id }) => id === params.data.id);
+    if (!workspace) return responseError(reply, 404, "Workspace not found.");
+    return workspaceProvisioning.parse(workspace.provisioning);
   });
   app.post("/api/workspaces/:id/auto-stop", async (request, reply) => {
     const actor = authenticate(request, reply);

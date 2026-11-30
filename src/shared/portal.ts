@@ -270,6 +270,61 @@ export const publicWorkspaceSession = z.object({
   name: sessionName,
   archivedAt: z.string().nullable(),
 });
+export const workspaceProvisioningPhase = z.enum([
+  "database",
+  "runtime",
+  "settings",
+  "skills",
+  "mcps",
+  "tools",
+  "ready",
+]);
+export const workspaceProvisioningState = z.enum([
+  "provisioning",
+  "ready",
+  "failed",
+]);
+export type WorkspaceProvisioningPhase = z.infer<
+  typeof workspaceProvisioningPhase
+>;
+export const workspaceProvisioning = z
+  .object({
+    state: workspaceProvisioningState,
+    phase: workspaceProvisioningPhase,
+    progress: z.number().int().min(0).max(100),
+    message: z.string().min(1).max(200),
+    error: z.string().min(1).max(500).nullable(),
+  })
+  .strict();
+export type WorkspaceProvisioning = z.infer<typeof workspaceProvisioning>;
+
+const provisioningSteps: Record<
+  WorkspaceProvisioningPhase,
+  { progress: number; message: string }
+> = {
+  database: { progress: 5, message: "Creating workspace record" },
+  runtime: { progress: 20, message: "Preparing the workspace runtime" },
+  settings: { progress: 35, message: "Applying agent settings" },
+  skills: { progress: 55, message: "Installing Skills" },
+  mcps: { progress: 75, message: "Configuring MCP servers" },
+  tools: { progress: 90, message: "Activating Tools" },
+  ready: { progress: 100, message: "Workspace ready" },
+};
+
+export function workspaceProvisioningValue(
+  state: WorkspaceProvisioning["state"],
+  phase: WorkspaceProvisioningPhase,
+  error: string | null = null,
+): WorkspaceProvisioning {
+  const step = provisioningSteps[phase];
+  return workspaceProvisioning.parse({
+    state,
+    phase,
+    progress: step.progress,
+    message: state === "failed" ? "Workspace creation failed" : step.message,
+    error,
+  });
+}
 export const publicWorkspace = z.preprocess(
   (value) => {
     if (!value || typeof value !== "object" || "ownerUsername" in value)
@@ -283,6 +338,9 @@ export const publicWorkspace = z.preprocess(
     ownerUsername: usernameInput,
     harness: harnessId,
     autoStop: z.boolean().default(true),
+    provisioning: workspaceProvisioning.default(
+      workspaceProvisioningValue("ready", "ready"),
+    ),
     sessions: z.array(publicWorkspaceSession).min(1),
   }),
 );

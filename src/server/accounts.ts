@@ -9,10 +9,13 @@ import { lstat, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { stateDir } from "../shared/config.ts";
-import type {
-  HarnessId,
-  PublicAccount,
-  PublicWorkspace,
+import {
+  type HarnessId,
+  type PublicAccount,
+  type PublicWorkspace,
+  workspaceProvisioningPhase,
+  workspaceProvisioningState,
+  workspaceProvisioningValue,
 } from "../shared/portal.ts";
 
 const inviteLifetime = 24 * 60 * 60 * 1000;
@@ -194,6 +197,25 @@ export class Accounts {
       !workspaceColumns.some(({ name }) => name === "active_build_id")
     )
       db.exec("ALTER TABLE workspaces ADD COLUMN active_build_id TEXT");
+    if (
+      shape &&
+      !workspaceColumns.some(({ name }) => name === "provisioning_state")
+    )
+      db.exec(
+        "ALTER TABLE workspaces ADD COLUMN provisioning_state TEXT NOT NULL DEFAULT 'ready'",
+      );
+    if (
+      shape &&
+      !workspaceColumns.some(({ name }) => name === "provisioning_phase")
+    )
+      db.exec(
+        "ALTER TABLE workspaces ADD COLUMN provisioning_phase TEXT NOT NULL DEFAULT 'ready'",
+      );
+    if (
+      shape &&
+      !workspaceColumns.some(({ name }) => name === "provisioning_error")
+    )
+      db.exec("ALTER TABLE workspaces ADD COLUMN provisioning_error TEXT");
     const sessionShape = db
       .prepare(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace_sessions'",
@@ -213,7 +235,9 @@ export class Accounts {
         id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id),
         name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp',
         auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1)),
-        dockerfile TEXT, build_context BLOB, build_context_name TEXT, active_build_id TEXT
+        dockerfile TEXT, build_context BLOB, build_context_name TEXT, active_build_id TEXT,
+        provisioning_state TEXT NOT NULL DEFAULT 'ready',
+        provisioning_phase TEXT NOT NULL DEFAULT 'ready', provisioning_error TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS workspace_sessions (
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -408,22 +432,35 @@ export class Accounts {
     const workspaces = this.#db
       .prepare(`
       SELECT workspaces.id, workspaces.name, accounts.username AS ownerUsername, workspaces.harness,
-             workspaces.auto_stop AS autoStop
+             workspaces.auto_stop AS autoStop, workspaces.provisioning_state AS provisioningState,
+             workspaces.provisioning_phase AS provisioningPhase,
+             workspaces.provisioning_error AS provisioningError
       FROM workspaces JOIN accounts ON accounts.id = workspaces.owner_id
       WHERE ? = 'admin' OR owner_id = ? ORDER BY ownerUsername, workspaces.name, workspaces.id
     `)
       .all(actor.role, actor.id) as (Omit<
       PublicWorkspace,
-      "sessions" | "autoStop"
+      "sessions" | "autoStop" | "provisioning"
     > & {
       autoStop: number;
+      provisioningState: PublicWorkspace["provisioning"]["state"];
+      provisioningPhase: PublicWorkspace["provisioning"]["phase"];
+      provisioningError: string | null;
     })[];
     const sessionQuery = this.#db.prepare(
       "SELECT id, name, CASE WHEN archived_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', archived_at / 1000.0, 'unixepoch') END AS archivedAt FROM workspace_sessions WHERE workspace_id = ? ORDER BY archived_at IS NOT NULL, created_at, id",
     );
     return workspaces.map((workspace) => ({
-      ...workspace,
+      id: workspace.id,
+      name: workspace.name,
+      ownerUsername: workspace.ownerUsername,
+      harness: workspace.harness,
       autoStop: workspace.autoStop === 1,
+      provisioning: workspaceProvisioningValue(
+        workspaceProvisioningState.parse(workspace.provisioningState),
+        workspaceProvisioningPhase.parse(workspace.provisioningPhase),
+        workspace.provisioningError,
+      ),
       sessions: sessionQuery.all(workspace.id) as PublicWorkspace["sessions"],
     }));
   }
@@ -525,7 +562,7 @@ export class Accounts {
       const id = randomUUID();
       this.#db
         .prepare(
-          "INSERT INTO workspaces (id, owner_id, name, harness) VALUES (?, ?, ?, ?)",
+          "INSERT INTO workspaces (id, owner_id, name, harness, provisioning_state, provisioning_phase) VALUES (?, ?, ?, ?, 'provisioning', 'database')",
         )
         .run(id, actor.id, name, harness);
       const workspaceSession = { id, name: "Session 1", archivedAt: null };
@@ -541,9 +578,27 @@ export class Accounts {
         ownerUsername: actor.username,
         harness,
         autoStop: true,
+        provisioning: workspaceProvisioningValue("provisioning", "database"),
         sessions: [workspaceSession],
       };
     });
+  }
+
+  setWorkspaceProvisioning(
+    id: string,
+    state: PublicWorkspace["provisioning"]["state"],
+    phase: PublicWorkspace["provisioning"]["phase"],
+    error: string | null = null,
+  ): boolean {
+    return (
+      this.#db
+        .prepare(`
+          UPDATE workspaces
+          SET provisioning_state = ?, provisioning_phase = ?, provisioning_error = ?
+          WHERE id = ?
+        `)
+        .run(state, phase, error, id).changes > 0
+    );
   }
 
   canAccess(actor: Actor, id: string) {

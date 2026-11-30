@@ -15,6 +15,36 @@ async function redeem(page: Page, code: string) {
   ).toBeVisible();
 }
 
+test("shows real workspace provisioning progress before opening", async ({
+  page,
+}) => {
+  const runtime = await createPortalRuntime({ provisioningDelayMs: 900 });
+  try {
+    await page.goto(runtime.url);
+    await redeem(page, runtime.invitation);
+    await page.getByLabel("Workspace name").fill("Provisioned project");
+    await page.getByRole("button", { name: "New workspace" }).click();
+    const progress = page.getByRole("region", {
+      name: "Creating Provisioned project",
+    });
+    await expect(progress).toBeVisible();
+    await expect(progress).toContainText("Preparing the workspace runtime");
+    await expect(progress.getByRole("progressbar")).toHaveAttribute(
+      "value",
+      "20",
+    );
+    await expect(
+      page.getByRole("button", { name: "Creating…" }),
+    ).toBeDisabled();
+    await expect(
+      page.getByRole("textbox", { name: "Message omp" }),
+    ).toBeVisible();
+    await expect(progress).toHaveCount(0);
+  } finally {
+    await runtime.close();
+  }
+});
+
 test("does not request an extension preview when no bundle update exists", async ({
   page,
 }) => {

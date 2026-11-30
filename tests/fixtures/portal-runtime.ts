@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, request, type ServerResponse } from "node:http";
 import { type AddressInfo, createServer as probePort } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,6 +21,7 @@ import {
 export async function createPortalRuntime(options?: {
   extensionUpdateAvailable?: boolean;
   eventDelayMs?: number;
+  provisioningDelayMs?: number;
 }) {
   const root = await mkdtemp(join(tmpdir(), "wh-accounts-"));
   const promisePort = probePort().listen(0, "127.0.0.1");
@@ -30,6 +31,8 @@ export async function createPortalRuntime(options?: {
   await once(promisePort, "close");
   const url = `http://127.0.0.1:${port}`;
   const socket = join(root, "test.sock");
+  const toolSource = join(root, "global-tools-source");
+  await mkdir(toolSource);
   const modelsFile = join(root, "models.json");
   await writeFile(
     modelsFile,
@@ -68,6 +71,7 @@ export async function createPortalRuntime(options?: {
     WH_RUNTIME_SOCKET: socket,
     WH_MODELS_FILE: modelsFile,
     WH_GATEWAY_SECRET: "fixture-gateway-secret-with-at-least-32-bytes",
+    WH_GLOBAL_TOOLS_SOURCE: toolSource,
     WH_CREDENTIAL_KEY: "fixture-credential-key-with-at-least-32-bytes",
   };
   const running = new Set<string>();
@@ -82,6 +86,7 @@ export async function createPortalRuntime(options?: {
   const registeredWorkspaces = new Set<string>();
   let approvalMode = "write";
   const extensionUpdateAvailable = options?.extensionUpdateAvailable ?? true;
+  const provisioningDelayMs = options?.provisioningDelayMs ?? 0;
   const snapshot = sessionSnapshot.parse({
     workspace: "workspace",
     status: "ready",
@@ -211,6 +216,11 @@ export async function createPortalRuntime(options?: {
     if (path === "/api/workspaces/register" && req.method === "POST") {
       forwarded.push(`registration:${requestBody}`);
       const registration = JSON.parse(requestBody) as { id?: unknown };
+      if (provisioningDelayMs) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        setTimeout(resolve, provisioningDelayMs);
+        await promise;
+      }
       if (typeof registration.id === "string")
         registeredWorkspaces.add(registration.id);
       return res.writeHead(204).end();

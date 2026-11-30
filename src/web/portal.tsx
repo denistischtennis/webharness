@@ -62,6 +62,7 @@ import {
   type UsageReport,
   usageReport,
   type WorkspaceUsage,
+  workspaceProvisioning,
   workspaceUsage,
 } from "../shared/portal.ts";
 import {
@@ -695,10 +696,12 @@ function AccountHome({
         <button
           type="button"
           className="sidebar-new-session"
+          disabled={currentWorkspace()?.provisioning.state === "provisioning"}
           onClick={() => {
             const workspace = currentWorkspace();
-            if (workspace) void createSession(workspace);
-            else {
+            if (workspace?.provisioning.state === "ready")
+              void createSession(workspace);
+            else if (!workspace) {
               setView({ kind: "overview" });
               setNavigation(false);
               window.setTimeout(
@@ -751,91 +754,103 @@ function AccountHome({
                     }
                   </small>
                 </button>
-                <fieldset
-                  className="workspace-sessions"
-                  id={sessionsId}
-                  aria-label={`${workspace.name} sessions`}
-                  hidden={collapsed}
-                >
-                  <legend className="workspace-sessions-label">Sessions</legend>
-                  {workspace.sessions
-                    .filter(({ archivedAt }) => archivedAt === null)
-                    .map((session) => (
-                      <div className="session-nav-row" key={session.id}>
-                        <a
-                          href={viewUrl({
-                            kind: "workspace",
-                            id: workspace.id,
-                            sessionId: session.id,
-                          })}
-                          className="thread session-thread"
-                          aria-current={
-                            view.kind === "workspace" &&
-                            view.id === workspace.id &&
-                            view.sessionId === session.id
-                              ? "page"
-                              : undefined
-                          }
-                          onClick={(event) => {
-                            if (
-                              event.ctrlKey ||
-                              event.metaKey ||
-                              event.shiftKey ||
-                              event.altKey
-                            )
-                              return;
-                            event.preventDefault();
-                            setWorkspaceCollapsed(workspace.id, false);
-                            setView({
+                {workspace.provisioning.state === "ready" && (
+                  <fieldset
+                    className="workspace-sessions"
+                    id={sessionsId}
+                    aria-label={`${workspace.name} sessions`}
+                    hidden={collapsed}
+                  >
+                    <legend className="workspace-sessions-label">
+                      Sessions
+                    </legend>
+                    {workspace.sessions
+                      .filter(({ archivedAt }) => archivedAt === null)
+                      .map((session) => (
+                        <div className="session-nav-row" key={session.id}>
+                          <a
+                            href={viewUrl({
                               kind: "workspace",
                               id: workspace.id,
                               sessionId: session.id,
-                            });
-                            setNavigation(false);
-                          }}
-                        >
-                          <MessageSquare size={14} />
-                          <span>{session.name}</span>
-                        </a>
-                        <details className="session-menu">
-                          <summary aria-label={`Manage ${session.name}`}>
-                            <Ellipsis size={14} />
-                          </summary>
-                          <div className="session-menu-popover">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void sessionAction(workspace, session, "rename")
-                              }
-                            >
-                              <Pencil size={13} /> Rename
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void sessionAction(
-                                  workspace,
-                                  session,
-                                  "archive",
-                                )
-                              }
-                            >
-                              <Archive size={13} /> Archive
-                            </button>
-                            <button
-                              type="button"
-                              className="danger-action"
-                              onClick={() =>
-                                void sessionAction(workspace, session, "delete")
-                              }
-                            >
-                              <Trash2 size={13} /> Delete
-                            </button>
-                          </div>
-                        </details>
-                      </div>
-                    ))}
-                </fieldset>
+                            })}
+                            className="thread session-thread"
+                            aria-current={
+                              view.kind === "workspace" &&
+                              view.id === workspace.id &&
+                              view.sessionId === session.id
+                                ? "page"
+                                : undefined
+                            }
+                            onClick={(event) => {
+                              if (
+                                event.ctrlKey ||
+                                event.metaKey ||
+                                event.shiftKey ||
+                                event.altKey
+                              )
+                                return;
+                              event.preventDefault();
+                              setWorkspaceCollapsed(workspace.id, false);
+                              setView({
+                                kind: "workspace",
+                                id: workspace.id,
+                                sessionId: session.id,
+                              });
+                              setNavigation(false);
+                            }}
+                          >
+                            <MessageSquare size={14} />
+                            <span>{session.name}</span>
+                          </a>
+                          <details className="session-menu">
+                            <summary aria-label={`Manage ${session.name}`}>
+                              <Ellipsis size={14} />
+                            </summary>
+                            <div className="session-menu-popover">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void sessionAction(
+                                    workspace,
+                                    session,
+                                    "rename",
+                                  )
+                                }
+                              >
+                                <Pencil size={13} /> Rename
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void sessionAction(
+                                    workspace,
+                                    session,
+                                    "archive",
+                                  )
+                                }
+                              >
+                                <Archive size={13} /> Archive
+                              </button>
+                              <button
+                                type="button"
+                                className="danger-action"
+                                onClick={() =>
+                                  void sessionAction(
+                                    workspace,
+                                    session,
+                                    "delete",
+                                  )
+                                }
+                              >
+                                <Trash2 size={13} /> Delete
+                              </button>
+                            </div>
+                          </details>
+                        </div>
+                      ))}
+                  </fieldset>
+                )}
               </div>
             );
           })}
@@ -1696,6 +1711,39 @@ function ArchivePage({
     </Page>
   );
 }
+function WorkspaceCreationProgress({
+  workspace,
+}: {
+  workspace: PublicWorkspace;
+}) {
+  const status = workspace.provisioning;
+  const failed = status.state === "failed";
+  return (
+    <section
+      className={`workspace-creation-progress${failed ? " failed" : ""}`}
+      aria-label={`Creating ${workspace.name}`}
+      aria-live="polite"
+    >
+      <div>
+        <span className="workspace-creation-spinner" aria-hidden />
+        <span>
+          <strong>
+            {failed ? "Workspace creation failed" : status.message}
+          </strong>
+          <small>
+            {failed
+              ? status.error
+              : "This can take a minute while extensions and tools are installed."}
+          </small>
+        </span>
+        <strong>{status.progress}%</strong>
+      </div>
+      <progress value={status.progress} max={100}>
+        {status.progress}%
+      </progress>
+    </section>
+  );
+}
 
 function OverviewPage({
   workspaces,
@@ -1712,7 +1760,7 @@ function OverviewPage({
 }) {
   const [statuses, setStatuses] = useState<Record<string, RuntimeStatus>>({});
   const [error, setError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<PublicWorkspace | null>(null);
   const [name, setName] = useState("");
   const [harness, setHarness] = useState<HarnessId>(harnesses[0]?.id ?? "omp");
   const [autoStopBusy, setAutoStopBusy] = useState<string | null>(null);
@@ -1746,25 +1794,36 @@ function OverviewPage({
 
   async function createWorkspace(event: FormEvent) {
     event.preventDefault();
-    if (creating) return;
-    setCreating(true);
+    if (creating?.provisioning.state === "provisioning") return;
     setError(null);
     try {
       const workspace = parse(
         publicWorkspace,
         await request("POST", "/workspaces", { name, harness }),
       );
+      setCreating(workspace);
       setName("");
       await onRefresh();
-      onOpen(workspace);
+      let status = workspace.provisioning;
+      while (status.state === "provisioning") {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 400));
+        status = parse(
+          workspaceProvisioning,
+          await request("GET", `/workspaces/${workspace.id}/provisioning`),
+        );
+        setCreating({ ...workspace, provisioning: status });
+        await onRefresh();
+      }
+      if (status.state === "failed") return;
+      setCreating(null);
+      onOpen({ ...workspace, provisioning: status });
     } catch (failure) {
+      setCreating(null);
       setError(
         failure instanceof Error
           ? failure.message
           : "The request could not be sent.",
       );
-    } finally {
-      setCreating(false);
     }
   }
   async function setAutoStop(workspace: PublicWorkspace, enabled: boolean) {
@@ -1848,7 +1907,7 @@ function OverviewPage({
                 required
                 maxLength={80}
                 placeholder="Workspace name"
-                disabled={creating}
+                disabled={creating !== null}
                 onChange={(event) => setName(event.currentTarget.value)}
               />
             </label>
@@ -1857,7 +1916,7 @@ function OverviewPage({
               <select
                 aria-label="Harness"
                 value={harness}
-                disabled={creating}
+                disabled={creating !== null}
                 onChange={(event) =>
                   setHarness(event.currentTarget.value as HarnessId)
                 }
@@ -1869,15 +1928,19 @@ function OverviewPage({
                 ))}
               </select>
             </label>
-            <button type="submit" className="primary" disabled={creating}>
+            <button
+              type="submit"
+              className="primary"
+              disabled={creating !== null}
+            >
               <Plus size={14} />
-              New workspace
+              {creating ? "Creating…" : "New workspace"}
             </button>
           </form>
           <button
             type="button"
             className="secondary"
-            disabled={creating}
+            disabled={creating !== null}
             onClick={() => void onRefresh()}
           >
             <RefreshCw size={14} />
@@ -1892,12 +1955,16 @@ function OverviewPage({
           <span>{error}</span>
         </div>
       )}
+      {creating && <WorkspaceCreationProgress workspace={creating} />}
       {!workspaces.length && !error && (
         <p className="empty-line">No workspaces exist yet.</p>
       )}
       <ul className="cards">
         {workspaces.map((workspace) => {
-          const status = statuses[workspace.id];
+          const status =
+            workspace.provisioning.state === "ready"
+              ? statuses[workspace.id]
+              : workspace.provisioning.state;
           return (
             <li className="card" key={workspace.id}>
               <span className="card-title">{workspace.name}</span>
@@ -1917,19 +1984,35 @@ function OverviewPage({
                 <input
                   type="checkbox"
                   checked={autoStops[workspace.id] ?? workspace.autoStop}
-                  disabled={autoStopBusy === workspace.id}
+                  disabled={
+                    autoStopBusy === workspace.id ||
+                    workspace.provisioning.state !== "ready"
+                  }
                   onChange={(event) =>
                     void setAutoStop(workspace, event.currentTarget.checked)
                   }
                 />
                 Auto-stop when idle
               </label>
+              {workspace.provisioning.state !== "ready" && (
+                <div className="workspace-card-progress">
+                  <span>
+                    {workspace.provisioning.message} ·{" "}
+                    {workspace.provisioning.progress}%
+                  </span>
+                  <progress value={workspace.provisioning.progress} max={100}>
+                    {workspace.provisioning.progress}%
+                  </progress>
+                </div>
+              )}
               <div className="card-actions">
                 <button
                   type="button"
                   className="secondary"
                   disabled={
-                    lifecycleBusy === workspace.id || status !== "running"
+                    lifecycleBusy === workspace.id ||
+                    status !== "running" ||
+                    workspace.provisioning.state !== "ready"
                   }
                   onClick={() => void stopWorkspace(workspace)}
                 >
@@ -1948,7 +2031,10 @@ function OverviewPage({
                 <button
                   type="button"
                   className="primary"
-                  disabled={lifecycleBusy === workspace.id}
+                  disabled={
+                    lifecycleBusy === workspace.id ||
+                    workspace.provisioning.state !== "ready"
+                  }
                   onClick={() => onOpen(workspace)}
                 >
                   Open
@@ -1956,7 +2042,10 @@ function OverviewPage({
                 <button
                   type="button"
                   className="secondary"
-                  disabled={lifecycleBusy === workspace.id}
+                  disabled={
+                    lifecycleBusy === workspace.id ||
+                    workspace.provisioning.state !== "ready"
+                  }
                   onClick={() => setImageWorkspace(workspace)}
                 >
                   <Container size={13} />
