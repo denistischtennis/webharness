@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   chmod,
   lstat,
@@ -82,6 +83,7 @@ async function sourceAvailable(root: string): Promise<boolean> {
 export class GlobalTools {
   readonly #root: string;
   readonly #source: string;
+  readonly #ensures = new Map<string, Promise<void>>();
 
   constructor(
     root = join(stateDir, "global-tools"),
@@ -93,6 +95,19 @@ export class GlobalTools {
   }
 
   async ensure(accountId: string): Promise<void> {
+    const existing = this.#ensures.get(accountId);
+    if (existing) return existing;
+    const running = this.#ensure(accountId);
+    this.#ensures.set(accountId, running);
+    try {
+      await running;
+    } finally {
+      if (this.#ensures.get(accountId) === running)
+        this.#ensures.delete(accountId);
+    }
+  }
+
+  async #ensure(accountId: string): Promise<void> {
     const root = join(this.#root, accountId);
     await mkdir(root, { recursive: true, mode: 0o755 });
     await chmod(root, 0o755);
@@ -187,10 +202,11 @@ export class GlobalTools {
     await mkdir(root, { recursive: true, mode: 0o755 });
     await chmod(root, 0o755);
     const file = join(root, "enabled.json");
-    await writeFile(`${file}.pending`, `${JSON.stringify(enabled)}\n`, {
+    const pending = `${file}.${randomUUID()}.pending`;
+    await writeFile(pending, `${JSON.stringify(enabled)}\n`, {
       mode: 0o600,
     });
-    await rename(`${file}.pending`, file);
+    await rename(pending, file);
     await chmod(file, 0o644);
   }
 

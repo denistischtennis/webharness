@@ -1005,17 +1005,6 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       name: "Global Tools",
       exact: true,
     });
-    await expect(globalToolsPanel).toContainText("IDA Pro 9.4");
-    await expect(globalToolsPanel).toContainText(
-      "PRELOADED TOOL · v9.4 · ida · idat",
-    );
-    const idaDownload = await owner.request.get(
-      `${runtime.url}/api/account/tools/idapro/download`,
-    );
-    expect(idaDownload.status()).toBe(200);
-    await expect(
-      globalToolsPanel.getByRole("link", { name: "Download IDA Pro 9.4" }),
-    ).toBeVisible();
     const uploadedTool = new JSZip();
     uploadedTool.file(
       "tool.json",

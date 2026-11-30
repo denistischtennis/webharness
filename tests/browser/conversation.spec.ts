@@ -272,7 +272,7 @@ test("highlights an active tool call until it completes", async ({ page }) => {
       'details.activity-row.tool[data-status="in_progress"]',
     );
     await expect(running).toBeVisible();
-    await expect(running).toHaveAttribute("open", "");
+    await expect(running).not.toHaveAttribute("open", "");
     await expect(running.locator(".activity-row-spinner")).toBeVisible();
     await expect(running.locator(".tool-status")).toHaveText("Running");
     const toolTitle = running.locator(".activity-row-tool");
@@ -284,6 +284,8 @@ test("highlights an active tool call until it completes", async ({ page }) => {
     await expect(running.locator(".activity-row-preview")).toContainText(
       "head -60",
     );
+    await running.locator(".activity-row-trigger").click();
+    await expect(running).toHaveAttribute("open", "");
     await expect(running.locator(".tool-call-command")).toContainText("$ cd");
     await expect(
       running.getByRole("button", { name: "Show full input" }),
@@ -543,14 +545,14 @@ test("sends with Enter and inserts a newline with Shift+Enter", async ({
   const runtime = await createRuntime({ fixtureAgent: true });
   try {
     await page.goto(runtime.url);
-    await expect(page.getByRole("status")).toHaveText("Ready");
+    await expect(page.locator(".session-status")).toHaveText("Ready");
     const composer = page.getByRole("textbox", { name: "Message omp" });
     await composer.fill("first via enter");
     await page.keyboard.press("Enter");
     await expect(
       page.getByLabel("Your message", { exact: true }),
     ).toContainText("first via enter");
-    await expect(page.getByRole("status")).toHaveText("Ready");
+    await expect(page.locator(".session-status")).toHaveText("Ready");
     await composer.fill("second line one");
     await page.keyboard.press("Shift+Enter");
     await expect(composer).toHaveValue("second line one\n");

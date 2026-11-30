@@ -84,7 +84,12 @@ test("preloads image Tools and installs removable custom ZIPs", async (t) => {
   await optionalSource(packages);
   const storeRoot = join(root, "state");
   const store = new GlobalTools(storeRoot, packages);
-  assert.deepEqual(await store.read("account", 2), {
+  const [first, concurrent] = await Promise.all([
+    store.read("account", 2),
+    store.read("account", 2),
+  ]);
+  assert.deepEqual(concurrent, first);
+  assert.deepEqual(first, {
     workspaceCount: 2,
     items: [
       {
