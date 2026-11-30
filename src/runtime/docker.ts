@@ -227,9 +227,15 @@ export async function createContainer(
     `WH_WORKSPACE_ID=${args.workspaceId}`,
     "--user",
     args.user,
-    "--cap-drop",
-    "ALL",
-    ...args.capAdd.flatMap((capability) => ["--cap-add", capability]),
+    // Podman rejects `--cap-drop ALL` together with `--cap-add ALL`, so the
+    // drop set is only emitted for a curated capability list.
+    ...(args.capAdd.includes("ALL")
+      ? ["--cap-add", "ALL"]
+      : [
+          "--cap-drop",
+          "ALL",
+          ...args.capAdd.map((c) => ["--cap-add", c]),
+        ].flat()),
     ...args.securityOpts.flatMap((option) => ["--security-opt", option]),
     "--restart",
     "no",
