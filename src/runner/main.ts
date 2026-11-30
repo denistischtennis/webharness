@@ -111,9 +111,12 @@ await mkdir(stateDir, { recursive: true, mode: 0o700 });
 await mkdir(join(stateDir, "bin"), { recursive: true, mode: 0o700 });
 process.env.PATH = `${join(stateDir, "bin")}:${process.env.PATH ?? ""}`;
 const stateStat = await lstat(stateDir);
+const euid = process.getuid?.();
+// Root workspace containers inherit volumes the image created for `node`, so
+// accept a self-owned *or* root-owned directory; group/world bits stay off.
 if (
   !stateStat.isDirectory() ||
-  stateStat.uid !== process.getuid?.() ||
+  (euid !== 0 && stateStat.uid !== euid) ||
   (stateStat.mode & 0o077) !== 0
 ) {
   throw new Error(
