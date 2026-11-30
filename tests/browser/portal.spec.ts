@@ -28,11 +28,30 @@ test("shows real workspace provisioning progress before opening", async ({
       name: "Creating Provisioned project",
     });
     await expect(progress).toBeVisible();
+    await expect(progress).toHaveCount(1);
+    const card = progress.locator("xpath=ancestor-or-self::li");
+    await card.evaluate((element) =>
+      element.setAttribute("data-stability-marker", "original"),
+    );
     await expect(progress).toContainText("Preparing the workspace runtime");
     await expect(progress.getByRole("progressbar")).toHaveAttribute(
       "value",
       "20",
     );
+    await expect(progress.getByRole("progressbar")).not.toHaveAttribute(
+      "value",
+      "20",
+    );
+    await expect(progress).toHaveCount(1);
+    await expect(card).toContainText("Provisioned project");
+    await expect(card).toHaveAttribute("data-stability-marker", "original");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(async () => {
+        const box = await card.boundingBox();
+        return box ? box.x >= 0 && box.x + box.width <= 390 : false;
+      })
+      .toBe(true);
     await expect(
       page.getByRole("button", { name: "Creating…" }),
     ).toBeDisabled();

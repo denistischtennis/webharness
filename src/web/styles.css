@@ -2236,23 +2236,22 @@ select:focus-visible {
   width: min(220px, 34vw);
 }
 .workspace-creation-progress {
-  display: grid;
-  gap: 10px;
-  margin-top: 16px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
+  align-items: stretch;
 }
-.workspace-creation-progress > div {
+.workspace-creation-content {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  flex: 1 0 100%;
+  gap: 10px;
+  min-width: 0;
+}
+.workspace-creation-header {
+  display: flex;
+  flex: 1 0 100%;
   align-items: center;
   gap: 10px;
 }
-.workspace-creation-progress > div > span:nth-child(2) {
-  display: grid;
-  gap: 2px;
+.workspace-creation-header > strong {
+  margin-left: auto;
 }
 .workspace-creation-progress small {
   color: var(--muted);

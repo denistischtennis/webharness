@@ -1719,14 +1719,23 @@ function WorkspaceCreationProgress({
   const status = workspace.provisioning;
   const failed = status.state === "failed";
   return (
-    <section
-      className={`workspace-creation-progress${failed ? " failed" : ""}`}
-      aria-label={`Creating ${workspace.name}`}
-      aria-live="polite"
+    <li
+      className={`card workspace-creation-progress${failed ? " failed" : ""}`}
     >
-      <div>
-        <span className="workspace-creation-spinner" aria-hidden />
-        <span>
+      <section
+        className="workspace-creation-content"
+        aria-label={`Creating ${workspace.name}`}
+        aria-live="polite"
+      >
+        <div className="workspace-creation-header">
+          <span className="workspace-creation-spinner" aria-hidden />
+          <span className="card-title">{workspace.name}</span>
+          <span className="workspace-harness">
+            {failed ? "Creation failed" : "Creating workspace"}
+          </span>
+          <strong>{status.progress}%</strong>
+        </div>
+        <div className="workspace-card-progress">
           <strong>
             {failed ? "Workspace creation failed" : status.message}
           </strong>
@@ -1735,13 +1744,12 @@ function WorkspaceCreationProgress({
               ? status.error
               : "This can take a minute while extensions and tools are installed."}
           </small>
-        </span>
-        <strong>{status.progress}%</strong>
-      </div>
-      <progress value={status.progress} max={100}>
-        {status.progress}%
-      </progress>
-    </section>
+          <progress value={status.progress} max={100}>
+            {status.progress}%
+          </progress>
+        </div>
+      </section>
+    </li>
   );
 }
 
@@ -1803,7 +1811,6 @@ function OverviewPage({
       );
       setCreating(workspace);
       setName("");
-      await onRefresh();
       let status = workspace.provisioning;
       while (status.state === "provisioning") {
         await new Promise<void>((resolve) => window.setTimeout(resolve, 400));
@@ -1811,9 +1818,13 @@ function OverviewPage({
           workspaceProvisioning,
           await request("GET", `/workspaces/${workspace.id}/provisioning`),
         );
-        setCreating({ ...workspace, provisioning: status });
-        await onRefresh();
+        setCreating((current) =>
+          current?.id === workspace.id
+            ? { ...current, provisioning: status }
+            : current,
+        );
       }
+      await onRefresh();
       if (status.state === "failed") return;
       setCreating(null);
       onOpen({ ...workspace, provisioning: status });
@@ -1955,16 +1966,27 @@ function OverviewPage({
           <span>{error}</span>
         </div>
       )}
-      {creating && <WorkspaceCreationProgress workspace={creating} />}
-      {!workspaces.length && !error && (
+      {!workspaces.length && !creating && !error && (
         <p className="empty-line">No workspaces exist yet.</p>
       )}
       <ul className="cards">
-        {workspaces.map((workspace) => {
+        {creating && !workspaces.some(({ id }) => id === creating.id) && (
+          <WorkspaceCreationProgress key={creating.id} workspace={creating} />
+        )}
+        {workspaces.map((serverWorkspace) => {
+          const workspace =
+            creating?.id === serverWorkspace.id ? creating : serverWorkspace;
           const status =
             workspace.provisioning.state === "ready"
               ? statuses[workspace.id]
               : workspace.provisioning.state;
+          if (creating?.id === workspace.id)
+            return (
+              <WorkspaceCreationProgress
+                key={workspace.id}
+                workspace={workspace}
+              />
+            );
           return (
             <li className="card" key={workspace.id}>
               <span className="card-title">{workspace.name}</span>
