@@ -186,15 +186,23 @@ export async function lookupNetwork(
   dockerBin: string,
   name: string,
 ): Promise<NetworkInspect | undefined> {
-  const id = await listFirst(
-    dockerBin,
-    ["network", "ls"],
-    `name=^${name}$`,
-    "{{ .ID }}",
+  // Docker emits `Name`/`Driver` while Podman emits `name`/`driver`, so inspect
+  // by name directly and normalise the two shapes.
+  const result = await runDocker(dockerBin, ["network", "inspect", name]).catch(
+    () => undefined,
   );
-  if (id === undefined) return undefined;
-  const result = await runDocker(dockerBin, ["network", "inspect", id]);
-  return (JSON.parse(result.stdout.toString("utf8")) as NetworkInspect[])[0];
+  if (!result) return undefined;
+  const [raw] = JSON.parse(result.stdout.toString("utf8")) as {
+    Name?: string;
+    name?: string;
+    Driver?: string;
+    driver?: string;
+  }[];
+  if (!raw) return undefined;
+  return {
+    Name: raw.Name ?? raw.name ?? name,
+    Driver: raw.Driver ?? raw.driver,
+  };
 }
 
 export interface CreateContainerArgs {
