@@ -18,7 +18,7 @@ async function redeem(page: Page, code: string) {
 test("shows real workspace provisioning progress before opening", async ({
   page,
 }) => {
-  const runtime = await createPortalRuntime({ provisioningDelayMs: 900 });
+  const runtime = await createPortalRuntime({ provisioningDelayMs: 1_500 });
   try {
     await page.goto(runtime.url);
     await redeem(page, runtime.invitation);
@@ -30,21 +30,25 @@ test("shows real workspace provisioning progress before opening", async ({
     await expect(progress).toBeVisible();
     await expect(progress).toHaveCount(1);
     const card = progress.locator("xpath=ancestor-or-self::li");
-    await card.evaluate((element) =>
-      element.setAttribute("data-stability-marker", "original"),
-    );
     await expect(progress).toContainText("Preparing the workspace runtime");
     await expect(progress.getByRole("progressbar")).toHaveAttribute(
       "value",
       "20",
     );
+    await page.reload();
+    await expect(progress).toBeVisible();
+    await expect(progress).toHaveCount(1);
+    await expect(progress).toContainText("Provisioned project");
+    await expect(
+      page.getByText("Preparing the workspace runtime", { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      page.getByRole("button", { name: "Creating…" }),
+    ).toBeDisabled();
     await expect(progress.getByRole("progressbar")).not.toHaveAttribute(
       "value",
       "20",
     );
-    await expect(progress).toHaveCount(1);
-    await expect(card).toContainText("Provisioned project");
-    await expect(card).toHaveAttribute("data-stability-marker", "original");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect
       .poll(async () => {
@@ -55,10 +59,15 @@ test("shows real workspace provisioning progress before opening", async ({
     await expect(
       page.getByRole("button", { name: "Creating…" }),
     ).toBeDisabled();
-    await expect(
-      page.getByRole("textbox", { name: "Message omp" }),
-    ).toBeVisible();
     await expect(progress).toHaveCount(0);
+    const completed = page
+      .getByRole("listitem")
+      .filter({ hasText: "Provisioned project" });
+    await expect(completed).toHaveCount(1);
+    await expect(completed.getByRole("button", { name: "Open" })).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "New workspace" }),
+    ).toBeEnabled();
   } finally {
     await runtime.close();
   }

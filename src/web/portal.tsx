@@ -1713,10 +1713,51 @@ function ArchivePage({
 }
 function WorkspaceCreationProgress({
   workspace,
+  onSettled,
+  onError,
 }: {
   workspace: PublicWorkspace;
+  onSettled: (workspace: PublicWorkspace) => void;
+  onError: (failure: unknown) => void;
 }) {
-  const status = workspace.provisioning;
+  const [current, setCurrent] = useState(workspace);
+  const settledRef = useRef(onSettled);
+  const errorRef = useRef(onError);
+  settledRef.current = onSettled;
+  errorRef.current = onError;
+  const workspaceRef = useRef(current);
+  workspaceRef.current = current;
+  useEffect(() => {
+    if (workspace.provisioning.state !== "provisioning") return;
+    let cancelled = false;
+    let timer = 0;
+    const poll = async () => {
+      try {
+        const provisioning = parse(
+          workspaceProvisioning,
+          await request("GET", `/workspaces/${workspace.id}/provisioning`),
+        );
+        if (cancelled) return;
+        const next = { ...workspaceRef.current, provisioning };
+        setCurrent(next);
+        if (provisioning.state === "provisioning") {
+          timer = window.setTimeout(() => void poll(), 400);
+        } else {
+          settledRef.current(next);
+        }
+      } catch (failure) {
+        if (cancelled) return;
+        errorRef.current(failure);
+        timer = window.setTimeout(() => void poll(), 1_000);
+      }
+    };
+    timer = window.setTimeout(() => void poll(), 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [workspace.id, workspace.provisioning.state]);
+  const status = current.provisioning;
   const failed = status.state === "failed";
   return (
     <li
@@ -1724,12 +1765,12 @@ function WorkspaceCreationProgress({
     >
       <section
         className="workspace-creation-content"
-        aria-label={`Creating ${workspace.name}`}
+        aria-label={`Creating ${current.name}`}
         aria-live="polite"
       >
         <div className="workspace-creation-header">
           <span className="workspace-creation-spinner" aria-hidden />
-          <span className="card-title">{workspace.name}</span>
+          <span className="card-title">{current.name}</span>
           <span className="workspace-harness">
             {failed ? "Creation failed" : "Creating workspace"}
           </span>
@@ -1777,6 +1818,12 @@ function OverviewPage({
   const [imageWorkspace, setImageWorkspace] = useState<PublicWorkspace | null>(
     null,
   );
+  const provisioningWorkspace =
+    creating ??
+    workspaces.find(
+      ({ provisioning }) => provisioning.state === "provisioning",
+    ) ??
+    null;
   const load = useCallback(async () => {
     setError(null);
     try {
@@ -1802,7 +1849,7 @@ function OverviewPage({
 
   async function createWorkspace(event: FormEvent) {
     event.preventDefault();
-    if (creating?.provisioning.state === "provisioning") return;
+    if (provisioningWorkspace) return;
     setError(null);
     try {
       const workspace = parse(
@@ -1811,23 +1858,6 @@ function OverviewPage({
       );
       setCreating(workspace);
       setName("");
-      let status = workspace.provisioning;
-      while (status.state === "provisioning") {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 400));
-        status = parse(
-          workspaceProvisioning,
-          await request("GET", `/workspaces/${workspace.id}/provisioning`),
-        );
-        setCreating((current) =>
-          current?.id === workspace.id
-            ? { ...current, provisioning: status }
-            : current,
-        );
-      }
-      await onRefresh();
-      if (status.state === "failed") return;
-      setCreating(null);
-      onOpen({ ...workspace, provisioning: status });
     } catch (failure) {
       setCreating(null);
       setError(
@@ -1836,6 +1866,23 @@ function OverviewPage({
           : "The request could not be sent.",
       );
     }
+  }
+  async function finishProvisioning(workspace: PublicWorkspace) {
+    await onRefresh();
+    if (
+      creating?.id === workspace.id &&
+      workspace.provisioning.state === "ready"
+    ) {
+      setCreating(null);
+      onOpen(workspace);
+    }
+  }
+  function provisioningError(failure: unknown) {
+    setError(
+      failure instanceof Error
+        ? failure.message
+        : "Workspace progress could not be refreshed.",
+    );
   }
   async function setAutoStop(workspace: PublicWorkspace, enabled: boolean) {
     if (autoStopBusy) return;
@@ -1918,7 +1965,7 @@ function OverviewPage({
                 required
                 maxLength={80}
                 placeholder="Workspace name"
-                disabled={creating !== null}
+                disabled={provisioningWorkspace !== null}
                 onChange={(event) => setName(event.currentTarget.value)}
               />
             </label>
@@ -1927,7 +1974,7 @@ function OverviewPage({
               <select
                 aria-label="Harness"
                 value={harness}
-                disabled={creating !== null}
+                disabled={provisioningWorkspace !== null}
                 onChange={(event) =>
                   setHarness(event.currentTarget.value as HarnessId)
                 }
@@ -1942,16 +1989,16 @@ function OverviewPage({
             <button
               type="submit"
               className="primary"
-              disabled={creating !== null}
+              disabled={provisioningWorkspace !== null}
             >
               <Plus size={14} />
-              {creating ? "Creating…" : "New workspace"}
+              {provisioningWorkspace ? "Creating…" : "New workspace"}
             </button>
           </form>
           <button
             type="button"
             className="secondary"
-            disabled={creating !== null}
+            disabled={provisioningWorkspace !== null}
             onClick={() => void onRefresh()}
           >
             <RefreshCw size={14} />
@@ -1971,7 +2018,12 @@ function OverviewPage({
       )}
       <ul className="cards">
         {creating && !workspaces.some(({ id }) => id === creating.id) && (
-          <WorkspaceCreationProgress key={creating.id} workspace={creating} />
+          <WorkspaceCreationProgress
+            key={creating.id}
+            workspace={creating}
+            onSettled={(workspace) => void finishProvisioning(workspace)}
+            onError={provisioningError}
+          />
         )}
         {workspaces.map((serverWorkspace) => {
           const workspace =
@@ -1980,11 +2032,13 @@ function OverviewPage({
             workspace.provisioning.state === "ready"
               ? statuses[workspace.id]
               : workspace.provisioning.state;
-          if (creating?.id === workspace.id)
+          if (workspace.provisioning.state !== "ready")
             return (
               <WorkspaceCreationProgress
                 key={workspace.id}
                 workspace={workspace}
+                onSettled={(settled) => void finishProvisioning(settled)}
+                onError={provisioningError}
               />
             );
           return (
@@ -2016,17 +2070,6 @@ function OverviewPage({
                 />
                 Auto-stop when idle
               </label>
-              {workspace.provisioning.state !== "ready" && (
-                <div className="workspace-card-progress">
-                  <span>
-                    {workspace.provisioning.message} ·{" "}
-                    {workspace.provisioning.progress}%
-                  </span>
-                  <progress value={workspace.provisioning.progress} max={100}>
-                    {workspace.provisioning.progress}%
-                  </progress>
-                </div>
-              )}
               <div className="card-actions">
                 <button
                   type="button"
