@@ -151,6 +151,29 @@ export async function findImage(
   return id;
 }
 
+export async function findImagesByLabels(
+  dockerBin: string,
+  labels: readonly string[],
+): Promise<string[]> {
+  const result = await runDocker(dockerBin, [
+    "image",
+    "ls",
+    ...labels.flatMap((label) => ["--filter", `label=${label}`]),
+    "--format",
+    "{{ .ID }}",
+  ]);
+  return [
+    ...new Set(result.stdout.toString("utf8").split("\n").filter(Boolean)),
+  ];
+}
+
+export async function removeImage(
+  dockerBin: string,
+  imageId: string,
+): Promise<void> {
+  await runDocker(dockerBin, ["image", "remove", "--force", imageId]);
+}
+
 /** Container, volume, and network existence uses exact-name listing. */
 export async function lookupContainer(
   dockerBin: string,

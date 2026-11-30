@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { harnessId } from "./harness.ts";
 import { workspaceId } from "./portal.ts";
+import { workspaceImageActivationInput } from "./workspace-image.ts";
 
 export const runtimeDiagnostic = z.object({
   status: z.enum(["stopped", "running"]),
   runner: z.enum(["ok", "unavailable", "stopped"]),
   image: z.string().nullable(),
+  baseImage: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   harness: harnessId,
 });
 export type RuntimeDiagnostic = z.infer<typeof runtimeDiagnostic>;
@@ -17,6 +19,7 @@ export const workspaceRegistrationInput = z
     harness: harnessId,
     autoStop: z.boolean(),
     accountId: z.uuid(),
+    imageId: workspaceImageActivationInput.shape.imageId,
   })
   .strict();
 

@@ -169,6 +169,29 @@ docker build --build-arg WH_DEFAULT_BUNDLE_VERSION=<version> -t workspace-harnes
 
 Bundle selection is pinned per workspace and upgraded explicitly while idle. Global Skills are independent of bundle upgrade and rollback.
 
+### Custom workspace images
+
+Every account workspace can derive its own immutable image from the pinned
+Webharness base image. Open **Workspaces → Image** to edit its Dockerfile,
+optionally attach a ZIP build context, and either build without interruption or
+build and restart the workspace. Successful builds are addressed by image
+digest and retained in the workspace history for later activation or rollback.
+Reset recreates the container from the operator-configured base image.
+
+Image changes never replace the named `/home/node` volume, so workspace files,
+native harness history, installed Global Tools, and workspace state survive.
+Files under other container paths belong to the image and must be declared in
+the Dockerfile. Build context ZIPs are limited to 2000 files and 64 MiB after
+expansion. Builds execute trusted Dockerfile instructions on the runtime host;
+this feature has the same trusted-operator threat model as host access.
+
+Use the Dockerfile for packages and system files. Put recurring startup logic,
+such as VPN and kill-switch initialization, in an executable copied by the
+image and invoke it from the derived image's entrypoint before the standard
+runner. A failed build leaves the current container unchanged. If a built image
+does not become ready, the runtime attempts to restore the previously active
+image automatically.
+
 ## Checks
 
 ```sh

@@ -72,6 +72,13 @@ import {
   terminalResizeInput,
 } from "../shared/terminal.ts";
 import { toolArchiveMaxBytes } from "../shared/tool-package.ts";
+import {
+  workspaceImageBuildInput,
+  workspaceImageBuildResult,
+  workspaceImageBuildStatus,
+  workspaceImageRollbackInput,
+  workspaceImageSettings,
+} from "../shared/workspace-image.ts";
 import { type Actor, openAccounts, sessionLifetime } from "./accounts.ts";
 import { forward } from "./forward.ts";
 import { GlobalMcps } from "./global-mcps.ts";
@@ -97,6 +104,8 @@ const skillDownloadParams = z.object({
 const mcpDownloadParams = z.object({ id: globalMcpRemoveInput.shape.id });
 const toolDownloadParams = z.object({ id: globalToolRemoveInput.shape.id });
 const cookieName = "wh_session";
+const defaultWorkspaceDockerfile = (baseImageId: string) =>
+  `FROM ${baseImageId}\n\nUSER root\n# Add workspace-specific packages and files here.\n\nUSER node\n`;
 const responseError = (reply: FastifyReply, status: number, error: string) =>
   reply.code(status).send({ error });
 const invalidWorkspaceAction = (
@@ -219,20 +228,16 @@ export async function registerPortal(
     return actor;
   }
   async function registerWorkspace(actor: Actor, id: string): Promise<boolean> {
-    const workspace = accounts
-      .workspaces(actor)
-      .find(({ id: candidate }) => candidate === id);
+    const workspace = accounts.runtimeWorkspace(actor, id);
     if (!workspace) return false;
-    await models.registerWorkspace(actor.id, id, workspace.harness);
+    await models.registerWorkspace(workspace.accountId, id, workspace.harness);
     const result = await runtimeCall(
       runtimeSocket,
       "POST",
       "/api/workspaces/register",
       {
-        id,
-        harness: workspace.harness,
-        autoStop: workspace.autoStop,
-        accountId: actor.id,
+        ...workspace,
+        autoStop: workspace.autoStop === 1,
       },
     );
     return result.status === 204;
@@ -518,17 +523,7 @@ export async function registerPortal(
             workspace.id,
             workspace.harness,
           );
-          return runtimeCall(
-            runtimeSocket,
-            "POST",
-            "/api/workspaces/register",
-            {
-              id: workspace.id,
-              harness: workspace.harness,
-              autoStop: workspace.autoStop,
-              accountId: actor.id,
-            },
-          );
+          return registerWorkspace(actor, workspace.id);
         }),
       );
     const catalogs = actor
@@ -750,10 +745,8 @@ export async function registerPortal(
       "POST",
       "/api/workspaces/register",
       {
-        id: workspace.id,
-        harness: workspace.harness,
+        ...accounts.runtimeWorkspace(actor, workspace.id),
         autoStop: workspace.autoStop,
-        accountId: actor.id,
       },
     );
     if (registration.status !== 204)
@@ -763,6 +756,187 @@ export async function registerPortal(
         "Workspace auto-stop could not be applied.",
       );
     return reply.code(204).send();
+  });
+  app.get("/api/workspaces/:id/image", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = workspaceParams.safeParse(request.params);
+    if (!params.success || !accounts.canAccess(actor, params.data.id))
+      return responseError(reply, 404, "Workspace not found.");
+    const source = accounts.workspaceImageSource(actor, params.data.id);
+    if (!source) return responseError(reply, 404, "Workspace not found.");
+    const diagnostic = await runtimeCall(
+      runtimeSocket,
+      "GET",
+      `/api/workspaces/${params.data.id}/diagnostic`,
+    );
+    const baseImageId =
+      diagnostic.status === 200 &&
+      diagnostic.payload &&
+      typeof diagnostic.payload === "object" &&
+      "baseImage" in diagnostic.payload &&
+      typeof diagnostic.payload.baseImage === "string"
+        ? diagnostic.payload.baseImage
+        : (process.env.WH_WORKSPACE_IMAGE ?? "");
+    const defaultDockerfile = defaultWorkspaceDockerfile(baseImageId);
+    return workspaceImageSettings.parse({
+      baseImageId,
+      defaultDockerfile,
+      dockerfile: source.dockerfile ?? defaultDockerfile,
+      contextName: source.contextName,
+      activeBuildId: source.activeBuildId,
+      history: source.history,
+    });
+  });
+  app.post("/api/workspaces/:id/image/build", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = workspaceParams.safeParse(request.params);
+    const input = workspaceImageBuildInput.safeParse(request.body);
+    if (!params.success || !input.success)
+      return responseError(reply, 400, "Invalid workspace image build.");
+    if (!accounts.canAccess(actor, params.data.id))
+      return responseError(reply, 404, "Workspace not found.");
+    if (input.data.activate && (await workspaceBusy(params.data.id)))
+      return responseError(
+        reply,
+        409,
+        "Wait for active sessions before rebuilding the workspace.",
+      );
+    if (!(await registerWorkspace(actor, params.data.id)))
+      return responseError(
+        reply,
+        502,
+        "Workspace runtime could not be initialized.",
+      );
+    const source = accounts.workspaceImageSource(actor, params.data.id);
+    if (!source) return responseError(reply, 404, "Workspace not found.");
+    const context =
+      input.data.contextZip === undefined
+        ? source.context
+        : input.data.contextZip === null
+          ? null
+          : Buffer.from(input.data.contextZip, "base64");
+    const contextName =
+      input.data.contextName === undefined
+        ? source.contextName
+        : input.data.contextName;
+    const built = await runtimeCall(
+      runtimeSocket,
+      "POST",
+      `/api/workspaces/${params.data.id}/image-build`,
+      {
+        dockerfile: input.data.dockerfile,
+        contextZip: context?.toString("base64") ?? null,
+        contextName,
+      },
+    );
+    if (built.status !== 200) {
+      const error =
+        built.payload &&
+        typeof built.payload === "object" &&
+        "error" in built.payload &&
+        typeof built.payload.error === "string"
+          ? built.payload.error
+          : "Workspace image build failed.";
+      return responseError(reply, built.status, error);
+    }
+    const result = workspaceImageBuildResult.parse(built.payload);
+    const buildId = accounts.recordWorkspaceImageBuild(actor, params.data.id, {
+      dockerfile: input.data.dockerfile,
+      context,
+      contextName,
+      imageId: result.imageId,
+      log: result.log,
+    });
+    if (!buildId) return responseError(reply, 404, "Workspace not found.");
+    if (input.data.activate) {
+      const activated = await runtimeCall(
+        runtimeSocket,
+        "POST",
+        `/api/workspaces/${params.data.id}/image-activate`,
+        { imageId: result.imageId },
+      );
+      if (activated.status !== 200) {
+        accounts.activateWorkspaceImageBuild(actor, params.data.id, null);
+        await registerWorkspace(actor, params.data.id);
+        return responseError(reply, 502, "The built image could not start.");
+      }
+      accounts.activateWorkspaceImageBuild(actor, params.data.id, buildId);
+    }
+    return { buildId, ...result };
+  });
+  app.post("/api/workspaces/:id/image/rollback", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = workspaceParams.safeParse(request.params);
+    const input = workspaceImageRollbackInput.safeParse(request.body);
+    if (!params.success || !input.success)
+      return responseError(reply, 400, "Invalid workspace image rollback.");
+    const build = accounts.workspaceImageBuild(
+      actor,
+      params.data.id,
+      input.data.buildId,
+    );
+    if (!build) return responseError(reply, 404, "Workspace image not found.");
+    if (await workspaceBusy(params.data.id))
+      return responseError(
+        reply,
+        409,
+        "Wait for active sessions before rollback.",
+      );
+    const activated = await runtimeCall(
+      runtimeSocket,
+      "POST",
+      `/api/workspaces/${params.data.id}/image-activate`,
+      { imageId: build.imageId },
+    );
+    if (activated.status !== 200)
+      return responseError(reply, 502, "The selected image could not start.");
+    accounts.activateWorkspaceImageBuild(actor, params.data.id, build.id);
+    await registerWorkspace(actor, params.data.id);
+    return reply.code(204).send();
+  });
+  app.post("/api/workspaces/:id/image/reset", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = workspaceParams.safeParse(request.params);
+    if (!params.success || !emptyBody.safeParse(request.body).success)
+      return responseError(reply, 400, "Invalid workspace image reset.");
+    if (!accounts.canAccess(actor, params.data.id))
+      return responseError(reply, 404, "Workspace not found.");
+    if (await workspaceBusy(params.data.id))
+      return responseError(
+        reply,
+        409,
+        "Wait for active sessions before reset.",
+      );
+    const activated = await runtimeCall(
+      runtimeSocket,
+      "POST",
+      `/api/workspaces/${params.data.id}/image-activate`,
+      { imageId: null },
+    );
+    if (activated.status !== 200)
+      return responseError(reply, 502, "The default image could not start.");
+    accounts.activateWorkspaceImageBuild(actor, params.data.id, null);
+    await registerWorkspace(actor, params.data.id);
+    return reply.code(204).send();
+  });
+  app.get("/api/workspaces/:id/image/build-status", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = workspaceParams.safeParse(request.params);
+    if (!params.success || !accounts.canAccess(actor, params.data.id))
+      return responseError(reply, 404, "Workspace not found.");
+    const status = await runtimeCall(
+      runtimeSocket,
+      "GET",
+      `/api/workspaces/${params.data.id}/image-build`,
+    );
+    if (status.status !== 200)
+      return responseError(reply, 502, "Build status is unavailable.");
+    return workspaceImageBuildStatus.parse(status.payload);
   });
   app.post("/api/workspaces/:id/stop", async (request, reply) => {
     const actor = authenticate(request, reply);

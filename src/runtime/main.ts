@@ -14,6 +14,11 @@ import {
 } from "../shared/runtime.ts";
 import { terminalId } from "../shared/terminal.ts";
 import { toolSyncBodyLimit } from "../shared/tool-package.ts";
+import {
+  workspaceImageActivationInput,
+  workspaceImageBuildInput,
+  workspaceImageBuildResult,
+} from "../shared/workspace-image.ts";
 import { type ChatRoute, handleChat } from "./chat.ts";
 import { parseRuntimeConfig, type RuntimeConfig } from "./config.ts";
 import { DockerCommandError, DockerUnavailableError } from "./docker.ts";
@@ -22,8 +27,16 @@ import {
   OwnershipError,
   WorkspaceManager,
 } from "./lifecycle.ts";
+import {
+  buildWorkspaceImage,
+  WorkspaceImageBuildError,
+} from "./workspace-image.ts";
 
 const config: RuntimeConfig = parseRuntimeConfig(process.env);
+const imageBuilds = new Map<
+  string,
+  { status: "building" | "failed"; log: string }
+>();
 const manager = new WorkspaceManager(config);
 
 const workspaceParams = z.object({ id: workspaceId });
@@ -86,10 +99,13 @@ app.setErrorHandler((error, _request, reply) => {
       .code(503)
       .send({ error: "The Docker command is not available." });
   }
+  if (error instanceof WorkspaceImageBuildError) {
+    return reply.code(400).send({ error: error.message, log: error.log });
+  }
   if (error instanceof DockerCommandError) {
     return reply
       .code(502)
-      .send({ error: "The workspace runner failed to respond." });
+      .send({ error: "The container engine command failed." });
   }
   return reply.code(500).send({ error: "Internal runtime error." });
 });
@@ -131,8 +147,47 @@ app.post("/api/workspaces/register", async (request, reply) => {
     return reply.code(400).send({ error: "Invalid workspace registration." });
   config.harnesses.set(input.data.id, input.data.harness);
   config.accounts.set(input.data.id, input.data.accountId);
+  if (input.data.imageId)
+    config.workspaceImages.set(input.data.id, input.data.imageId);
+  else config.workspaceImages.delete(input.data.id);
   manager.setAutoStop(input.data.id, input.data.autoStop);
   return reply.code(204).send();
+});
+app.post("/api/workspaces/:id/image-build", async (request, reply) => {
+  const { id } = workspaceParams.parse(request.params);
+  const input = workspaceImageBuildInput
+    .omit({ activate: true })
+    .parse(request.body);
+  if (imageBuilds.get(id)?.status === "building")
+    return reply
+      .code(409)
+      .send({ error: "A workspace image build is already running." });
+  imageBuilds.set(id, { status: "building", log: "" });
+  try {
+    const result = await buildWorkspaceImage(
+      config.dockerBin,
+      id,
+      input,
+      (log) => imageBuilds.set(id, { status: "building", log }),
+    );
+    imageBuilds.delete(id);
+    return workspaceImageBuildResult.parse(result);
+  } catch (error) {
+    const log = error instanceof WorkspaceImageBuildError ? error.log : "";
+    imageBuilds.set(id, { status: "failed", log });
+    throw error;
+  }
+});
+app.get("/api/workspaces/:id/image-build", async (request) => {
+  const { id } = workspaceParams.parse(request.params);
+  return imageBuilds.get(id) ?? { status: "idle", log: "" };
+});
+app.post("/api/workspaces/:id/image-activate", async (request) => {
+  const { id } = workspaceParams.parse(request.params);
+  const input = workspaceImageActivationInput.parse(request.body);
+  return runtimeWorkspace.parse({
+    status: await manager.activateImage(id, input.imageId),
+  });
 });
 app.post("/api/workspaces/:id/stop", async (request, reply) => {
   const { id } = workspaceParams.parse(request.params);

@@ -175,6 +175,25 @@ export class Accounts {
       db.exec(
         "ALTER TABLE workspaces ADD COLUMN auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1))",
       );
+    const workspaceColumns = db
+      .prepare("PRAGMA table_info(workspaces)")
+      .all() as {
+      name: string;
+    }[];
+    if (shape && !workspaceColumns.some(({ name }) => name === "dockerfile"))
+      db.exec("ALTER TABLE workspaces ADD COLUMN dockerfile TEXT");
+    if (shape && !workspaceColumns.some(({ name }) => name === "build_context"))
+      db.exec("ALTER TABLE workspaces ADD COLUMN build_context BLOB");
+    if (
+      shape &&
+      !workspaceColumns.some(({ name }) => name === "build_context_name")
+    )
+      db.exec("ALTER TABLE workspaces ADD COLUMN build_context_name TEXT");
+    if (
+      shape &&
+      !workspaceColumns.some(({ name }) => name === "active_build_id")
+    )
+      db.exec("ALTER TABLE workspaces ADD COLUMN active_build_id TEXT");
     const sessionShape = db
       .prepare(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace_sessions'",
@@ -193,12 +212,19 @@ export class Accounts {
       CREATE TABLE IF NOT EXISTS workspaces (
         id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id),
         name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp',
-        auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1))
+        auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1)),
+        dockerfile TEXT, build_context BLOB, build_context_name TEXT, active_build_id TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS workspace_sessions (
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
         name TEXT NOT NULL, created_at INTEGER NOT NULL, archived_at INTEGER
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS workspace_image_builds (
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        image_id TEXT NOT NULL, created_at INTEGER NOT NULL, log TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS workspace_image_builds_by_workspace
+        ON workspace_image_builds(workspace_id, created_at DESC, id DESC);
       CREATE TABLE IF NOT EXISTS account_harness_settings (
         account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
         harness TEXT NOT NULL, settings TEXT NOT NULL,
@@ -411,18 +437,26 @@ export class Accounts {
         .all(actor.id, harness) as { id: string }[]
     ).map(({ id }) => id);
   }
-  accountWorkspaces(
-    accountId: string,
-  ): Pick<PublicWorkspace, "id" | "harness" | "autoStop">[] {
+  accountWorkspaces(accountId: string): {
+    id: string;
+    harness: HarnessId;
+    autoStop: boolean;
+    imageId: string | null;
+  }[] {
     return (
       this.#db
-        .prepare(
-          "SELECT id, harness, auto_stop AS autoStop FROM workspaces WHERE owner_id = ? ORDER BY id",
-        )
+        .prepare(`
+          SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
+                 workspace_image_builds.image_id AS imageId
+          FROM workspaces
+          LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
+          WHERE workspaces.owner_id = ? ORDER BY workspaces.id
+        `)
         .all(accountId) as {
         id: string;
         harness: HarnessId;
         autoStop: number;
+        imageId: string | null;
       }[]
     ).map((workspace) => ({
       ...workspace,
@@ -436,6 +470,26 @@ export class Accounts {
         .prepare("SELECT owner_id AS ownerId FROM workspaces WHERE id = ?")
         .get(id) as { ownerId: string } | undefined
     )?.ownerId;
+  }
+
+  runtimeWorkspace(actor: Actor, id: string) {
+    return this.#db
+      .prepare(`
+        SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
+               workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId
+        FROM workspaces
+        LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
+        WHERE workspaces.id = ? AND (? = 'admin' OR workspaces.owner_id = ?)
+      `)
+      .get(id, actor.role, actor.id) as
+      | {
+          id: string;
+          harness: HarnessId;
+          autoStop: number;
+          accountId: string;
+          imageId: string | null;
+        }
+      | undefined;
   }
 
   harnessSettings(actor: Actor, harness: HarnessId): string | undefined {
@@ -524,6 +578,106 @@ export class Accounts {
         "success",
       );
     return result.changes > 0;
+  }
+  workspaceImageSource(actor: Actor, id: string) {
+    if (!this.canAccess(actor, id)) return;
+    const workspace = this.#db
+      .prepare(`
+        SELECT dockerfile, build_context AS context, build_context_name AS contextName,
+               active_build_id AS activeBuildId
+        FROM workspaces WHERE id = ?
+      `)
+      .get(id) as {
+      dockerfile: string | null;
+      context: Buffer | null;
+      contextName: string | null;
+      activeBuildId: string | null;
+    };
+    const history = this.#db
+      .prepare(`
+        SELECT id, image_id AS imageId,
+               strftime('%Y-%m-%dT%H:%M:%fZ', created_at / 1000.0, 'unixepoch') AS createdAt,
+               log
+        FROM workspace_image_builds WHERE workspace_id = ?
+        ORDER BY created_at DESC, id DESC LIMIT 20
+      `)
+      .all(id) as {
+      id: string;
+      imageId: string;
+      createdAt: string;
+      log: string;
+    }[];
+    return { ...workspace, history };
+  }
+
+  recordWorkspaceImageBuild(
+    actor: Actor,
+    id: string,
+    input: {
+      dockerfile: string;
+      context: Buffer | null;
+      contextName: string | null;
+      imageId: string;
+      log: string;
+    },
+  ): string | undefined {
+    return this.#transaction(() => {
+      if (!this.canAccess(actor, id)) return;
+      const buildId = randomUUID();
+      this.#db
+        .prepare(
+          "INSERT INTO workspace_image_builds (id, workspace_id, image_id, created_at, log) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(buildId, id, input.imageId, Date.now(), input.log);
+      this.#db
+        .prepare(`
+          UPDATE workspaces
+          SET dockerfile = ?, build_context = ?, build_context_name = ?
+          WHERE id = ?
+        `)
+        .run(input.dockerfile, input.context, input.contextName, id);
+      this.audit(actor.username, "workspace.image.build", id, "success");
+      return buildId;
+    });
+  }
+
+  activateWorkspaceImageBuild(
+    actor: Actor,
+    id: string,
+    buildId: string | null,
+  ): boolean {
+    return this.#transaction(() => {
+      if (!this.canAccess(actor, id)) return false;
+      if (
+        buildId &&
+        !this.#db
+          .prepare(
+            "SELECT 1 FROM workspace_image_builds WHERE id = ? AND workspace_id = ?",
+          )
+          .get(buildId, id)
+      )
+        return false;
+      const changed = this.#db
+        .prepare("UPDATE workspaces SET active_build_id = ? WHERE id = ?")
+        .run(buildId, id);
+      if (!changed.changes) return false;
+      this.audit(
+        actor.username,
+        buildId ? "workspace.image.rollback" : "workspace.image.reset",
+        id,
+        "success",
+      );
+      return true;
+    });
+  }
+
+  workspaceImageBuild(actor: Actor, id: string, buildId: string) {
+    if (!this.canAccess(actor, id)) return;
+    return this.#db
+      .prepare(
+        "SELECT id, image_id AS imageId FROM workspace_image_builds WHERE id = ? AND workspace_id = ?",
+      )
+      .get(buildId, id) as { id: string; imageId: string } | undefined;
   }
   deleteWorkspace(actor: Actor, id: string): boolean {
     return this.#transaction(() => {

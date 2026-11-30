@@ -112,6 +112,47 @@ test("workspace cards stop and permanently delete a workspace", async ({
   }
 });
 
+test("workspace image editor builds, activates, and resets an image", async ({
+  page,
+}) => {
+  const runtime = await createPortalRuntime();
+  try {
+    await page.goto(runtime.url);
+    await redeem(page, runtime.invitation);
+    await page.getByLabel("Workspace name").fill("Image workspace");
+    await page.getByRole("button", { name: "New workspace" }).click();
+    await page.goto(`${runtime.url}/`);
+    const card = page
+      .getByRole("listitem")
+      .filter({ hasText: "Image workspace" });
+    await card.getByRole("button", { name: "Image" }).click();
+    const dialog = page.getByRole("dialog", { name: "Image workspace image" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Dockerfile")).toContainText(
+      /^FROM sha256:/,
+    );
+    await dialog
+      .getByLabel("Dockerfile")
+      .fill(
+        `FROM sha256:${"0".repeat(64)}\n\nUSER root\nRUN true\nUSER node\n`,
+      );
+    await dialog.getByRole("button", { name: "Build only" }).click();
+    await expect(
+      dialog.getByText("Image built and added to history."),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Activate" }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Activate" }).click();
+    await expect(dialog.getByText("Selected image activated.")).toBeVisible();
+    await expect(dialog.getByText("Active")).toBeVisible();
+    await dialog.getByRole("button", { name: "Reset to default" }).click();
+    await expect(dialog.getByText("Default image restored.")).toBeVisible();
+  } finally {
+    await runtime.close();
+  }
+});
+
 test("file viewer switches modes, scrolls source, and resizes", async ({
   page,
 }) => {

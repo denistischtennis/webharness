@@ -2294,6 +2294,98 @@ select:focus-visible {
 .workspace-auto-stop input {
   min-height: 0;
 }
+.modal-backdrop {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: color-mix(in srgb, #000 72%, transparent);
+}
+.workspace-image-editor {
+  display: grid;
+  gap: 14px;
+  width: min(900px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 24px 80px #0008;
+}
+.workspace-image-editor > header,
+.workspace-image-actions,
+.workspace-image-history > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workspace-image-editor > header {
+  justify-content: space-between;
+}
+.workspace-image-editor h2,
+.workspace-image-editor h3,
+.workspace-image-editor p {
+  margin: 0;
+}
+.workspace-image-editor header span,
+.workspace-image-editor label > span,
+.workspace-image-editor small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.workspace-image-dockerfile,
+.workspace-image-context,
+.workspace-image-history {
+  display: grid;
+  gap: 7px;
+}
+.workspace-image-dockerfile textarea {
+  min-height: 280px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.workspace-image-actions {
+  flex-wrap: wrap;
+}
+.workspace-image-log {
+  min-height: 80px;
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workspace-image-history > div {
+  justify-content: space-between;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+.workspace-image-history > div > span:first-child {
+  display: grid;
+  gap: 2px;
+}
+@media (max-width: 660px) {
+  .modal-backdrop {
+    align-items: stretch;
+    padding: 8px;
+  }
+  .workspace-image-editor {
+    max-height: calc(100vh - 16px);
+    padding: 14px;
+  }
+  .workspace-image-dockerfile textarea {
+    min-height: 220px;
+  }
+}
 .empty-line {
   color: var(--muted);
   font-size: 13px;

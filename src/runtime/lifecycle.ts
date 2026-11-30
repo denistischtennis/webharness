@@ -17,10 +17,12 @@ import {
   createVolume,
   execCapture,
   findImage,
+  findImagesByLabels,
   lookupContainer,
   lookupNetwork,
   lookupVolume,
   removeContainer,
+  removeImage,
   removeNetwork,
   removeVolume,
   startContainer,
@@ -261,6 +263,7 @@ export class WorkspaceManager {
         runner: "stopped" as const,
         image: null,
         harness,
+        baseImage: this.#config.imageId,
       };
     assertOwned("container", id, container.Config?.Labels);
     const running = container.State?.Status === "running";
@@ -278,82 +281,86 @@ export class WorkspaceManager {
       runner,
       image: container.Config?.Image ?? null,
       harness,
+      baseImage: this.#config.imageId,
     };
   }
 
-  /** Create or replace with the configured image, then start the workspace. */
+  /** Create or replace with the selected image, then start the workspace. */
   async start(rawId: string): Promise<WorkspaceStatusValue> {
     const id = WorkspaceManager.#validate(rawId);
     this.touch(id);
-    return this.#lock(id, async (): Promise<WorkspaceStatusValue> => {
-      const { dockerBin, imageId } = this.#config;
-      await findImage(dockerBin, imageId);
-      const network = await this.#ensureNetwork(id);
-      await this.#ensureVolume(id);
-      const harness = this.#config.harnesses.get(id) ?? "omp";
-      const accountId = this.#config.accounts.get(id);
-      if (!accountId) throw new ConflictError("Workspace is not registered.");
-      const name = containerName(id);
-      const volumes = [
-        `${volumeName(id)}:${containerPaths.home}`,
-        `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,
-        ...this.#config.extraMounts,
-      ];
-      const existing = await lookupContainer(dockerBin, name);
-      if (existing !== undefined) {
-        assertOwned("container", id, existing.Config?.Labels);
-        const running = existing.State?.Status === "running";
-        if (
-          await matchesConfig(
-            existing,
-            dockerBin,
-            imageId,
-            network,
-            harness,
-            accountId,
-            this.#config.capAdd,
-            this.#config.devices,
-            this.#config.user,
-            volumes,
-          )
-        ) {
-          if (!running) await startContainer(dockerBin, name);
-          return "running";
-        }
-        if (running) await stopContainer(dockerBin, name);
-        await removeContainer(dockerBin, name);
+    return this.#lock(id, () => this.#start(id));
+  }
+
+  async #start(id: string): Promise<WorkspaceStatusValue> {
+    const { dockerBin } = this.#config;
+    const imageId =
+      this.#config.workspaceImages.get(id) ?? this.#config.imageId;
+    const network = await this.#ensureNetwork(id);
+    await this.#ensureVolume(id);
+    const harness = this.#config.harnesses.get(id) ?? "omp";
+    const accountId = this.#config.accounts.get(id);
+    if (!accountId) throw new ConflictError("Workspace is not registered.");
+    const name = containerName(id);
+    const volumes = [
+      `${volumeName(id)}:${containerPaths.home}`,
+      `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,
+      ...this.#config.extraMounts,
+    ];
+    const existing = await lookupContainer(dockerBin, name);
+    if (existing !== undefined) {
+      assertOwned("container", id, existing.Config?.Labels);
+      const running = existing.State?.Status === "running";
+      if (
+        await matchesConfig(
+          existing,
+          dockerBin,
+          imageId,
+          network,
+          harness,
+          accountId,
+          this.#config.capAdd,
+          this.#config.devices,
+          this.#config.user,
+          volumes,
+        )
+      ) {
+        if (!running) await startContainer(dockerBin, name);
+        return "running";
       }
-      await createContainer(dockerBin, {
-        name,
-        workspaceId: id,
-        imageId,
-        labels: [
-          ...objectLabels(id, imageId, harness),
-          `wh.account=${accountId}`,
-        ],
-        network,
-        shmMb: this.#config.shmMb,
-        securityOpts: this.#config.securityOpts,
-        capAdd: this.#config.capAdd,
-        devices: this.#config.devices,
-        user: this.#config.user,
-        volumes,
-        environment: {
-          WH_HARNESS: harness,
-          ...(this.#config.modelGatewayUrl && this.#config.modelGatewaySecret
-            ? {
-                WH_MODEL_GATEWAY_URL: this.#config.modelGatewayUrl,
-                WH_MODEL_GATEWAY_KEY: workspaceKey(
-                  this.#config.modelGatewaySecret,
-                  id,
-                ),
-              }
-            : {}),
-        },
-      });
-      await startContainer(dockerBin, name);
-      return "running";
+      if (running) await stopContainer(dockerBin, name);
+      await removeContainer(dockerBin, name);
+    }
+    await createContainer(dockerBin, {
+      name,
+      workspaceId: id,
+      imageId,
+      labels: [
+        ...objectLabels(id, imageId, harness),
+        `wh.account=${accountId}`,
+      ],
+      network,
+      shmMb: this.#config.shmMb,
+      securityOpts: this.#config.securityOpts,
+      capAdd: this.#config.capAdd,
+      devices: this.#config.devices,
+      user: this.#config.user,
+      volumes,
+      environment: {
+        WH_HARNESS: harness,
+        ...(this.#config.modelGatewayUrl && this.#config.modelGatewaySecret
+          ? {
+              WH_MODEL_GATEWAY_URL: this.#config.modelGatewayUrl,
+              WH_MODEL_GATEWAY_KEY: workspaceKey(
+                this.#config.modelGatewaySecret,
+                id,
+              ),
+            }
+          : {}),
+      },
     });
+    await startContainer(dockerBin, name);
+    return "running";
   }
 
   async waitUntilReady(rawId: string, sessionId: string): Promise<void> {
@@ -466,9 +473,61 @@ export class WorkspaceManager {
         }
       }
       this.#idle.delete(id);
+      for (const image of await findImagesByLabels(dockerBin, [
+        "wh.managed=true",
+        `wh.workspace=${id}`,
+      ]))
+        await removeImage(dockerBin, image);
       this.#autoStop.delete(id);
       this.#config.harnesses.delete(id);
+      this.#config.workspaceImages.delete(id);
       this.#config.accounts.delete(id);
+    });
+  }
+
+  /** Activate an image; restore the previous image when readiness fails. */
+  async activateImage(
+    rawId: string,
+    imageId: string | null,
+  ): Promise<WorkspaceStatusValue> {
+    const id = WorkspaceManager.#validate(rawId);
+    this.touch(id);
+    return this.#lock(id, async () => {
+      const previous = this.#config.workspaceImages.get(id);
+      const select = (selected?: string) => {
+        if (selected) this.#config.workspaceImages.set(id, selected);
+        else this.#config.workspaceImages.delete(id);
+      };
+      const removeExisting = async () => {
+        const existing = await lookupContainer(
+          this.#config.dockerBin,
+          containerName(id),
+        );
+        if (existing === undefined) return;
+        assertOwned("container", id, existing.Config?.Labels);
+        if (existing.State?.Status === "running")
+          await stopContainer(this.#config.dockerBin, containerName(id));
+        await removeContainer(this.#config.dockerBin, containerName(id));
+      };
+      const selected = imageId ?? this.#config.imageId;
+      await findImage(this.#config.dockerBin, selected);
+      select(imageId ?? undefined);
+      try {
+        await removeExisting();
+        const status = await this.#start(id);
+        await this.waitUntilRunnerReady(id);
+        return status;
+      } catch (error) {
+        select(previous);
+        try {
+          await removeExisting();
+          await this.#start(id);
+          await this.waitUntilRunnerReady(id);
+        } catch {
+          // Preserve the original activation failure; a later open retries the previous image.
+        }
+        throw error;
+      }
     });
   }
 

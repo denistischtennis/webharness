@@ -67,6 +67,16 @@ The account API forwards allowlisted actions to a separate runtime service on an
 
 The runtime tracks activity per running workspace: proxied actions and SSE streams refresh it. Opening a named session idempotently creates or starts the correctly labeled container, preserves its named volume across image replacement, and waits until that adapter returns any valid non-interrupted snapshot. `WH_IDLE_STOP_MINUTES` (default 30, `0` disables globally) supplies the idle window. The account API persists `autoStop` per workspace and includes it in every trusted private-socket registration; the runtime skips idle sweeps for workspaces where it is disabled. Eligible workspaces stop only after the runner confirms that no harness session has a running turn or pending approval. Reopening resumes the mapped OMP session or Codex thread; neither adapter automatically replays a prompt.
 
+Workspace owners may build a workspace-specific image from a Dockerfile and an
+optional bounded ZIP context. The runtime builds without touching the current
+container, records the resulting immutable digest in the account database, and
+recreates the container only when that digest is activated. The named
+`/home/node` volume is reused across builds, rollback, reset, and normal image
+replacement. Build history is per workspace; reset selects the operator-pinned
+base image. Dockerfiles are trusted host-level build instructions under the
+accounts mode threat model. A readiness failure during activation triggers a
+best-effort recreation with the previously active digest.
+
 ## Account models and budgets
 
 M2 adds a native Workspace Harness model gateway rather than embedding provider credentials in workspace images. `WH_MODELS_FILE` supplies a starter catalog. Every provider declares `apiFormat: "openai" | "anthropic"`; account-scoped custom providers use the same explicit format. Provider definitions contain a base URL, authentication mode, model/upstream IDs, reasoning effort levels, image capability, and pricing. API keys are encrypted with AES-GCM under `WH_CREDENTIAL_KEY`, stored in PostgreSQL, and never returned to a client.

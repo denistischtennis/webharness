@@ -206,7 +206,7 @@ export async function createPortalRuntime(options?: {
     forwarded.push(path);
     const [, id, sessionId, action] =
       path.match(
-        /^\/api\/workspaces\/([\w-]+)(?:\/sessions\/([\w-]+))?(?:\/([\w-]+))?$/,
+        /^\/api\/workspaces\/([\w-]+)(?:\/sessions\/([\w-]+))?(?:\/(.+))?$/,
       ) ?? [];
     if (path === "/api/workspaces/register" && req.method === "POST") {
       forwarded.push(`registration:${requestBody}`);
@@ -214,6 +214,23 @@ export async function createPortalRuntime(options?: {
       if (typeof registration.id === "string")
         registeredWorkspaces.add(registration.id);
       return res.writeHead(204).end();
+    }
+    if (action === "image-build" && req.method === "POST") {
+      res.setHeader("Content-Type", "application/json");
+      return res.end(
+        JSON.stringify({
+          imageId: `sha256:${"1".repeat(64)}`,
+          log: "fixture image built",
+        }),
+      );
+    }
+    if (action === "image-build" && req.method === "GET") {
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ status: "idle", log: "" }));
+    }
+    if (action === "image-activate" && req.method === "POST") {
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ status: "running" }));
     }
     if (!sessionId && action === "stop" && req.method === "POST") {
       if (id)
@@ -616,6 +633,7 @@ export async function createPortalRuntime(options?: {
           runner: "ok",
           image: null,
           harness: "omp",
+          baseImage: `sha256:${"0".repeat(64)}`,
         }),
       );
     }

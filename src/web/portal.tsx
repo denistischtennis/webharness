@@ -6,6 +6,7 @@ import {
   Brain,
   ChevronRight,
   CircleAlert,
+  Container,
   Cpu,
   Download,
   Ellipsis,
@@ -39,7 +40,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { z } from "zod";
+import { z } from "zod";
 import type { HarnessDescriptor, HarnessId } from "../shared/harness.ts";
 import {
   type ActivityReport,
@@ -86,6 +87,12 @@ import {
   type HarnessSettingsResponse,
   updateSettingsResponse,
 } from "../shared/settings.ts";
+import {
+  type WorkspaceImageSettings,
+  workspaceImageBuildResult,
+  workspaceImageBuildStatus,
+  workspaceImageSettings,
+} from "../shared/workspace-image.ts";
 import {
   Conversation,
   type ConversationDrafts,
@@ -1711,6 +1718,9 @@ function OverviewPage({
   const [autoStopBusy, setAutoStopBusy] = useState<string | null>(null);
   const [autoStops, setAutoStops] = useState<Record<string, boolean>>({});
   const [lifecycleBusy, setLifecycleBusy] = useState<string | null>(null);
+  const [imageWorkspace, setImageWorkspace] = useState<PublicWorkspace | null>(
+    null,
+  );
   const load = useCallback(async () => {
     setError(null);
     try {
@@ -1943,12 +1953,271 @@ function OverviewPage({
                 >
                   Open
                 </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={lifecycleBusy === workspace.id}
+                  onClick={() => setImageWorkspace(workspace)}
+                >
+                  <Container size={13} />
+                  Image
+                </button>
               </div>
             </li>
           );
         })}
       </ul>
+      {imageWorkspace && (
+        <WorkspaceImageEditor
+          workspace={imageWorkspace}
+          onClose={() => setImageWorkspace(null)}
+          onChanged={async () => {
+            await load();
+            await onRefresh();
+          }}
+        />
+      )}
     </Page>
+  );
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 32_768)
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+  return btoa(binary);
+}
+
+function WorkspaceImageEditor({
+  workspace,
+  onClose,
+  onChanged,
+}: {
+  workspace: PublicWorkspace;
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const [settings, setSettings] = useState<WorkspaceImageSettings | null>(null);
+  const [dockerfile, setDockerfile] = useState("");
+  const [contextFile, setContextFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [log, setLog] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    const next = parse(
+      workspaceImageSettings,
+      await request("GET", `/workspaces/${workspace.id}/image`),
+    );
+    setSettings(next);
+    setDockerfile(next.dockerfile);
+  }, [workspace.id]);
+  useEffect(() => {
+    void load().catch((failure) =>
+      setNotice(
+        failure instanceof Error
+          ? failure.message
+          : "Image settings could not be loaded.",
+      ),
+    );
+  }, [load]);
+  useEffect(() => {
+    if (!busy) return;
+    const poll = window.setInterval(() => {
+      void request("GET", `/workspaces/${workspace.id}/image/build-status`)
+        .then((payload) => {
+          const status = parse(workspaceImageBuildStatus, payload);
+          setLog(status.log);
+        })
+        .catch(() => undefined);
+    }, 500);
+    return () => window.clearInterval(poll);
+  }, [busy, workspace.id]);
+  async function build(activate: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    setLog("");
+    try {
+      const contextZip = contextFile
+        ? bytesToBase64(new Uint8Array(await contextFile.arrayBuffer()))
+        : undefined;
+      const result = parse(
+        workspaceImageBuildResult.extend({ buildId: z.string().uuid() }),
+        await request("POST", `/workspaces/${workspace.id}/image/build`, {
+          dockerfile,
+          ...(contextZip === undefined
+            ? {}
+            : { contextZip, contextName: contextFile?.name ?? null }),
+          activate,
+        }),
+      );
+      setLog(result.log);
+      setContextFile(null);
+      await load();
+      if (activate) await onChanged();
+      setNotice(
+        activate
+          ? "Image built and workspace restarted."
+          : "Image built and added to history.",
+      );
+    } catch (failure) {
+      setNotice(
+        failure instanceof Error
+          ? failure.message
+          : "Workspace image build failed.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function activate(path: string, body: object, success: string) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await request("POST", path, body);
+      await load();
+      await onChanged();
+      setNotice(success);
+    } catch (failure) {
+      setNotice(
+        failure instanceof Error
+          ? failure.message
+          : "Workspace image could not be activated.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section
+        className="workspace-image-editor"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="workspace-image-title"
+      >
+        <header>
+          <div>
+            <span>Workspace environment</span>
+            <h2 id="workspace-image-title">{workspace.name} image</h2>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close image editor"
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </header>
+        {!settings ? (
+          <p className="empty-line">Loading image settings…</p>
+        ) : (
+          <>
+            <p>
+              This Dockerfile derives from the pinned Webharness base image. The
+              persistent <code>/home/node</code> volume survives image changes.
+            </p>
+            <label className="workspace-image-dockerfile">
+              <span>Dockerfile</span>
+              <textarea
+                value={dockerfile}
+                disabled={busy}
+                spellCheck={false}
+                onChange={(event) => setDockerfile(event.currentTarget.value)}
+              />
+            </label>
+            <label className="workspace-image-context">
+              <span>Build context ZIP</span>
+              <input
+                type="file"
+                accept=".zip,application/zip"
+                disabled={busy}
+                onChange={(event) =>
+                  setContextFile(event.currentTarget.files?.[0] ?? null)
+                }
+              />
+              <small>
+                {contextFile?.name ??
+                  settings.contextName ??
+                  "No context archive"}
+              </small>
+            </label>
+            <div className="workspace-image-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void build(false)}
+              >
+                Build only
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => void build(true)}
+              >
+                Build and restart
+              </button>
+              <button
+                type="button"
+                className="secondary danger-action"
+                disabled={busy || settings.activeBuildId === null}
+                onClick={() =>
+                  void activate(
+                    `/workspaces/${workspace.id}/image/reset`,
+                    {},
+                    "Default image restored.",
+                  )
+                }
+              >
+                Reset to default
+              </button>
+            </div>
+            {(busy || log) && (
+              <pre className="workspace-image-log" aria-live="polite">
+                {log || "Starting build…"}
+              </pre>
+            )}
+            <div className="workspace-image-history">
+              <h3>Build history</h3>
+              {!settings.history.length && (
+                <p className="empty-line">No custom images built yet.</p>
+              )}
+              {settings.history.map((entry) => (
+                <div key={entry.id}>
+                  <span>
+                    <strong>{entry.imageId.slice(7, 19)}</strong>
+                    <small>{new Date(entry.createdAt).toLocaleString()}</small>
+                  </span>
+                  {settings.activeBuildId === entry.id ? (
+                    <span className="settings-badge ok">Active</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        void activate(
+                          `/workspaces/${workspace.id}/image/rollback`,
+                          { buildId: entry.id },
+                          "Selected image activated.",
+                        )
+                      }
+                    >
+                      Activate
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {notice && <div className="notice">{notice}</div>}
+      </section>
+    </div>
   );
 }
 

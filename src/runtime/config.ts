@@ -43,6 +43,7 @@ export interface RuntimeConfig {
   harnesses: Map<string, HarnessId>;
   accounts: Map<string, string>;
   toolArchivesRoot: string;
+  workspaceImages: Map<string, string>;
 }
 
 export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
@@ -167,6 +168,7 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     idleStopMs: idleMinutes * 60_000,
     modelGatewayUrl,
     modelGatewaySecret,
+    workspaceImages: new Map(),
     harnesses: new Map(),
     accounts: new Map(),
     toolArchivesRoot,
