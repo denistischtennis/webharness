@@ -1,0 +1,9 @@
+{
+  "optional": true,
+  "requiredFiles": [
+    "payload/ida-pro_94_x64linux.run",
+    "payload/libida.so",
+    "payload/libida32.so",
+    "payload/idapro.hexlic"
+  ]
+}

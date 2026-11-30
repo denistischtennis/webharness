@@ -1,8 +1,24 @@
 {
-  "name": "workspace-harness",
+  "name": "webharness",
   "version": "0.1.0",
+  "description": "Self-hosted browser workspace for Oh My Pi, OpenAI Codex, and Claude Code.",
   "private": true,
   "type": "module",
+  "homepage": "https://github.com/denistischtennis/webharness#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/denistischtennis/webharness.git"
+  },
+  "bugs": {
+    "url": "https://github.com/denistischtennis/webharness/issues"
+  },
+  "keywords": [
+    "coding-agent",
+    "self-hosted",
+    "oh-my-pi",
+    "openai-codex",
+    "claude-code"
+  ],
   "packageManager": "pnpm@10.32.1",
   "engines": {
     "node": ">=24.0.0"

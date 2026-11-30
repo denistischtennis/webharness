@@ -26,6 +26,27 @@ async function source(root: string) {
   );
 }
 
+async function optionalSource(root: string) {
+  const directory = join(root, "optional");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "tool.json"),
+    JSON.stringify({
+      ...metadata,
+      id: "optional",
+      name: "Optional Tool",
+      commands: [{ name: "optional", path: "bin/optional" }],
+    }),
+  );
+  await writeFile(
+    join(directory, "preload.json"),
+    JSON.stringify({
+      optional: true,
+      requiredFiles: ["payload/private-installer.run"],
+    }),
+  );
+}
+
 async function archive(
   value = metadata,
   extra: Record<string, string> = {
@@ -60,6 +81,7 @@ test("preloads image Tools and installs removable custom ZIPs", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));
   const packages = join(root, "packages");
   await source(packages);
+  await optionalSource(packages);
   const storeRoot = join(root, "state");
   const store = new GlobalTools(storeRoot, packages);
   assert.deepEqual(await store.read("account", 2), {

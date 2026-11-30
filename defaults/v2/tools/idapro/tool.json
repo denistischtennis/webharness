@@ -1,7 +1,7 @@
 {
   "id": "idapro",
   "name": "IDA Pro 9.4",
-  "description": "Hex-Rays IDA Pro 9.4 for x64 Linux with the bundled license and patched libraries.",
+  "description": "Operator-supplied Hex-Rays IDA Pro 9.4 installation for x64 Linux.",
   "version": "9.4",
   "commands": [
     { "name": "ida", "path": "app/ida" },

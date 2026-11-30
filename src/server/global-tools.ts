@@ -1,5 +1,6 @@
 import {
   chmod,
+  lstat,
   mkdir,
   readdir,
   readFile,
@@ -27,6 +28,56 @@ const storedPackage = z
   })
   .strict();
 type StoredPackage = z.infer<typeof storedPackage>;
+
+const preloadSource = z
+  .object({
+    optional: z.boolean().default(false),
+    requiredFiles: z
+      .array(
+        z
+          .string()
+          .refine(
+            (value) =>
+              !value.startsWith("/") &&
+              !value.includes("\\") &&
+              value
+                .split("/")
+                .every((part) => part && part !== "." && part !== ".."),
+            "Preloaded Tool requirement must be a safe relative path.",
+          ),
+      )
+      .max(100),
+  })
+  .strict();
+
+async function sourceAvailable(root: string): Promise<boolean> {
+  const file = join(root, "preload.json");
+  const raw = await readFile(file, "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    },
+  );
+  if (raw === undefined) return true;
+  const source = preloadSource.parse(JSON.parse(raw));
+  const missing = await Promise.all(
+    source.requiredFiles.map(async (relative) => {
+      const details = await lstat(join(root, ...relative.split("/"))).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        },
+      );
+      return details?.isFile() ? undefined : relative;
+    }),
+  );
+  const absent = missing.filter((value) => value !== undefined);
+  if (!absent.length) return true;
+  if (source.optional) return false;
+  throw new Error(
+    `Preloaded Tool is missing required files: ${absent.join(", ")}`,
+  );
+}
 
 export class GlobalTools {
   readonly #root: string;
@@ -56,9 +107,9 @@ export class GlobalTools {
     }
     for (const entry of await readdir(this.#source, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      const archive = await archiveToolDirectory(
-        join(this.#source, entry.name),
-      );
+      const source = join(this.#source, entry.name);
+      if (!(await sourceAvailable(source))) continue;
+      const archive = await archiveToolDirectory(source);
       await this.#store(accountId, archive, true, true);
     }
     await writeFile(`${marker}.pending`, "ok\n", { mode: 0o600 });
