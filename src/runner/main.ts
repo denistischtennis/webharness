@@ -424,9 +424,11 @@ app.post("/api/custom-skill-install", async (request, reply) => {
       .code(409)
       .send(sendError("Wait for active sessions before installing a Skill."));
   try {
-    return managedExtensions.parse(
-      await installCustomSkill(defaults, input.data.archive),
+    const extensions = await installCustomSkill(defaults, input.data.archive);
+    await Promise.all(
+      [...sessions.values()].map((session) => session.restart()),
     );
+    return managedExtensions.parse(extensions);
   } catch (error) {
     return reply
       .code(400)
@@ -449,9 +451,9 @@ app.post("/api/custom-skill-remove", async (request, reply) => {
     return reply
       .code(409)
       .send(sendError("Wait for active sessions before removing a Skill."));
-  return managedExtensions.parse(
-    await removeCustomSkill(defaults, input.data.id),
-  );
+  const extensions = await removeCustomSkill(defaults, input.data.id);
+  await Promise.all([...sessions.values()].map((session) => session.restart()));
+  return managedExtensions.parse(extensions);
 });
 app.post("/api/global-mcps-sync", async (request, reply) => {
   if (!defaults)

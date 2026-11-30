@@ -166,6 +166,16 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   assert.equal(createdWorkspace.harness, "omp");
   assert.equal(createdWorkspace.sessions.length, 1);
   assert.equal(createdWorkspace.autoStop, true);
+  const creationRegistration = runtime.forwarded.findIndex((path) =>
+    path.startsWith(`registration:{"id":"${createdWorkspace.id}"`),
+  );
+  const creationSkillSync = runtime.forwarded.findIndex((path) =>
+    path.endsWith(
+      `/api/workspaces/${createdWorkspace.id}/custom-skill-install`,
+    ),
+  );
+  assert.ok(creationRegistration >= 0);
+  assert.ok(creationSkillSync > creationRegistration);
   assert.equal(
     (await call(`workspaces/${second.workspace}/delete`, first.cookie, {}))
       .status,

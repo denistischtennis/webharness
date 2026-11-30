@@ -713,16 +713,26 @@ export async function registerPortal(
       input.data.harness,
     );
     const created = publicWorkspace.parse(workspace);
-    // Provisioning (runtime registration, defaults, global Skills/MCPs/Tools)
-    // starts here but is not awaited: the row exists, so the browser can list
-    // the workspace at once instead of freezing until the container settles.
-    void provisionWorkspace(actor, workspace.id, input.data.harness).catch(
-      (failure: unknown) =>
-        console.error(
-          `Workspace ${workspace.id} provisioning failed:`,
-          failure instanceof Error ? failure.message : failure,
-        ),
-    );
+    try {
+      await provisionWorkspace(actor, workspace.id, input.data.harness);
+    } catch (failure) {
+      await runtimeCall(
+        runtimeSocket,
+        "POST",
+        `/api/workspaces/${workspace.id}/delete`,
+        {},
+      ).catch(() => undefined);
+      accounts.deleteWorkspace(actor, workspace.id);
+      console.error(
+        `Workspace ${workspace.id} provisioning failed:`,
+        failure instanceof Error ? failure.message : failure,
+      );
+      return responseError(
+        reply,
+        502,
+        "Workspace provisioning failed. No workspace was created.",
+      );
+    }
     return reply.code(201).send(created);
   });
   app.post("/api/workspaces/:id/auto-stop", async (request, reply) => {
