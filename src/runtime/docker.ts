@@ -109,6 +109,8 @@ export interface ContainerInspect {
     CapAdd?: string[] | null;
     CapDrop?: string[] | null;
     Devices?: { PathOnHost: string; PathInContainer: string }[] | null;
+    Binds?: string[] | null;
+    SecurityOpt?: string[] | null;
   };
   NetworkSettings?: { Networks?: Record<string, unknown> | null };
   State?: { Status?: string };

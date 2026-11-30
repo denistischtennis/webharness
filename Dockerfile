@@ -37,6 +37,11 @@ RUN for name in chromium-browser chrome google-chrome google-chrome-stable; do \
     chmod 755 "/usr/local/bin/$name"; \
   done
 
+ARG DOCKER_CLI_VERSION=27.5.1
+RUN curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" \
+    | tar -xzO docker/docker > /usr/local/bin/docker \
+  && chmod 755 /usr/local/bin/docker
+
 RUN git config --system --add safe.directory '*'
 
 WORKDIR /opt/workspace-harness

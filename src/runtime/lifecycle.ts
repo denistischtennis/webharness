@@ -59,7 +59,7 @@ function assertOwned(
   }
 }
 
-/** True when the container's image, user, capabilities and network match config. */
+/** True when the container's image, user, capabilities, mounts and network match config. */
 function matchesConfig(
   container: ContainerInspect,
   imageId: string,
@@ -69,6 +69,7 @@ function matchesConfig(
   capAdd: readonly string[],
   devices: readonly string[],
   user: string,
+  volumes: readonly string[],
 ): boolean {
   if (container.Config?.Image !== imageId) return false;
   if (container.Config?.Labels?.["wh.harness"] !== harness) return false;
@@ -82,13 +83,16 @@ function matchesConfig(
   const actualDevices = (container.HostConfig?.Devices ?? []).map(
     ({ PathInContainer }) => PathInContainer,
   );
+  const actualBinds = container.HostConfig?.Binds ?? [];
   return (
     attached.length === expected.length &&
     expected.every((name) => attached.includes(name)) &&
     actualCaps.length === capAdd.length &&
     capAdd.every((capability) => actualCaps.includes(capability)) &&
     actualDevices.length === devices.length &&
-    devices.every((device) => actualDevices.includes(device))
+    devices.every((device) => actualDevices.includes(device)) &&
+    actualBinds.length === volumes.length &&
+    volumes.every((mount) => actualBinds.includes(mount))
   );
 }
 
@@ -261,6 +265,11 @@ export class WorkspaceManager {
       const accountId = this.#config.accounts.get(id);
       if (!accountId) throw new ConflictError("Workspace is not registered.");
       const name = containerName(id);
+      const volumes = [
+        `${volumeName(id)}:${containerPaths.home}`,
+        `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,
+        ...this.#config.extraMounts,
+      ];
       const existing = await lookupContainer(dockerBin, name);
       if (existing !== undefined) {
         assertOwned("container", id, existing.Config?.Labels);
@@ -275,6 +284,7 @@ export class WorkspaceManager {
             this.#config.capAdd,
             this.#config.devices,
             this.#config.user,
+            volumes,
           )
         ) {
           if (!running) await startContainer(dockerBin, name);
@@ -297,10 +307,7 @@ export class WorkspaceManager {
         capAdd: this.#config.capAdd,
         devices: this.#config.devices,
         user: this.#config.user,
-        volumes: [
-          `${volumeName(id)}:${containerPaths.home}`,
-          `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,
-        ],
+        volumes,
         environment: {
           WH_HARNESS: harness,
           ...(this.#config.modelGatewayUrl && this.#config.modelGatewaySecret

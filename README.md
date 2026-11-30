@@ -96,6 +96,7 @@ export WH_WORKSPACE_CAP_ADD=ALL
 export WH_WORKSPACE_DEVICES=/dev/net/tun
 export WH_WORKSPACE_USER=0:0
 export WH_WORKSPACE_SECURITY_OPTS='no-new-privileges=true,apparmor=unconfined'
+export WH_WORKSPACE_EXTRA_MOUNTS='/var/run/docker.sock:/var/run/docker.sock'
 corepack pnpm accounts:bootstrap admin
 ```
 

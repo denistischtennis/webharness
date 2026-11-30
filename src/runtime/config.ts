@@ -35,6 +35,8 @@ export interface RuntimeConfig {
   user: string;
   /** `--security-opt` values for workspace containers. */
   securityOpts: string[];
+  /** Extra bind mounts, e.g. `["/var/run/docker.sock:/var/run/docker.sock"]`. */
+  extraMounts: string[];
   idleStopMs: number;
   modelGatewayUrl?: string;
   modelGatewaySecret?: string;
@@ -129,6 +131,23 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     throw new Error(
       "WH_WORKSPACE_SECURITY_OPTS must list at least one option.",
     );
+  const extraMounts = (env.WH_WORKSPACE_EXTRA_MOUNTS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (
+    extraMounts.some(
+      (entry) =>
+        entry.split(":").length < 2 ||
+        !entry
+          .split(":")
+          .slice(0, 2)
+          .every((part) => part.startsWith("/")),
+    )
+  )
+    throw new Error(
+      "WH_WORKSPACE_EXTRA_MOUNTS entries must be `source:target[:mode]` with absolute paths.",
+    );
   return {
     socketPath,
     imageId: imageParse.data,
@@ -139,6 +158,7 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     securityOpts,
     capAdd,
     devices,
+    extraMounts,
     idleStopMs: idleMinutes * 60_000,
     modelGatewayUrl,
     modelGatewaySecret,

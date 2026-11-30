@@ -54,6 +54,7 @@ else process.exitCode = 1;
       user: "0:0",
       securityOpts: ["no-new-privileges=true", "apparmor=unconfined"],
       devices: ["/dev/net/tun"],
+      extraMounts: [],
       idleStopMs: 0,
       harnesses: new Map(),
       accounts: new Map([

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Workspaces get Docker-in-Docker through the host socket: `WH_WORKSPACE_EXTRA_MOUNTS` adds arbitrary bind mounts (the deployment mounts `/var/run/docker.sock`), the image ships the static `docker` CLI (27.5.1), and the runtime compares `HostConfig.Binds` so a mount change replaces the container.
 - Workspace containers run with `--security-opt apparmor=unconfined` next to `no-new-privileges=true` (configurable via `WH_WORKSPACE_SECURITY_OPTS`): the AppArmor `docker-default` profile blocked `unshare(CLONE_NEWUSER)` and `mount()` even with every capability granted, while `apparmor=unconfined` frees those without making the container `--privileged`, so host block devices stay unreachable.
 - The workspace image adds the CLI tooling agents expect: `curl`, `wget`, `jq`, `file`, `strace`, `gdb`, `sudo`, `iproute2`, `iputils-ping`, `net-tools`, `rsync`, `unzip`, `zip`, `vim-tiny`, `less`, `openssh-client`.
 - The runner accepts a `WH_STATE_DIR` that is either self-owned or root-owned, so a workspace can switch its container user to root without failing the ownership check on volumes the image created for `node`.
