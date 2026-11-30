@@ -197,11 +197,14 @@ export async function lookupNetwork(
     name?: string;
     Driver?: string;
     driver?: string;
+    Labels?: Record<string, string> | null;
+    labels?: Record<string, string> | null;
   }[];
   if (!raw) return undefined;
   return {
     Name: raw.Name ?? raw.name ?? name,
     Driver: raw.Driver ?? raw.driver,
+    Labels: raw.Labels ?? raw.labels ?? null,
   };
 }
 

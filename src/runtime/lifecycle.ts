@@ -77,8 +77,15 @@ function matchesConfig(
   if ((container.Config?.User ?? "") !== user) return false;
   const attached = Object.keys(container.NetworkSettings?.Networks ?? {});
   const expected = network === "none" ? [] : [network];
-  // Docker records `--cap-add ALL` verbatim rather than expanding it, so the
-  // requested capability and device sets are compared directly.
+  // Docker records `--cap-add ALL` verbatim while Podman expands it into the
+  // full `CAP_*` list, so both engines collapse to one canonical key.
+  const capKey = (list: readonly string[]): string =>
+    list.length > 30 || list.some((c) => c.toUpperCase() === "ALL")
+      ? "ALL"
+      : [...list]
+          .map((c) => c.replace(/^CAP_/, "").toUpperCase())
+          .sort()
+          .join(",");
   const actualCaps = container.HostConfig?.CapAdd ?? [];
   const actualDevices = (container.HostConfig?.Devices ?? []).map(
     ({ PathInContainer }) => PathInContainer,
@@ -87,8 +94,7 @@ function matchesConfig(
   return (
     attached.length === expected.length &&
     expected.every((name) => attached.includes(name)) &&
-    actualCaps.length === capAdd.length &&
-    capAdd.every((capability) => actualCaps.includes(capability)) &&
+    capKey(actualCaps) === capKey(capAdd) &&
     actualDevices.length === devices.length &&
     devices.every((device) => actualDevices.includes(device)) &&
     actualBinds.length === volumes.length &&
