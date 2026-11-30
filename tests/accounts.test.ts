@@ -635,6 +635,24 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     (await call("login", undefined, { username: "first", password })).status,
     401,
   );
+  const originalSession = first.session;
+  const deletedLastSession = await call(
+    `workspaces/${first.workspace}/sessions/${originalSession}/delete`,
+    admin,
+    { native: true },
+  );
+  assert.equal(deletedLastSession.status, 204);
+  const afterLastDelete = portalState.parse(
+    await (await call("portal?schema=2", admin)).json(),
+  );
+  assert.ok(afterLastDelete.mode === "accounts");
+  const repairedWorkspace = afterLastDelete.workspaces.find(
+    ({ id }) => id === first.workspace,
+  );
+  assert.equal(repairedWorkspace?.sessions.length, 1);
+  assert.equal(repairedWorkspace?.sessions[0]?.name, "Session 1");
+  assert.equal(repairedWorkspace?.sessions[0]?.archivedAt, null);
+  assert.notEqual(repairedWorkspace?.sessions[0]?.id, originalSession);
   const audit = auditEntries.parse(
     await (await call("admin/audit", admin)).json(),
   );

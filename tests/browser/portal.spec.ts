@@ -112,6 +112,31 @@ test("workspace cards stop and permanently delete a workspace", async ({
   }
 });
 
+test("deleting the last session creates a fresh replacement", async ({
+  page,
+}) => {
+  const runtime = await createPortalRuntime();
+  try {
+    await page.goto(runtime.url);
+    await redeem(page, runtime.invitation);
+    await page.getByLabel("Workspace name").fill("Session lifecycle");
+    await page.getByRole("button", { name: "New workspace" }).click();
+    await page.goto(`${runtime.url}/`);
+    const workspace = page
+      .locator(".workspace-nav")
+      .filter({ hasText: "Session lifecycle" });
+    await workspace.getByLabel("Manage Session 1").click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await workspace.getByRole("button", { name: "Delete" }).click();
+    await expect(
+      workspace.getByRole("link", { name: "Session 1", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await runtime.close();
+  }
+});
+
 test("workspace image editor builds, activates, and resets an image", async ({
   page,
 }) => {

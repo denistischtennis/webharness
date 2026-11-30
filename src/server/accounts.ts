@@ -798,6 +798,25 @@ export class Accounts {
         sessionId,
         "success",
       );
+      const remaining = this.#db
+        .prepare(
+          "SELECT 1 FROM workspace_sessions WHERE workspace_id = ? LIMIT 1",
+        )
+        .get(workspaceId);
+      if (!remaining) {
+        const replacement = randomUUID();
+        this.#db
+          .prepare(
+            "INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at) VALUES (?, ?, 'Session 1', ?, NULL)",
+          )
+          .run(replacement, workspaceId, Date.now());
+        this.audit(
+          actor.username,
+          "workspace.session.create",
+          replacement,
+          "success",
+        );
+      }
       return true;
     });
   }
