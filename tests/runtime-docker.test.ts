@@ -23,6 +23,7 @@ test("Docker runtime streams through omp and preserves a workspace across replac
   const root = await mkdtemp(join(tmpdir(), "wh-docker-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const id = randomUUID();
+  const accountId = randomUUID();
   const network = `wh-test-${id}`;
   const provider = `${network}-provider`;
   const container = `wh-${id}`;
@@ -106,7 +107,7 @@ test("Docker runtime streams through omp and preserves a workspace across replac
     const upstream = request(
       {
         socketPath: socket,
-        path: `${route}${path}`,
+        path: path.startsWith("/api/") ? path : `${route}${path}`,
         method: data === undefined ? "GET" : "POST",
         ...(data === undefined
           ? {}
@@ -165,6 +166,18 @@ test("Docker runtime streams through omp and preserves a workspace across replac
       return true;
     }
   }, "runtime socket");
+  assert.equal(
+    (
+      await call("/api/workspaces/register", {
+        id,
+        harness: "omp",
+        autoStop: true,
+        accountId,
+        imageId: null,
+      })
+    ).status,
+    204,
+  );
   const stream = await open(`${sessionRoute(firstSession)}/events`);
   t.after(() => {
     stream.destroy();
