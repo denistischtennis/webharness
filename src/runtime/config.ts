@@ -33,6 +33,8 @@ export interface RuntimeConfig {
   devices: string[];
   /** Container user; TUN/ioctl work requires root, so the default is `0:0`. */
   user: string;
+  /** `--security-opt` values for workspace containers. */
+  securityOpts: string[];
   idleStopMs: number;
   modelGatewayUrl?: string;
   modelGatewaySecret?: string;
@@ -116,6 +118,17 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
   const user = env.WH_WORKSPACE_USER ?? "0:0";
   if (!/^\d+(:\d+)?$/.test(user))
     throw new Error("WH_WORKSPACE_USER must be `uid` or `uid:gid`.");
+  const securityOpts = (
+    env.WH_WORKSPACE_SECURITY_OPTS ??
+    "no-new-privileges=true,apparmor=unconfined"
+  )
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (!securityOpts.length)
+    throw new Error(
+      "WH_WORKSPACE_SECURITY_OPTS must list at least one option.",
+    );
   return {
     socketPath,
     imageId: imageParse.data,
@@ -123,6 +136,7 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     network,
     shmMb,
     user,
+    securityOpts,
     capAdd,
     devices,
     idleStopMs: idleMinutes * 60_000,

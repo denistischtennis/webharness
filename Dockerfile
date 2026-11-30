@@ -3,6 +3,8 @@ FROM node:24-bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
    ca-certificates chromium chromium-driver fonts-liberation fonts-noto-color-emoji git \
+   curl file gdb iproute2 iputils-ping jq less net-tools openssh-client procps \
+   rsync strace sudo unzip vim-tiny wget zip \
    imagemagick libreoffice-calc libreoffice-impress libreoffice-writer \
    make pandoc poppler-utils python3 python3-defusedxml python3-lxml python3-openpyxl \
    python3-pandas python3-pip python3-pypdf python3-reportlab qpdf tesseract-ocr zip g++ \

@@ -52,6 +52,7 @@ else process.exitCode = 1;
       shmMb: 1024,
       capAdd: ["ALL"],
       user: "0:0",
+      securityOpts: ["no-new-privileges=true", "apparmor=unconfined"],
       devices: ["/dev/net/tun"],
       idleStopMs: 0,
       harnesses: new Map(),

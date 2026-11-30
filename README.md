@@ -95,6 +95,7 @@ export WH_WORKSPACE_SHM_MB=1024
 export WH_WORKSPACE_CAP_ADD=ALL
 export WH_WORKSPACE_DEVICES=/dev/net/tun
 export WH_WORKSPACE_USER=0:0
+export WH_WORKSPACE_SECURITY_OPTS='no-new-privileges=true,apparmor=unconfined'
 corepack pnpm accounts:bootstrap admin
 ```
 

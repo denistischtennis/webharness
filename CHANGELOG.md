@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Workspace containers run with `--security-opt apparmor=unconfined` next to `no-new-privileges=true` (configurable via `WH_WORKSPACE_SECURITY_OPTS`): the AppArmor `docker-default` profile blocked `unshare(CLONE_NEWUSER)` and `mount()` even with every capability granted, while `apparmor=unconfined` frees those without making the container `--privileged`, so host block devices stay unreachable.
+- The workspace image adds the CLI tooling agents expect: `curl`, `wget`, `jq`, `file`, `strace`, `gdb`, `sudo`, `iproute2`, `iputils-ping`, `net-tools`, `rsync`, `unzip`, `zip`, `vim-tiny`, `less`, `openssh-client`.
 - The runner accepts a `WH_STATE_DIR` that is either self-owned or root-owned, so a workspace can switch its container user to root without failing the ownership check on volumes the image created for `node`.
 - Grant workspace containers every capability (`--cap-add ALL`), pass `/dev/net/tun` through, and run them as root (`WH_WORKSPACE_USER=0:0`) — required because `TUNSETIFF` fails for non-root uids even with `CAP_NET_ADMIN` — all three now configurable via `WH_WORKSPACE_CAP_ADD`, `WH_WORKSPACE_DEVICES` and `WH_WORKSPACE_USER`; containers stay non-privileged, so the host filesystem and its block devices remain unreachable. The image adds a system-wide `git safe.directory` entry so root-run Git accepts the node-owned workspace volume, and `docker exec` calls now inherit the configured user instead of hardcoding `1000:1000`.
 - Stop force-expanding a running tool card when **Keep tool calls collapsed** is enabled; the compact header, spinner, and status badge stay visible and the output opens on demand.

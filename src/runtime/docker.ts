@@ -208,6 +208,8 @@ export interface CreateContainerArgs {
   devices: readonly string[];
   /** Container user passed to `--user`; root keeps TUN/ioctl available. */
   user: string;
+  /** `--security-opt` values, e.g. `["no-new-privileges=true", "apparmor=unconfined"]`. */
+  securityOpts: readonly string[];
 }
 
 /** Fixed container configuration; nothing here comes from clients. */
@@ -226,8 +228,7 @@ export async function createContainer(
     "--cap-drop",
     "ALL",
     ...args.capAdd.flatMap((capability) => ["--cap-add", capability]),
-    "--security-opt",
-    "no-new-privileges=true",
+    ...args.securityOpts.flatMap((option) => ["--security-opt", option]),
     "--restart",
     "no",
     "--shm-size",

@@ -293,6 +293,7 @@ export class WorkspaceManager {
         ],
         network,
         shmMb: this.#config.shmMb,
+        securityOpts: this.#config.securityOpts,
         capAdd: this.#config.capAdd,
         devices: this.#config.devices,
         user: this.#config.user,
