@@ -182,9 +182,22 @@ for await (const line of lines) {
       send({ id: message.id, result: {} });
       break;
     }
-    case "turn/interrupt":
+    case "turn/interrupt": {
+      const threadId = String(params.threadId);
+      const turnId = String(params.turnId);
+      for (const [id, pending] of approval)
+        if (pending.threadId === threadId && pending.turnId === turnId)
+          approval.delete(id);
       send({ id: message.id, result: {} });
+      send({
+        method: "turn/completed",
+        params: {
+          threadId,
+          turn: { id: turnId, status: "interrupted", items: [] },
+        },
+      });
       break;
+    }
     case "thread/delete":
       threads.delete(String(params.threadId));
       send({ id: message.id, result: {} });

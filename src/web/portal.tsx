@@ -25,6 +25,7 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   TestTube2,
   Trash2,
   Users,
@@ -575,7 +576,7 @@ function AccountHome({
   async function sessionAction(
     workspace: PublicWorkspace,
     session: PublicWorkspace["sessions"][number],
-    action: "rename" | "archive" | "restore" | "delete",
+    action: "rename" | "archive" | "restore" | "stop" | "delete",
   ) {
     let body: object = {};
     if (action === "rename") {
@@ -583,6 +584,11 @@ function AccountHome({
       if (!name || name === session.name) return;
       body = { name };
     }
+    if (
+      action === "stop" &&
+      !window.confirm(`Stop the active turn in ${session.name}?`)
+    )
+      return;
     if (
       action === "delete" &&
       !window.confirm(
@@ -786,6 +792,14 @@ function AccountHome({
                                 }
                               >
                                 <Archive size={13} /> Archive
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void sessionAction(workspace, session, "stop")
+                                }
+                              >
+                                <Square size={13} /> Stop
                               </button>
                               <button
                                 type="button"
@@ -1065,7 +1079,7 @@ function ArchivePage({
   onAction: (
     workspace: PublicWorkspace,
     session: PublicWorkspace["sessions"][number],
-    action: "rename" | "archive" | "restore" | "delete",
+    action: "rename" | "archive" | "restore" | "stop" | "delete",
   ) => Promise<void>;
 }) {
   const archived = workspaces.flatMap((workspace) =>

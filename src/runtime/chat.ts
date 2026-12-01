@@ -43,6 +43,7 @@ const postSchemas = {
   steer: steerInput,
   permission: permissionInput,
   cancel: cancelInput,
+  stop: z.object({}).strict(),
   subagent: subagentActionInput,
   reconnect: z.object({}).strict(),
   setting: harnessSettingInput,
@@ -106,10 +107,13 @@ export async function handleChat(
   if (!passive) manager.touch(rawId);
   if (passive && (await manager.status(rawId)) !== "running")
     return reply.code(409).send({ error: "Workspace stopped while idle." });
+  if (route === "stop" && (await manager.status(rawId)) !== "running")
+    return reply.code(204).send();
   if (
     route === "session" ||
     route === "prompt" ||
     route === "steer" ||
+    route === "stop" ||
     route === "delete" ||
     route === "history" ||
     route === "subagent"

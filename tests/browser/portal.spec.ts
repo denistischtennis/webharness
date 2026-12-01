@@ -184,6 +184,10 @@ test("deleting the last session creates a fresh replacement", async ({
       .locator(".workspace-nav")
       .filter({ hasText: "Session lifecycle" });
     await workspace.getByLabel("Manage Session 1").click();
+    await expect(workspace.getByRole("button", { name: "Stop" })).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await workspace.getByRole("button", { name: "Stop" }).click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
     page.once("dialog", (dialog) => dialog.accept());
     await workspace.getByRole("button", { name: "Delete" }).click();
     await expect(

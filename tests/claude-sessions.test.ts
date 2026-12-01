@@ -116,7 +116,9 @@ class FixtureNative implements ClaudeNative {
           suggestions: [],
         },
       );
-      assert.equal(decision?.behavior, "allow");
+      assert.ok(
+        decision?.behavior === "allow" || decision?.behavior === "deny",
+      );
     }
     const assistant = {
       id: `message-${this.messages.length}`,
@@ -254,6 +256,18 @@ test("Claude sessions resume native history, isolate approval, cancel, and delet
     await first.configure({ id: "model", value: "anthropic/second" }),
     true,
   );
+  native.waitForPermission = true;
+  assert.equal(
+    await first.prompt({ id: randomUUID(), text: "stop", files: [] }),
+    "accepted",
+  );
+  await waitFor(
+    () => first.snapshot().permission !== null,
+    "Claude stop approval",
+  );
+  assert.equal(await first.stop(), true);
+  assert.equal(first.busy, false);
+  assert.equal(first.snapshot().status, "ready");
   native.waitForPermission = false;
   assert.equal(
     await first.prompt({ id: randomUUID(), text: "cancel", files: [] }),

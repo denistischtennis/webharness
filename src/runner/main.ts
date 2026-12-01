@@ -667,12 +667,27 @@ app.post("/api/sessions/:sessionId/reconnect", async (request, reply) => {
   void sessionFor(sessionId).start();
   return reply.code(202).send();
 });
+app.post("/api/sessions/:sessionId/stop", async (request, reply) => {
+  const { sessionId } = sessionParams.parse(request.params);
+  if (!z.object({}).strict().safeParse(request.body).success)
+    return reply.code(400).send(sendError("Invalid session stop request."));
+  const session = sessionFor(sessionId);
+  if (!(await session.stop()))
+    return reply
+      .code(409)
+      .send(sendError("The active session could not be stopped."));
+  return reply.code(204).send();
+});
 app.post("/api/sessions/:sessionId/delete", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
   const input = deleteSessionInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid session delete request."));
   const session = sessionFor(sessionId);
+  if (!(await session.stop()))
+    return reply
+      .code(409)
+      .send(sendError("The active session could not be stopped."));
   if (!(await session.deleteNative(input.data.native)))
     return reply
       .code(409)

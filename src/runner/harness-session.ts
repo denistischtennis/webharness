@@ -31,6 +31,7 @@ export interface HarnessSession {
   steer(input: SteerInput): Promise<SteerAdmission>;
   configure(input: SessionConfigInput): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
+  stop(): Promise<boolean>;
   subagentAction(input: SubagentActionInput): Promise<boolean>;
   reply(input: PermissionInput): boolean;
   history(input: NativeHistoryInput): Promise<NativeHistoryResponse | null>;

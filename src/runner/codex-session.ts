@@ -432,6 +432,18 @@ export class CodexSession implements HarnessSession {
     }
   }
 
+  async stop(): Promise<boolean> {
+    for (const pending of this.#permissions.values())
+      this.#pendingDecisions.get(pending.rpcId)?.({ decision: "cancel" });
+    const turnId = this.#turnId;
+    if (!turnId) return !this.#starting && !this.#commandPending;
+    if (!(await this.cancel(turnId))) return false;
+    const deadline = Date.now() + 5_000;
+    while (this.busy && Date.now() < deadline)
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    return !this.busy;
+  }
+
   async subagentAction(_input: SubagentActionInput): Promise<boolean> {
     return false;
   }

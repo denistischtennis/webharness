@@ -141,8 +141,9 @@ backups.
 Each workspace owns one persistent environment and can contain several native
 agent sessions. Creation shows measured progress through runtime, settings,
 Skills, MCP, and Tool provisioning; the workspace opens only after those phases
-are complete. Sessions can be renamed, archived, restored, bookmarked, and
-opened in tabs. Auto-stop pauses idle workspace containers without deleting
+are complete. Sessions can be renamed, stopped, archived, restored, deleted,
+bookmarked, and opened in tabs. Deleting an active session stops its native turn
+before removing history. Auto-stop pauses idle workspace containers without deleting
 their named volumes or native history.
 
 ### Models and providers

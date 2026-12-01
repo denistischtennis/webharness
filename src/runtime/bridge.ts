@@ -22,6 +22,7 @@ export const routes = {
   steer: "POST",
   permission: "POST",
   cancel: "POST",
+  stop: "POST",
   subagent: "POST",
   reconnect: "POST",
   config: "POST",

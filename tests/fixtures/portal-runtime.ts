@@ -572,6 +572,11 @@ export async function createPortalRuntime(options?: {
         ?.write(`data: ${JSON.stringify(updated)}\n\n`);
       return res.writeHead(204).end();
     }
+    if (action === "stop" && sessionKey) {
+      running.delete(sessionKey);
+      streams.get(`events:${sessionKey}`)?.end();
+      return res.writeHead(204).end();
+    }
     if (action === "delete" && sessionKey) {
       running.delete(sessionKey);
       return res.writeHead(204).end();

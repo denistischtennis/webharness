@@ -142,14 +142,9 @@ test("Codex sessions isolate approvals, persist threads, and hydrate native hist
   assert.equal(first.reply({ id: firstApproval.id, optionId: "accept" }), true);
   await waitFor(() => first.snapshot().status === "ready", "first completion");
   assert.equal(second.snapshot().status, "awaiting_permission");
-  assert.equal(
-    second.reply({ id: secondApproval.id, optionId: "decline" }),
-    true,
-  );
-  await waitFor(
-    () => second.snapshot().status === "ready",
-    "second completion",
-  );
+  assert.equal(await second.stop(), true);
+  assert.equal(second.busy, false);
+  assert.equal(second.snapshot().status, "ready");
   assert.ok(
     first
       .snapshot()
@@ -160,14 +155,6 @@ test("Codex sessions isolate approvals, persist threads, and hydrate native hist
   assert.equal(
     first.snapshot().entries.filter((entry) => entry.kind === "user").length,
     1,
-  );
-  assert.ok(
-    second
-      .snapshot()
-      .entries.some(
-        (entry) =>
-          entry.kind === "assistant" && entry.text.endsWith(":decline"),
-      ),
   );
   assert.equal(
     await first.prompt({ id: randomUUID(), text: "/compact", files: [] }),

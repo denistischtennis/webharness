@@ -134,6 +134,7 @@ const workspaceWrites = {
   steer: steerInput,
   permission: permissionInput,
   cancel: cancelInput,
+  stop: emptyBody,
   reconnect: emptyBody,
   subagent: subagentActionInput,
   history: nativeHistoryInput,

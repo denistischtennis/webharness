@@ -52,6 +52,7 @@ test("runner keeps independent persisted sessions active in one workspace", asyn
       WH_STATE_DIR: state,
       WH_WORKSPACE: root,
       WH_OMP_BIN: agent,
+      WH_FIXTURE_TOOL_DELAY_MS: "2000",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -153,19 +154,27 @@ test("runner keeps independent persisted sessions active in one workspace", asyn
   ]);
   assert.equal(steered.status, 202);
   assert.equal(queued.status, 202);
+  const stopped = await call(socket, `/api/sessions/${first}/stop`, {});
+  assert.equal(stopped.status, 204, stopped.body);
+  const stoppedSnapshot = await call(socket, `/api/sessions/${first}/session`);
+  assert.equal(stoppedSnapshot.status, 200);
+  assert.equal(
+    sessionSnapshot.parse(JSON.parse(stoppedSnapshot.body)).status,
+    "ready",
+  );
   const mappings = (await readdir(state)).filter((name) =>
     name.endsWith(".session"),
   );
   assert.equal(mappings.length, 2);
   assert.ok(mappings.some((name) => name.endsWith(`${first}.session`)));
   assert.ok(mappings.some((name) => name.endsWith(`${second}.session`)));
-  const deleted = await call(socket, `/api/sessions/${first}/delete`, {
+  const deleted = await call(socket, `/api/sessions/${second}/delete`, {
     native: true,
   });
-  assert.equal(deleted.status, 204);
+  assert.equal(deleted.status, 204, deleted.body);
   const remaining = (await readdir(state)).filter((name) =>
     name.endsWith(".session"),
   );
   assert.equal(remaining.length, 1);
-  assert.ok(remaining[0]?.endsWith(`${second}.session`));
+  assert.ok(remaining[0]?.endsWith(`${first}.session`));
 });
