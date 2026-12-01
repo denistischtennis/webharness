@@ -305,6 +305,17 @@ export async function registerPortal(
     return workspace;
   }
 
+  async function requireRegisteredWorkspace(
+    actor: Actor,
+    id: string,
+    reply: FastifyReply,
+  ): Promise<PublicWorkspace | undefined> {
+    const workspace = workspaceReady(actor, id, reply);
+    if (!workspace) return;
+    if (await registerWorkspace(actor, id)) return workspace;
+    responseError(reply, 502, "Workspace runtime registration failed.");
+  }
+
   async function provisionWorkspace(
     actor: Actor,
     id: string,
@@ -902,12 +913,8 @@ export async function registerPortal(
         409,
         "Wait for active sessions before rebuilding the workspace.",
       );
-    if (!(await registerWorkspace(actor, params.data.id)))
-      return responseError(
-        reply,
-        502,
-        "Workspace runtime could not be initialized.",
-      );
+    if (!(await requireRegisteredWorkspace(actor, params.data.id, reply)))
+      return reply;
     const source = accounts.workspaceImageSource(actor, params.data.id);
     if (!source) return responseError(reply, 404, "Workspace not found.");
     const context =
@@ -1434,8 +1441,8 @@ export async function registerPortal(
         const params = workspaceParams.safeParse(request.params);
         if (!params.success || !accounts.canAccess(actor, params.data.id))
           return responseError(reply, 404, "Workspace not found.");
-        if (!(await registerWorkspace(actor, params.data.id)))
-          return responseError(reply, 502, "Workspace harness is unavailable.");
+        if (!(await requireRegisteredWorkspace(actor, params.data.id, reply)))
+          return reply;
         if (action === "extensions-update") {
           const body = managedExtensionsInput.safeParse(request.body);
           if (!body.success)
@@ -1999,8 +2006,8 @@ export async function registerPortal(
       !terminalOpenInput.safeParse(request.body).success
     )
       return responseError(reply, 404, "Workspace not found.");
-    if (!(await registerWorkspace(actor, params.data.id)))
-      return responseError(reply, 502, "Workspace runner is unavailable.");
+    if (!(await requireRegisteredWorkspace(actor, params.data.id, reply)))
+      return reply;
     track(reply, actor);
     forward(
       socket,
@@ -2024,8 +2031,8 @@ export async function registerPortal(
       const params = workspaceTerminalParams.safeParse(request.params);
       if (!params.success || !accounts.canAccess(actor, params.data.id))
         return responseError(reply, 404, "Terminal not found.");
-      if (!(await registerWorkspace(actor, params.data.id)))
-        return responseError(reply, 502, "Workspace runner is unavailable.");
+      if (!(await requireRegisteredWorkspace(actor, params.data.id, reply)))
+        return reply;
       track(reply, actor);
       forward(
         socket,
@@ -2053,8 +2060,8 @@ export async function registerPortal(
           !accounts.canAccess(actor, params.data.id)
         )
           return responseError(reply, 404, "Terminal not found.");
-        if (!(await registerWorkspace(actor, params.data.id)))
-          return responseError(reply, 502, "Workspace runner is unavailable.");
+        if (!(await requireRegisteredWorkspace(actor, params.data.id, reply)))
+          return reply;
         request.body = body.data;
         track(reply, actor);
         forward(
@@ -2088,13 +2095,8 @@ export async function registerPortal(
           !accounts.activeSession(actor, input.data.id, input.data.sessionId)
         )
           return responseError(reply, 404, "Workspace session not found.");
-        if (!workspaceReady(actor, input.data.id, reply)) return reply;
-        if (!(await registerWorkspace(actor, input.data.id)))
-          return responseError(
-            reply,
-            502,
-            "Workspace runtime registration failed.",
-          );
+        if (!(await requireRegisteredWorkspace(actor, input.data.id, reply)))
+          return reply;
         track(reply, actor);
         forward(
           socket,
@@ -2127,13 +2129,8 @@ export async function registerPortal(
           !accounts.activeSession(actor, input.data.id, input.data.sessionId)
         )
           return responseError(reply, 404, "Workspace session not found.");
-        if (!workspaceReady(actor, input.data.id, reply)) return reply;
-        if (!(await registerWorkspace(actor, input.data.id)))
-          return responseError(
-            reply,
-            502,
-            "Workspace runtime registration failed.",
-          );
+        if (!(await requireRegisteredWorkspace(actor, input.data.id, reply)))
+          return reply;
         const body = schema.safeParse(request.body);
         if (!body.success)
           return invalidWorkspaceAction(reply, action, body.error);
@@ -2164,13 +2161,7 @@ export async function registerPortal(
       if (!input.success || !accounts.canAccess(actor, input.data.id))
         return responseError(reply, 404, "Workspace not found.");
       const id = input.data.id;
-      if (!workspaceReady(actor, id, reply)) return reply;
-      if (!(await registerWorkspace(actor, id)))
-        return responseError(
-          reply,
-          502,
-          "Workspace runtime registration failed.",
-        );
+      if (!(await requireRegisteredWorkspace(actor, id, reply))) return reply;
       track(reply, actor);
       const onResult =
         actor.role === "admin" && suffix !== ""
@@ -2202,13 +2193,8 @@ export async function registerPortal(
       const input = workspaceParams.safeParse(request.params);
       if (!input.success || !accounts.canAccess(actor, input.data.id))
         return responseError(reply, 404, "Workspace not found.");
-      if (!workspaceReady(actor, input.data.id, reply)) return reply;
-      if (!(await registerWorkspace(actor, input.data.id)))
-        return responseError(
-          reply,
-          502,
-          "Workspace runtime registration failed.",
-        );
+      if (!(await requireRegisteredWorkspace(actor, input.data.id, reply)))
+        return reply;
       const body = schema.safeParse(request.body);
       if (!body.success)
         return invalidWorkspaceAction(reply, action, body.error);

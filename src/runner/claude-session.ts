@@ -28,6 +28,7 @@ import {
   claudeNative,
 } from "./claude-native.ts";
 import { ClaudeProjection } from "./claude-projection.ts";
+import { logAdapterFailure } from "./diagnostics.ts";
 import type {
   HarnessSession,
   PromptAdmission,
@@ -175,7 +176,8 @@ export class ClaudeSession implements HarnessSession {
       }
       this.#ready = true;
       return true;
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("claude.start", failure);
       this.#ready = false;
       this.#notice =
         "Could not open the Claude Code session. Check the configured Anthropic Messages provider.";
@@ -323,7 +325,8 @@ export class ClaudeSession implements HarnessSession {
     try {
       await this.#query.interrupt();
       return true;
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("claude.cancel", failure);
       return false;
     }
   }
@@ -387,7 +390,8 @@ export class ClaudeSession implements HarnessSession {
           )
         : projection.entries;
       return historyPage(entries, input);
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("claude.history", failure);
       return null;
     }
   }

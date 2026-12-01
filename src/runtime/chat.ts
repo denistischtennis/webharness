@@ -251,7 +251,9 @@ export async function handleChat(
       }
     }
     if (downstream.headersSent) downstream.end();
-  } catch {
+  } catch (failure) {
+    const name = failure instanceof Error ? failure.name : typeof failure;
+    console.error(`[runtime:${route}] ${name}`);
     if (downstream.headersSent) downstream.destroy();
   } finally {
     clearTimeout(deadline);

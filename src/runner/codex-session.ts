@@ -18,6 +18,7 @@ import {
 import type { CodexItem } from "./codex-projection.ts";
 import { CodexProjection } from "./codex-projection.ts";
 import { CodexRpc } from "./codex-rpc.ts";
+import { logAdapterFailure } from "./diagnostics.ts";
 import type {
   HarnessSession,
   PromptAdmission,
@@ -257,7 +258,8 @@ export class CodexSession implements HarnessSession {
       if (!saved.trim()) await this.#writeState(response.thread.id);
       this.#ready = true;
       return true;
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("codex.start", failure);
       this.#disconnect(
         generation,
         "Could not open the Codex session. Check the configured model and provider.",
@@ -334,7 +336,8 @@ export class CodexSession implements HarnessSession {
       this.#requests.set(input.id, key);
       this.#publish();
       return "accepted";
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("codex.prompt", failure);
       for (const path of imagePaths) void unlink(path).catch(() => undefined);
       this.#projection.rejectUser(entry);
       this.#notice = "Codex rejected the turn.";
@@ -374,7 +377,8 @@ export class CodexSession implements HarnessSession {
       this.#requests.set(input.id, key);
       this.#publish();
       return "accepted";
-    } catch {
+    } catch (failure) {
+      logAdapterFailure(`codex.command.${command}`, failure);
       this.#commandPending = false;
       this.#notice = `Codex could not run /${command}.`;
       this.#publish();
@@ -406,7 +410,8 @@ export class CodexSession implements HarnessSession {
       this.#notice = null;
       this.#publish();
       return true;
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("codex.configure", failure);
       this.#notice = "Codex could not change the model.";
       this.#publish();
       return false;
@@ -421,7 +426,8 @@ export class CodexSession implements HarnessSession {
         turnId: id,
       });
       return true;
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("codex.cancel", failure);
       return false;
     }
   }
@@ -480,7 +486,8 @@ export class CodexSession implements HarnessSession {
           )
         : projection.entries;
       return historyPage(filtered, input);
-    } catch {
+    } catch (failure) {
+      logAdapterFailure("codex.history", failure);
       return null;
     }
   }
@@ -491,7 +498,8 @@ export class CodexSession implements HarnessSession {
     if (removeNative && this.#rpc && this.#threadId) {
       try {
         await this.#rpc.request("thread/delete", { threadId: this.#threadId });
-      } catch {
+      } catch (failure) {
+        logAdapterFailure("codex.delete", failure);
         return false;
       }
     }
