@@ -9,6 +9,8 @@ without replacing their native sessions or history. Run it against one trusted
 project on your machine, or operate persistent Docker workspaces for a trusted
 team.
 
+![webharness workspace with an agent conversation, tool activity, and file explorer](docs/images/webharness-workspace.png)
+
 > [!IMPORTANT]
 > webharness is designed for trusted users and trusted code. Accounts mode
 > provides authentication and workspace separation, but containers share the
