@@ -89,7 +89,7 @@ function assertOwned(
 }
 
 /** True when the existing container already reflects the current configuration. */
-async function matchesConfig(
+export async function matchesConfig(
   container: ContainerInspect,
   dockerBin: string,
   imageId: string,
