@@ -483,12 +483,15 @@ export function WorkspacesPage({
                     portsBusy === workspace.id ||
                     workspace.provisioning.state !== "ready"
                   }
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    // capture before setState: React nulls currentTarget once
+                    // the handler returns and updaters run during render
+                    const value = event.currentTarget.value;
                     setPortsDrafts((current) => ({
                       ...current,
-                      [workspace.id]: event.currentTarget.value,
-                    }))
-                  }
+                      [workspace.id]: value,
+                    }));
+                  }}
                   onBlur={(event) => {
                     const value = event.currentTarget.value.trim();
                     if (value === workspace.ports.join(", ")) return;
@@ -544,15 +547,16 @@ export function WorkspacesPage({
                     rows={4}
                     value={vpnDraft(workspace).config}
                     disabled={vpnBusy === workspace.id}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
                       setVpnDrafts((current) => ({
                         ...current,
                         [workspace.id]: {
                           ...vpnDraft(workspace),
-                          config: event.currentTarget.value,
+                          config: value,
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     onBlur={(event) => {
                       const value = event.currentTarget.value;
                       if (value === workspace.vpnConfig) return;
@@ -568,21 +572,22 @@ export function WorkspacesPage({
                     placeholder="username"
                     value={vpnDraft(workspace).auth.split("\n", 1)[0] ?? ""}
                     disabled={vpnBusy === workspace.id}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const user = event.currentTarget.value;
                       setVpnDrafts((current) => ({
                         ...current,
                         [workspace.id]: {
                           ...vpnDraft(workspace),
                           auth: joinVpnAuth(
-                            event.currentTarget.value,
+                            user,
                             vpnDraft(workspace)
                               .auth.split("\n")
                               .slice(1)
                               .join("\n"),
                           ),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     onBlur={(event) => {
                       const auth = joinVpnAuth(
                         event.currentTarget.value,
@@ -601,18 +606,19 @@ export function WorkspacesPage({
                       .slice(1)
                       .join("\n")}
                     disabled={vpnBusy === workspace.id}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const password = event.currentTarget.value;
                       setVpnDrafts((current) => ({
                         ...current,
                         [workspace.id]: {
                           ...vpnDraft(workspace),
                           auth: joinVpnAuth(
                             vpnDraft(workspace).auth.split("\n", 1)[0] ?? "",
-                            event.currentTarget.value,
+                            password,
                           ),
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     onBlur={(event) => {
                       const auth = joinVpnAuth(
                         workspace.vpnAuth.split("\n", 1)[0] ?? "",
