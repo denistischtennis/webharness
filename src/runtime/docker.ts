@@ -109,6 +109,7 @@ export interface ContainerInspect {
     Env?: string[] | null;
   };
   HostConfig?: {
+    NetworkMode?: string | null;
     CapAdd?: string[] | null;
     CapDrop?: string[] | null;
     Devices?: { PathOnHost: string; PathInContainer: string }[] | null;

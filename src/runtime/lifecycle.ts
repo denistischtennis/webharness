@@ -119,8 +119,17 @@ async function matchesConfig(
     ? reportedUser
     : `${reportedUser}:0`;
   if (haveUser !== wantUser) return false;
-  const attached = Object.keys(container.NetworkSettings?.Networks ?? {});
-  const expected = network === "none" ? [] : [network];
+  // Docker leaves NetworkSettings.Networks empty for containers that join
+  // another container's namespace (`container:<id>`), so compare the created
+  // mode via HostConfig.NetworkMode, which every engine mirrors faithfully.
+  const reportedMode =
+    container.HostConfig?.NetworkMode ??
+    Object.keys(container.NetworkSettings?.Networks ?? {})[0] ??
+    "";
+  const networkOk =
+    network === "none"
+      ? reportedMode === "" || reportedMode === "none"
+      : reportedMode === network;
   // Docker records `--cap-add ALL` verbatim while Podman expands it into the
   // full `CAP_*` list, so both engines collapse to one canonical key.
   const capKey = (list: readonly string[]): string =>
@@ -165,8 +174,7 @@ async function matchesConfig(
     actualPorts.size === expectedPorts.size &&
     [...expectedPorts].every((entry) => actualPorts.has(entry));
   return (
-    attached.length === expected.length &&
-    expected.every((name) => attached.includes(name)) &&
+    networkOk &&
     capKey(actualCaps) === capKey(capAdd) &&
     devicesOk &&
     portsOk &&
@@ -394,7 +402,7 @@ export class WorkspaceManager {
           existing,
           dockerBin,
           imageId,
-          network,
+          attach,
           harness,
           accountId,
           capAdd,
@@ -478,13 +486,15 @@ export class WorkspaceManager {
       ) {
         if (existing.State?.Status !== "running")
           await startContainer(dockerBin, name);
-        return name;
+        // Return the id: engines normalize `container:<name>` to the full id,
+        // and matchesConfig compares against that normalized form.
+        return existing.Id;
       }
       if (existing.State?.Status === "running")
         await stopContainer(dockerBin, name);
       await removeContainer(dockerBin, name);
     }
-    await createContainer(dockerBin, {
+    const created = await createContainer(dockerBin, {
       name,
       workspaceId: id,
       imageId,
@@ -511,7 +521,7 @@ export class WorkspaceManager {
     await copyInto(dockerBin, name, "/etc/wh-vpn/config.ovpn", vpn.config);
     await copyInto(dockerBin, name, "/etc/wh-vpn/auth.txt", vpn.auth);
     await startContainer(dockerBin, name);
-    return name;
+    return created;
   }
 
   /**
