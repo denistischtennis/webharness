@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import {
+  isTextFile,
   type PermissionInput,
   type PromptInput,
   type SessionConfigInput,
@@ -785,7 +786,6 @@ function entryText(entry: SessionSnapshot["entries"][number]): string {
     ? `${entry.title}\n${entry.input}\n${entry.text}`
     : entry.text;
 }
-
 
 function requestKey(input: PromptInput): string {
   return JSON.stringify({

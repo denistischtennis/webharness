@@ -109,6 +109,10 @@ export interface ContainerInspect {
     CapAdd?: string[] | null;
     CapDrop?: string[] | null;
     Devices?: { PathOnHost: string; PathInContainer: string }[] | null;
+    PortBindings?: Record<
+      string,
+      { HostIp?: string; HostPort?: string }[] | null
+    > | null;
     Binds?: string[] | null;
     SecurityOpt?: string[] | null;
   };

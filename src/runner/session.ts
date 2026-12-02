@@ -14,6 +14,7 @@ import {
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 import {
+  isTextFile,
   type PermissionInput,
   type PromptInput,
   type SessionConfigInput,

@@ -10,6 +10,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ContentBlockParam } from "@anthropic-ai/sdk/resources/messages";
 import {
+  isTextFile,
   type PermissionInput,
   type PromptInput,
   type SessionConfigInput,
