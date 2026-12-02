@@ -518,6 +518,26 @@ export function WorkspacesPage({
               </label>
               {vpnDraft(workspace).enabled && (
                 <div className="workspace-vpn-fields">
+                  <label className="vpn-config-upload">
+                    <span>Upload .ovpn</span>
+                    <input
+                      type="file"
+                      accept=".ovpn,.conf,application/x-openvpn-profile,text/plain"
+                      disabled={vpnBusy === workspace.id}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        event.currentTarget.value = "";
+                        if (file === undefined) return;
+                        void file.text().then((text) => {
+                          if (text.trim() === "") return;
+                          void setVpn(workspace, {
+                            ...vpnDraft(workspace),
+                            config: text,
+                          });
+                        });
+                      }}
+                    />
+                  </label>
                   <textarea
                     aria-label="OpenVPN config"
                     placeholder="OpenVPN client config (.ovpn)"

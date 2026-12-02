@@ -2385,6 +2385,17 @@ select:focus-visible {
   min-height: 0;
   font-size: 12px;
 }
+.vpn-config-upload {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.vpn-config-upload input {
+  width: 9rem;
+  font-size: 11px;
+}
 .modal-backdrop {
   position: fixed;
   z-index: 80;

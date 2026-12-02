@@ -372,10 +372,7 @@ export const workspaceVpnInput = z
     config: z.string().max(64_000).default(""),
     auth: z.string().max(8_000).default(""),
   })
-  .strict()
-  .refine((value) => !value.enabled || value.config.trim().length > 0, {
-    message: "An OpenVPN config is required when VPN is enabled.",
-  });
+  .strict();
 export const createWorkspaceSessionInput = z
   .object({
     name: sessionName.optional(),
