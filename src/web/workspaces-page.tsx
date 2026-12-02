@@ -510,12 +510,16 @@ export function WorkspacesPage({
                     vpnBusy === workspace.id ||
                     workspace.provisioning.state !== "ready"
                   }
-                  onChange={(event) =>
-                    void setVpn(workspace, {
-                      ...vpnDraft(workspace),
-                      enabled: event.currentTarget.checked,
-                    })
-                  }
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setVpnDrafts((current) => ({
+                      ...current,
+                      [workspace.id]: {
+                        ...vpnDraft(workspace),
+                        enabled: checked,
+                      },
+                    }));
+                  }}
                 />
                 VPN
               </label>
@@ -533,10 +537,13 @@ export function WorkspacesPage({
                         if (file === undefined) return;
                         void file.text().then((text) => {
                           if (text.trim() === "") return;
-                          void setVpn(workspace, {
-                            ...vpnDraft(workspace),
-                            config: text,
-                          });
+                          setVpnDrafts((current) => ({
+                            ...current,
+                            [workspace.id]: {
+                              ...vpnDraft(workspace),
+                              config: text,
+                            },
+                          }));
                         });
                       }}
                     />
@@ -556,14 +563,6 @@ export function WorkspacesPage({
                           config: value,
                         },
                       }));
-                    }}
-                    onBlur={(event) => {
-                      const value = event.currentTarget.value;
-                      if (value === workspace.vpnConfig) return;
-                      void setVpn(workspace, {
-                        ...vpnDraft(workspace),
-                        config: value,
-                      });
                     }}
                   />
                   <input
@@ -588,14 +587,6 @@ export function WorkspacesPage({
                         },
                       }));
                     }}
-                    onBlur={(event) => {
-                      const auth = joinVpnAuth(
-                        event.currentTarget.value,
-                        workspace.vpnAuth.split("\n").slice(1).join("\n"),
-                      );
-                      if (auth === workspace.vpnAuth) return;
-                      void setVpn(workspace, { ...vpnDraft(workspace), auth });
-                    }}
                   />
                   <input
                     type="password"
@@ -619,15 +610,23 @@ export function WorkspacesPage({
                         },
                       }));
                     }}
-                    onBlur={(event) => {
-                      const auth = joinVpnAuth(
-                        workspace.vpnAuth.split("\n", 1)[0] ?? "",
-                        event.currentTarget.value,
-                      );
-                      if (auth === workspace.vpnAuth) return;
-                      void setVpn(workspace, { ...vpnDraft(workspace), auth });
-                    }}
                   />
+                  <button
+                    type="button"
+                    className="secondary vpn-save"
+                    disabled={
+                      vpnBusy === workspace.id ||
+                      JSON.stringify(vpnDraft(workspace)) ===
+                        JSON.stringify({
+                          enabled: workspace.vpnEnabled,
+                          config: workspace.vpnConfig,
+                          auth: workspace.vpnAuth,
+                        })
+                    }
+                    onClick={() => void setVpn(workspace, vpnDraft(workspace))}
+                  >
+                    {vpnBusy === workspace.id ? "Saving..." : "Save VPN"}
+                  </button>
                 </div>
               )}
               <div className="card-actions">

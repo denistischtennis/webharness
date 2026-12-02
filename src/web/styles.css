@@ -2396,6 +2396,10 @@ select:focus-visible {
   width: 9rem;
   font-size: 11px;
 }
+.vpn-save {
+  align-self: flex-start;
+  font-size: 11px;
+}
 .modal-backdrop {
   position: fixed;
   z-index: 80;
