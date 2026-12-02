@@ -23,6 +23,11 @@ test("converts browser attachments to ACP content blocks without persisting payl
         mime: "application/octet-stream",
         data: "YmluYXJ5",
       },
+      {
+        name: "se-448.protonvpn.udp.ovpn",
+        mime: "",
+        data: Buffer.from("client\nproto udp\n").toString("base64"),
+      },
     ],
   };
 
@@ -43,6 +48,14 @@ test("converts browser attachments to ACP content blocks without persisting payl
         uri: "file:///archive.bin",
         mimeType: "application/octet-stream",
         blob: "YmluYXJ5",
+      },
+    },
+    {
+      type: "resource",
+      resource: {
+        uri: "file:///se-448.protonvpn.udp.ovpn",
+        mimeType: "text/plain",
+        text: "client\nproto udp\n",
       },
     },
   ]);

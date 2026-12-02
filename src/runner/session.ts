@@ -13,13 +13,13 @@ import {
   type RequestPermissionResponse,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
-import type {
-  PermissionInput,
-  PromptInput,
-  SessionConfigInput,
-  SessionSnapshot,
-  SteerInput,
-  SubagentActionInput,
+import {
+  type PermissionInput,
+  type PromptInput,
+  type SessionConfigInput,
+  type SessionSnapshot,
+  type SteerInput,
+  type SubagentActionInput,
 } from "../shared/session.ts";
 import type {
   NativeHistoryInput,
@@ -112,22 +112,23 @@ export function promptBlocks(input: PromptInput): ContentBlock[] {
     const uri = `file:///${encodeURIComponent(basename(file.name))}`;
     if (file.mime.startsWith("image/")) {
       blocks.push({ type: "image", data: file.data, mimeType: file.mime });
-    } else if (
-      file.mime.startsWith("text/") ||
-      /\.(md|json|ya?ml|toml|txt|log|csv)$/i.test(file.name)
-    ) {
+    } else if (isTextFile(file)) {
       blocks.push({
         type: "resource",
         resource: {
           uri,
-          mimeType: file.mime,
+          mimeType: file.mime || "text/plain",
           text: Buffer.from(file.data, "base64").toString("utf8"),
         },
       });
     } else {
       blocks.push({
         type: "resource",
-        resource: { uri, mimeType: file.mime, blob: file.data },
+        resource: {
+          uri,
+          mimeType: file.mime || "application/octet-stream",
+          blob: file.data,
+        },
       });
     }
   }

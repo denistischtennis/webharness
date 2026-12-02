@@ -11,6 +11,18 @@ export const promptFileInput = z
     data: z.string().min(1).max(2_800_000),
   })
   .strict();
+/** Plain-text attachments even when browsers report no or generic MIME types. */
+export function isTextFile(file: { name: string; mime: string }): boolean {
+  return (
+    file.mime.startsWith("text/") ||
+    /\.(?:md|markdown|mdx|txt|text|log|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|cnf|env|ovpn|sh|bash|zsh|fish|ps1|py|js|mjs|cjs|jsx|ts|tsx|vue|svelte|rb|php|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|dart|lua|r|pl|vim|sql|xml|html|htm|css|scss|sass|less|svg|tex|patch|diff|mk|cmake|gradle|bazel|gitignore|gitattributes|editorconfig|npmrc|service|timer|socket|mount|resolv|hosts|fstab|crontab)$/i.test(
+      file.name,
+    ) ||
+    /^(?:Dockerfile|Makefile|Rakefile|Gemfile|Justfile|Containerfile)$/i.test(
+      file.name.slice(file.name.lastIndexOf("/") + 1),
+    )
+  );
+}
 /** The stored form of an attachment: metadata only, never the payload. */
 export const promptFileMeta = z
   .object({

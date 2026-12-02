@@ -2,13 +2,13 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import type {
-  PermissionInput,
-  PromptInput,
-  SessionConfigInput,
-  SessionSnapshot,
-  SteerInput,
-  SubagentActionInput,
+import {
+  type PermissionInput,
+  type PromptInput,
+  type SessionConfigInput,
+  type SessionSnapshot,
+  type SteerInput,
+  type SubagentActionInput,
 } from "../shared/session.ts";
 import {
   historyPage,
@@ -293,7 +293,7 @@ export class CodexSession implements HarnessSession {
     if (this.busy) return "busy";
     if (
       input.files.some(
-        (file) => !file.mime.startsWith("image/") && !isTextAttachment(file),
+        (file) => !file.mime.startsWith("image/") && !isTextFile(file),
       )
     )
       return "unsupported";
@@ -304,7 +304,7 @@ export class CodexSession implements HarnessSession {
     );
     const imagePaths: string[] = [];
     const textInputs = input.files.flatMap((file) =>
-      isTextAttachment(file)
+      isTextFile(file)
         ? [
             {
               type: "text",
@@ -786,12 +786,6 @@ function entryText(entry: SessionSnapshot["entries"][number]): string {
     : entry.text;
 }
 
-function isTextAttachment(file: PromptInput["files"][number]): boolean {
-  return (
-    file.mime.startsWith("text/") ||
-    /\.(md|json|ya?ml|toml|txt|log|csv)$/i.test(file.name)
-  );
-}
 
 function requestKey(input: PromptInput): string {
   return JSON.stringify({

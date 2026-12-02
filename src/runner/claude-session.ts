@@ -9,13 +9,13 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ContentBlockParam } from "@anthropic-ai/sdk/resources/messages";
-import type {
-  PermissionInput,
-  PromptInput,
-  SessionConfigInput,
-  SessionSnapshot,
-  SteerInput,
-  SubagentActionInput,
+import {
+  type PermissionInput,
+  type PromptInput,
+  type SessionConfigInput,
+  type SessionSnapshot,
+  type SteerInput,
+  type SubagentActionInput,
 } from "../shared/session.ts";
 import {
   historyPage,
@@ -632,8 +632,7 @@ function supportedAttachment(file: PromptInput["files"][number]): boolean {
   return (
     file.mime.startsWith("image/") ||
     file.mime === "application/pdf" ||
-    file.mime.startsWith("text/") ||
-    /\.(md|json|ya?ml|toml|txt|log|csv)$/i.test(file.name)
+    isTextFile(file)
   );
 }
 
