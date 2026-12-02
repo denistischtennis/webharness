@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import { workspaceId } from "../shared/portal.ts";
@@ -13,6 +13,7 @@ import {
 } from "./config.ts";
 import {
   type ContainerInspect,
+  copyInto,
   createContainer,
   createNetwork,
   createVolume,
@@ -47,6 +48,30 @@ const labelOf = (
   labels: Record<string, string> | null | undefined,
   key: string,
 ): string | undefined => labels?.[key];
+
+/**
+ * Reduced capability set for workspaces whose network namespace is owned by
+ * a VPN sidecar: without NET_ADMIN the agent cannot touch the sidecar's
+ * firewall or routes, which is what makes the killswitch enforced rather
+ * than merely advisory. Mirrors Docker's default set plus SYS_PTRACE.
+ */
+const VPN_ATTACHED_CAPS = [
+  "CHOWN",
+  "DAC_OVERRIDE",
+  "FSETID",
+  "FOWNER",
+  "MKNOD",
+  "NET_BIND_SERVICE",
+  "NET_RAW",
+  "SETFCAP",
+  "SETGID",
+  "SETPCAP",
+  "SETUID",
+  "SYS_CHROOT",
+  "KILL",
+  "AUDIT_WRITE",
+  "SYS_PTRACE",
+];
 
 function assertOwned(
   kind: "container" | "volume" | "network",
@@ -333,12 +358,33 @@ export class WorkspaceManager {
     const accountId = this.#config.accounts.get(id);
     if (!accountId) throw new ConflictError("Workspace is not registered.");
     const name = containerName(id);
+    const vpn = this.#config.workspaceVpn.get(id);
+    const useVpn = vpn !== undefined && vpn.enabled && vpn.config !== "";
+    const allPorts = this.#config.workspacePorts.get(id) ?? [];
+    const sidecar = useVpn
+      ? await this.#ensureVpnSidecar(
+          dockerBin,
+          id,
+          imageId,
+          harness,
+          network,
+          allPorts,
+        )
+      : undefined;
+    const attach = sidecar === undefined ? network : `container:${sidecar}`;
     const volumes = [
       `${volumeName(id)}:${containerPaths.home}`,
       `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,
       ...this.#config.extraMounts,
     ];
-    const ports = this.#config.workspacePorts.get(id) ?? [];
+    const ports = sidecar === undefined ? allPorts : [];
+    const capAdd =
+      sidecar === undefined ? this.#config.capAdd : VPN_ATTACHED_CAPS;
+    const devices = sidecar === undefined ? this.#config.devices : [];
+    const securityOpts =
+      sidecar === undefined
+        ? this.#config.securityOpts
+        : ["no-new-privileges=true"];
     const existing = await lookupContainer(dockerBin, name);
     if (existing !== undefined) {
       assertOwned("container", id, existing.Config?.Labels);
@@ -351,16 +397,15 @@ export class WorkspaceManager {
           network,
           harness,
           accountId,
-          this.#config.capAdd,
-          this.#config.devices,
+          capAdd,
+          devices,
           this.#config.user,
           volumes,
           ports,
         )
       ) {
         if (!running) await startContainer(dockerBin, name);
-        await this.#applyVpn(dockerBin, id, name);
-        await this.#pinModelGateway(dockerBin, name);
+        if (sidecar === undefined) await this.#pinModelGateway(dockerBin, name);
         return "running";
       }
       if (running) await stopContainer(dockerBin, name);
@@ -374,11 +419,11 @@ export class WorkspaceManager {
         ...objectLabels(id, imageId, harness),
         `wh.account=${accountId}`,
       ],
-      network,
+      network: attach,
       shmMb: this.#config.shmMb,
-      securityOpts: this.#config.securityOpts,
-      capAdd: this.#config.capAdd,
-      devices: this.#config.devices,
+      securityOpts,
+      capAdd,
+      devices,
       user: this.#config.user,
       volumes,
       ports,
@@ -396,51 +441,77 @@ export class WorkspaceManager {
       },
     });
     await startContainer(dockerBin, name);
-    await this.#applyVpn(dockerBin, id, name);
-    await this.#pinModelGateway(dockerBin, name);
+    if (sidecar === undefined) await this.#pinModelGateway(dockerBin, name);
     return "running";
   }
 
   /**
-   * Starts or stops OpenVPN inside the workspace via the baked-in vpn-ctl
-   * script. Enabled VPN must succeed (fail-closed); disabling cleans up
-   * best-effort because images predating the script simply have nothing to stop.
+   * Ensures the VPN sidecar container whose network namespace the workspace
+   * joins. The sidecar runs vpn-ctl (firewall killswitch + openvpn) as its
+   * entrypoint; config changes are detected via a hash label and recreate it.
    */
-  async #applyVpn(dockerBin: string, id: string, name: string): Promise<void> {
+  async #ensureVpnSidecar(
+    dockerBin: string,
+    id: string,
+    imageId: string,
+    harness: string,
+    network: string,
+    ports: readonly string[],
+  ): Promise<string> {
     const vpn = this.#config.workspaceVpn.get(id);
-    const script = `${containerPaths.appDir}/src/runner/vpn-ctl.sh`;
-    if (vpn?.enabled && vpn.config !== "") {
-      await execCapture(
-        dockerBin,
-        name,
-        [
-          "sh",
-          "-c",
-          "mkdir -p /etc/wh-vpn && umask 177 && cat > /etc/wh-vpn/config.ovpn",
-        ],
-        vpn.config,
-      );
-      await execCapture(
-        dockerBin,
-        name,
-        ["sh", "-c", "umask 177 && cat > /etc/wh-vpn/auth.txt"],
-        vpn.auth,
-      );
-      const pin = this.#modelGatewayAddress();
-      await execCapture(
-        dockerBin,
-        name,
-        pin === undefined
-          ? [script, "start"]
-          : ["sh", "-c", `WH_VPN_PIN=${pin} exec "${script}" start`],
-      );
-    } else {
-      try {
-        await execCapture(dockerBin, name, [script, "stop"]);
-      } catch {
-        // Image without vpn-ctl or already stopped: nothing to clean up.
+    if (vpn === undefined)
+      throw new ConflictError("Workspace VPN is not registered.");
+    if (network === "none")
+      throw new ConflictError("VPN requires a configured workspace network.");
+    const name = `${containerName(id)}-vpn`;
+    const hash = createHash("sha256")
+      .update(`${vpn.config}\n${vpn.auth}`)
+      .digest("hex")
+      .slice(0, 16);
+    const existing = await lookupContainer(dockerBin, name);
+    if (existing !== undefined) {
+      assertOwned("container", id, existing.Config?.Labels);
+      const currentImage = labelOf(existing.Config?.Labels, "wh.image");
+      if (
+        labelOf(existing.Config?.Labels, "wh.vpnhash") === hash &&
+        currentImage === imageId
+      ) {
+        if (existing.State?.Status !== "running")
+          await startContainer(dockerBin, name);
+        return name;
       }
+      if (existing.State?.Status === "running")
+        await stopContainer(dockerBin, name);
+      await removeContainer(dockerBin, name);
     }
+    await createContainer(dockerBin, {
+      name,
+      workspaceId: id,
+      imageId,
+      labels: [
+        "wh.managed=true",
+        `wh.workspace=${id}`,
+        `wh.image=${imageId}`,
+        `wh.harness=${harness}`,
+        `wh.account=${this.#config.accounts.get(id) ?? ""}`,
+        "wh.role=vpn",
+        `wh.vpnhash=${hash}`,
+      ],
+      network,
+      volumes: [],
+      ports: [...ports],
+      environment: { WH_VPN_PIN: this.#modelGatewayAddress() ?? "" },
+      shmMb: 64,
+      capAdd: ["NET_ADMIN"],
+      devices: ["/dev/net/tun"],
+      user: "0:0",
+      securityOpts: ["no-new-privileges=true"],
+      entrypoint: `${containerPaths.appDir}/src/runner/vpn-ctl.sh`,
+    });
+    await copyInto(dockerBin, name, "/etc/wh-vpn/config.ovpn", vpn.config);
+    await copyInto(dockerBin, name, "/etc/wh-vpn/auth.txt", vpn.auth);
+    await startContainer(dockerBin, name);
+    return name;
   }
 
   /**
@@ -549,6 +620,10 @@ export class WorkspaceManager {
       if (existing.State?.Status === "running") {
         await stopContainer(dockerBin, name);
       }
+      const sidecarName = `${name}-vpn`;
+      const sidecar = await lookupContainer(dockerBin, sidecarName);
+      if (sidecar !== undefined && sidecar.State?.Status === "running")
+        await stopContainer(dockerBin, sidecarName);
       return "stopped";
     });
   }
@@ -561,6 +636,12 @@ export class WorkspaceManager {
       if (container !== undefined) {
         assertOwned("container", id, container.Config?.Labels);
         await removeContainer(dockerBin, containerName(id));
+      }
+      const sidecarName = `${containerName(id)}-vpn`;
+      const sidecar = await lookupContainer(dockerBin, sidecarName);
+      if (sidecar !== undefined) {
+        assertOwned("container", id, sidecar.Config?.Labels);
+        await removeContainer(dockerBin, sidecarName);
       }
       const volume = await lookupVolume(dockerBin, volumeName(id));
       if (volume !== undefined) {

@@ -212,18 +212,24 @@ capabilities and change the user only after testing every required tool.
 
 ## Workspace VPN
 
-Workspaces can tunnel their own egress through OpenVPN. On the workspace card,
-enable **VPN** under the ports field and paste an `.ovpn` client config plus
-the username/password for `auth-user-pass`. On the next start the runtime
-writes them to `/etc/wh-vpn/`, runs the baked-in `vpn-ctl start` inside the
-container and waits for the tunnel before the session proceeds.
+Workspaces can tunnel their egress through OpenVPN without running the client
+inside the workspace container. On the workspace card, enable **VPN** under
+the ports field and paste an `.ovpn` client config plus the username/password
+for `auth-user-pass`. On the next start the runtime creates a small VPN
+sidecar (`wh-<uuid>-vpn`, same image with `vpn-ctl.sh` as entrypoint), copies
+the config to its `/etc/wh-vpn/`, starts OpenVPN in it and attaches the
+workspace via `--network container:<sidecar>`; the sidecar's published ports
+are the workspace's configured port mappings.
 
-While the tunnel is configured, `vpn-ctl` enforces a killswitch: the
-container's iptables `OUTPUT` policy drops everything except the tunnel
-interface, established connections, the resolved VPN endpoints, DNS servers
-and the model-gateway address pinned via the veth. Nothing leaves to the
-public network without the tunnel, and if OpenVPN dies new connections fail
-closed instead of leaking. Disabling VPN removes the rules on the next start.
+The sidecar enforces the killswitch before dialing: its iptables `OUTPUT`
+policy is set to DROP with accepts only for `lo`, `tun0`, established
+connections, the resolved VPN endpoints, external DNS servers and the pinned
+model-gateway address. Because the workspace itself has no `NET_ADMIN` while
+attached (a reduced capability profile applies), agent code inside the
+workspace cannot flush those rules or bypass the tunnel; if OpenVPN dies the
+sidecar restarts it and new connections fail closed meanwhile. Disabling VPN
+removes the sidecar on the next start and restores the standard workspace
+configuration.
 
 ## Custom workspace images
 

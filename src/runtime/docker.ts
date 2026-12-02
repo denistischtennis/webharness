@@ -1,4 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 
 /** The Docker CLI itself could not be started (missing binary). */
 export class DockerUnavailableError extends Error {
@@ -288,6 +291,10 @@ export interface CreateContainerArgs {
   devices: readonly string[];
   /** Container user passed to `--user`; root keeps TUN/ioctl available. */
   user: string;
+  /** Overrides the image entrypoint (used by the VPN sidecar). */
+  entrypoint?: string;
+  /** Arguments passed to the entrypoint when it is overridden. */
+  command?: readonly string[];
   /** `--security-opt` values, e.g. `["no-new-privileges=true", "apparmor=unconfined"]`. */
   securityOpts: readonly string[];
 }
@@ -301,6 +308,7 @@ export async function createContainer(
     "create",
     "--name",
     args.name,
+    ...(args.entrypoint === undefined ? [] : ["--entrypoint", args.entrypoint]),
     "-e",
     `WH_WORKSPACE_ID=${args.workspaceId}`,
     "--user",
@@ -329,9 +337,40 @@ export async function createContainer(
     cli.push("-e", `${name}=${value}`);
   }
   for (const label of args.labels) cli.push("--label", label);
-  cli.push(args.imageId);
+  cli.push(args.imageId, ...(args.command ?? []));
   const result = await runDocker(dockerBin, cli);
   return result.stdout.toString("utf8").trim();
+}
+
+/** Copies text content into a path inside a container, even while stopped. */
+export async function copyInto(
+  dockerBin: string,
+  container: string,
+  path: string,
+  content: string,
+): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "wh-copy-"));
+  try {
+    const file = join(dir, basename(path));
+    await writeFile(file, content, { mode: 0o600 });
+    try {
+      await runDocker(dockerBin, ["cp", file, `${container}:${path}`]);
+    } catch {
+      // Missing parent: docker cp cannot create it for a file source, so copy
+      // the parent as a directory instead (which also merges into existing).
+      const staged = join(dir, basename(dirname(path)));
+      await mkdir(staged);
+      await rm(file, { force: true });
+      await writeFile(join(staged, basename(path)), content, { mode: 0o600 });
+      await runDocker(dockerBin, [
+        "cp",
+        staged,
+        `${container}:${dirname(path)}`,
+      ]);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function startContainer(
