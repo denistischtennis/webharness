@@ -5,6 +5,57 @@ export const textPreviewMaxBytes = 256 * 1024;
 export const imagePreviewMaxBytes = 10 * 1024 * 1024;
 export const documentPreviewMaxBytes = 10 * 1024 * 1024;
 
+/** `file://` URI for an absolute path, percent-encoding each segment. */
+export function fileUri(path: string): string {
+  return `file://${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/**
+ * Write attachments into `dir`, returning one path per input file in order.
+ * Names are sanitized, identical content reuses the existing file and name
+ * collisions gain a `-N` suffix so repeated uploads never clobber each other.
+ */
+export async function materializeAttachments(
+  dir: string,
+  files: readonly { name: string; mime?: string; data: string }[],
+): Promise<string[]> {
+  await mkdir(dir, { recursive: true });
+  const resolveOne = async (file: {
+    name: string;
+    mime?: string;
+    data: string;
+  }): Promise<string> => {
+    const raw = basename(file.name).replace(/[\\/:*?"<>|]/g, "_") || "file";
+    const dot = raw.lastIndexOf(".");
+    const stem = dot > 0 ? raw.slice(0, dot) : raw;
+    const ext = dot > 0 ? raw.slice(dot) : "";
+    const content = Buffer.from(file.data, "base64");
+    for (let attempt = 0; ; attempt += 1) {
+      const candidate = join(
+        dir,
+        attempt === 0 ? raw : `${stem}-${attempt}${ext}`,
+      );
+      const existing = await readFile(candidate).catch(() => undefined);
+      if (existing === undefined) {
+        // A racing writer may win first; the next iteration then compares.
+        const won = await writeFile(candidate, content, {
+          flag: "wx",
+          mode: 0o600,
+        }).then(
+          () => true,
+          () => false,
+        );
+        if (won) return candidate;
+        continue;
+      }
+      if (existing.equals(content)) return candidate;
+    }
+  };
+  const paths: string[] = [];
+  for (const file of files) paths.push(await resolveOne(file));
+  return paths;
+}
+
 const imageMime: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
