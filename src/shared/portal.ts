@@ -345,9 +345,6 @@ export const publicWorkspace = z.preprocess(
     harness: harnessId,
     autoStop: z.boolean().default(true),
     ports: z.array(workspacePortMapping).default([]),
-    vpnEnabled: z.boolean().default(false),
-    vpnConfig: z.string().default(""),
-    vpnAuth: z.string().default(""),
     provisioning: workspaceProvisioning.default(
       workspaceProvisioningValue("ready", "ready"),
     ),
@@ -366,16 +363,6 @@ export const workspaceAutoStopInput = z
 export const workspacePortsInput = z
   .object({ ports: z.array(workspacePortMapping).max(8) })
   .strict();
-export const workspaceVpnInput = z
-  .object({
-    enabled: z.boolean(),
-    config: z.string().max(64_000).default(""),
-    auth: z.string().max(8_000).default(""),
-  })
-  .strict()
-  .refine((value) => !value.enabled || value.config.trim().length > 0, {
-    message: "An OpenVPN config is required when VPN is enabled.",
-  });
 export const createWorkspaceSessionInput = z
   .object({
     name: sessionName.optional(),

@@ -171,7 +171,6 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     modelGatewaySecret,
     workspaceImages: new Map(),
     workspacePorts: new Map(),
-    workspaceVpn: new Map(),
     harnesses: new Map(),
     accounts: new Map(),
     toolArchivesRoot,

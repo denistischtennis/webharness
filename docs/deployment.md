@@ -210,21 +210,6 @@ namespace.
 If your installation does not need TUN, set `WH_WORKSPACE_DEVICES=`. Reduce
 capabilities and change the user only after testing every required tool.
 
-## Workspace VPN
-
-Workspaces can tunnel their own egress through OpenVPN. On the workspace card,
-enable **VPN** under the ports field and paste an `.ovpn` client config plus
-the username/password for `auth-user-pass`. On the next start the runtime
-writes them to `/etc/wh-vpn/`, runs the baked-in `vpn-ctl start` inside the
-container and waits for the tunnel before the session proceeds.
-
-While the tunnel is configured, `vpn-ctl` enforces a killswitch: the
-container's iptables `OUTPUT` policy drops everything except the tunnel
-interface, established connections, the resolved VPN endpoints, DNS servers
-and the model-gateway address pinned via the veth. Nothing leaves to the
-public network without the tunnel, and if OpenVPN dies new connections fail
-closed instead of leaking. Disabling VPN removes the rules on the next start.
-
 ## Custom workspace images
 
 Workspace owners can open **Workspaces → Image**, edit a Dockerfile based on the

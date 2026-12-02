@@ -59,7 +59,6 @@ else process.exitCode = 1;
       harnesses: new Map(),
       workspaceImages: new Map(),
       workspacePorts: new Map(),
-      workspaceVpn: new Map(),
       accounts: new Map([
         [workspaceId, "00000000-0000-4000-8000-000000000001"],
       ]),

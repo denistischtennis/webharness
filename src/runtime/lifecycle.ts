@@ -359,7 +359,6 @@ export class WorkspaceManager {
         )
       ) {
         if (!running) await startContainer(dockerBin, name);
-        await this.#applyVpn(dockerBin, id, name);
         await this.#pinModelGateway(dockerBin, name);
         return "running";
       }
@@ -396,7 +395,6 @@ export class WorkspaceManager {
       },
     });
     await startContainer(dockerBin, name);
-    await this.#applyVpn(dockerBin, id, name);
     await this.#pinModelGateway(dockerBin, name);
     return "running";
   }
@@ -406,22 +404,16 @@ export class WorkspaceManager {
    * images without iproute2 or non-IPv4 gateway URLs keep their default routing.
    */
   async #pinModelGateway(dockerBin: string, name: string): Promise<void> {
-    const host = this.#modelGatewayAddress();
-    if (host === undefined) return;
+    const url = this.#config.modelGatewayUrl;
+    if (url === undefined || this.#config.modelGatewaySecret === undefined)
+      return;
+    const host = new URL(url).hostname;
+    if (!isIPv4(host)) return;
     try {
       await pinGatewayRoute(dockerBin, name, host);
     } catch {
       // Custom images without iproute2 simply keep their default routing.
     }
-  }
-
-  /** IPv4 address of the configured model gateway, when there is one. */
-  #modelGatewayAddress(): string | undefined {
-    const url = this.#config.modelGatewayUrl;
-    if (url === undefined || this.#config.modelGatewaySecret === undefined)
-      return undefined;
-    const host = new URL(url).hostname;
-    return isIPv4(host) ? host : undefined;
   }
 
   async waitUntilReady(rawId: string, sessionId: string): Promise<void> {

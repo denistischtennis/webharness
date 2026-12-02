@@ -21,9 +21,6 @@ export const workspaceRegistrationInput = z
     accountId: z.uuid(),
     imageId: workspaceImageActivationInput.shape.imageId,
     ports: z.array(workspacePortMapping).default([]),
-    vpnEnabled: z.boolean().default(false),
-    vpnConfig: z.string().default(""),
-    vpnAuth: z.string().default(""),
   })
   .strict();
 
