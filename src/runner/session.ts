@@ -13,6 +13,7 @@ import {
   type RequestPermissionResponse,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
+import { fileUri, materializeAttachments } from "../shared/files.ts";
 import {
   isTextFile,
   type PermissionInput,
