@@ -402,6 +402,48 @@ export class WorkspaceManager {
   }
 
   /**
+   * Starts or stops OpenVPN inside the workspace via the baked-in vpn-ctl
+   * script. Enabled VPN must succeed (fail-closed); disabling cleans up
+   * best-effort because images predating the script simply have nothing to stop.
+   */
+  async #applyVpn(dockerBin: string, id: string, name: string): Promise<void> {
+    const vpn = this.#config.workspaceVpn.get(id);
+    const script = `${containerPaths.appDir}/src/runner/vpn-ctl.sh`;
+    if (vpn?.enabled && vpn.config !== "") {
+      await execCapture(
+        dockerBin,
+        name,
+        [
+          "sh",
+          "-c",
+          "mkdir -p /etc/wh-vpn && umask 177 && cat > /etc/wh-vpn/config.ovpn",
+        ],
+        vpn.config,
+      );
+      await execCapture(
+        dockerBin,
+        name,
+        ["sh", "-c", "umask 177 && cat > /etc/wh-vpn/auth.txt"],
+        vpn.auth,
+      );
+      const pin = this.#modelGatewayAddress();
+      await execCapture(
+        dockerBin,
+        name,
+        pin === undefined
+          ? [script, "start"]
+          : ["sh", "-c", `WH_VPN_PIN=${pin} exec "${script}" start`],
+      );
+    } else {
+      try {
+        await execCapture(dockerBin, name, [script, "stop"]);
+      } catch {
+        // Image without vpn-ctl or already stopped: nothing to clean up.
+      }
+    }
+  }
+
+  /**
    * Best-effort veth pin of the model gateway address (see pinGatewayRoute);
    * images without iproute2 or non-IPv4 gateway URLs keep their default routing.
    */

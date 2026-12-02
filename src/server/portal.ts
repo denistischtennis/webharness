@@ -30,6 +30,7 @@ import {
   workspaceProvisioning,
   workspaceSessionId,
   workspaceUsage,
+  workspaceVpnInput,
 } from "../shared/portal.ts";
 import {
   cancelInput,
@@ -867,6 +868,32 @@ export async function registerPortal(
         502,
         "Workspace auto-stop could not be applied.",
       );
+    return reply.code(204).send();
+  });
+  app.post("/api/workspaces/:id/vpn", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = workspaceParams.safeParse(request.params);
+    const input = workspaceVpnInput.safeParse(request.body);
+    if (!params.success || !input.success)
+      return responseError(reply, 400, "Invalid workspace VPN setting.");
+    if (!accounts.setWorkspaceVpn(actor, params.data.id, input.data))
+      return responseError(reply, 404, "Workspace not found.");
+    const workspace = accounts
+      .workspaces(actor)
+      .find(({ id }) => id === params.data.id);
+    if (!workspace) return responseError(reply, 404, "Workspace not found.");
+    const registration = await runtimeCall(
+      runtimeSocket,
+      "POST",
+      "/api/workspaces/register",
+      {
+        ...accounts.runtimeWorkspace(actor, workspace.id),
+        autoStop: workspace.autoStop,
+      },
+    );
+    if (registration.status !== 204)
+      return responseError(reply, 502, "Workspace VPN could not be applied.");
     return reply.code(204).send();
   });
   app.post("/api/workspaces/:id/ports", async (request, reply) => {
