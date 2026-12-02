@@ -199,6 +199,14 @@ export class Accounts {
       db.exec("ALTER TABLE workspaces ADD COLUMN active_build_id TEXT");
     if (shape && !workspaceColumns.some(({ name }) => name === "ports"))
       db.exec("ALTER TABLE workspaces ADD COLUMN ports TEXT");
+    if (shape && !workspaceColumns.some(({ name }) => name === "vpn_enabled"))
+      db.exec(
+        "ALTER TABLE workspaces ADD COLUMN vpn_enabled INTEGER NOT NULL DEFAULT 0",
+      );
+    if (shape && !workspaceColumns.some(({ name }) => name === "vpn_config"))
+      db.exec("ALTER TABLE workspaces ADD COLUMN vpn_config TEXT");
+    if (shape && !workspaceColumns.some(({ name }) => name === "vpn_auth"))
+      db.exec("ALTER TABLE workspaces ADD COLUMN vpn_auth TEXT");
     if (
       shape &&
       !workspaceColumns.some(({ name }) => name === "provisioning_state")
@@ -238,6 +246,7 @@ export class Accounts {
         name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp',
         auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1)),
         ports TEXT,
+        vpn_enabled INTEGER NOT NULL DEFAULT 0, vpn_config TEXT, vpn_auth TEXT,
         dockerfile TEXT, build_context BLOB, build_context_name TEXT, active_build_id TEXT,
         provisioning_state TEXT NOT NULL DEFAULT 'ready',
         provisioning_phase TEXT NOT NULL DEFAULT 'ready', provisioning_error TEXT
@@ -436,6 +445,8 @@ export class Accounts {
       .prepare(`
       SELECT workspaces.id, workspaces.name, accounts.username AS ownerUsername, workspaces.harness,
              workspaces.auto_stop AS autoStop, workspaces.ports AS portsJson,
+             workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
+             workspaces.vpn_auth AS vpnAuth,
              workspaces.provisioning_state AS provisioningState,
              workspaces.provisioning_phase AS provisioningPhase,
              workspaces.provisioning_error AS provisioningError
@@ -448,6 +459,9 @@ export class Accounts {
     > & {
       autoStop: number;
       portsJson: string | null;
+      vpnEnabled: number;
+      vpnConfig: string | null;
+      vpnAuth: string | null;
       provisioningState: PublicWorkspace["provisioning"]["state"];
       provisioningPhase: PublicWorkspace["provisioning"]["phase"];
       provisioningError: string | null;
@@ -462,6 +476,9 @@ export class Accounts {
       harness: workspace.harness,
       autoStop: workspace.autoStop === 1,
       ports: this.#parsePorts(workspace.portsJson),
+      vpnEnabled: workspace.vpnEnabled === 1,
+      vpnConfig: workspace.vpnConfig ?? "",
+      vpnAuth: workspace.vpnAuth ?? "",
       provisioning: workspaceProvisioningValue(
         workspaceProvisioningState.parse(workspace.provisioningState),
         workspaceProvisioningPhase.parse(workspace.provisioningPhase),
@@ -486,12 +503,17 @@ export class Accounts {
     autoStop: boolean;
     imageId: string | null;
     ports: string[];
+    vpnEnabled: boolean;
+    vpnConfig: string;
+    vpnAuth: string;
   }[] {
     return (
       this.#db
         .prepare(`
           SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
-                 workspace_image_builds.image_id AS imageId, workspaces.ports AS portsJson
+                 workspace_image_builds.image_id AS imageId, workspaces.ports AS portsJson,
+                 workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
+                 workspaces.vpn_auth AS vpnAuth
           FROM workspaces
           LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
           WHERE workspaces.owner_id = ? ORDER BY workspaces.id
@@ -502,6 +524,9 @@ export class Accounts {
         autoStop: number;
         imageId: string | null;
         portsJson: string | null;
+        vpnEnabled: number;
+        vpnConfig: string | null;
+        vpnAuth: string | null;
       }[]
     ).map((workspace) => ({
       id: workspace.id,
@@ -509,6 +534,9 @@ export class Accounts {
       autoStop: workspace.autoStop === 1,
       imageId: workspace.imageId,
       ports: this.#parsePorts(workspace.portsJson),
+      vpnEnabled: workspace.vpnEnabled === 1,
+      vpnConfig: workspace.vpnConfig ?? "",
+      vpnAuth: workspace.vpnAuth ?? "",
     }));
   }
 
@@ -519,13 +547,18 @@ export class Accounts {
     accountId: string;
     imageId: string | null;
     ports: string[];
+    vpnEnabled: boolean;
+    vpnConfig: string;
+    vpnAuth: string;
   }[] {
     return (
       this.#db
         .prepare(`
           SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
                  workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId,
-                 workspaces.ports AS portsJson
+                 workspaces.ports AS portsJson,
+                 workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
+                 workspaces.vpn_auth AS vpnAuth
           FROM workspaces
           LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
           WHERE workspaces.provisioning_state = 'ready'
@@ -538,6 +571,9 @@ export class Accounts {
         accountId: string;
         imageId: string | null;
         portsJson: string | null;
+        vpnEnabled: number;
+        vpnConfig: string | null;
+        vpnAuth: string | null;
       }[]
     ).map((workspace) => ({
       id: workspace.id,
@@ -546,6 +582,9 @@ export class Accounts {
       accountId: workspace.accountId,
       imageId: workspace.imageId,
       ports: this.#parsePorts(workspace.portsJson),
+      vpnEnabled: workspace.vpnEnabled === 1,
+      vpnConfig: workspace.vpnConfig ?? "",
+      vpnAuth: workspace.vpnAuth ?? "",
     }));
   }
 
@@ -562,7 +601,9 @@ export class Accounts {
       .prepare(`
         SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
                workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId,
-               workspaces.ports AS portsJson
+               workspaces.ports AS portsJson,
+               workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
+               workspaces.vpn_auth AS vpnAuth
         FROM workspaces
         LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
         WHERE workspaces.id = ? AND (? = 'admin' OR workspaces.owner_id = ?)
@@ -575,11 +616,20 @@ export class Accounts {
           accountId: string;
           imageId: string | null;
           portsJson: string | null;
+          vpnEnabled: number;
+          vpnConfig: string | null;
+          vpnAuth: string | null;
         }
       | undefined;
     if (row === undefined) return undefined;
-    const { portsJson, ...workspace } = row;
-    return { ...workspace, ports: this.#parsePorts(portsJson) };
+    const { portsJson, vpnEnabled, vpnConfig, vpnAuth, ...workspace } = row;
+    return {
+      ...workspace,
+      ports: this.#parsePorts(portsJson),
+      vpnEnabled: vpnEnabled === 1,
+      vpnConfig: vpnConfig ?? "",
+      vpnAuth: vpnAuth ?? "",
+    };
   }
 
   harnessSettings(actor: Actor, harness: HarnessId): string | undefined {
@@ -632,6 +682,9 @@ export class Accounts {
         harness,
         autoStop: true,
         ports: [],
+        vpnEnabled: false,
+        vpnConfig: "",
+        vpnAuth: "",
         provisioning: workspaceProvisioningValue("provisioning", "database"),
         sessions: [workspaceSession],
       };
@@ -711,6 +764,27 @@ export class Accounts {
       .run(JSON.stringify([...ports]), id, actor.role, actor.id);
     if (result.changes)
       this.audit(actor.username, "workspace.ports.configure", id, "success");
+    return result.changes > 0;
+  }
+  setWorkspaceVpn(
+    actor: Actor,
+    id: string,
+    input: { enabled: boolean; config: string; auth: string },
+  ): boolean {
+    const result = this.#db
+      .prepare(
+        "UPDATE workspaces SET vpn_enabled = ?, vpn_config = ?, vpn_auth = ? WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+      )
+      .run(
+        input.enabled ? 1 : 0,
+        input.config,
+        input.auth,
+        id,
+        actor.role,
+        actor.id,
+      );
+    if (result.changes)
+      this.audit(actor.username, "workspace.vpn.configure", id, "success");
     return result.changes > 0;
   }
   workspaceImageSource(actor: Actor, id: string) {

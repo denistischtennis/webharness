@@ -153,6 +153,11 @@ app.post("/api/workspaces/register", async (request, reply) => {
   if (input.data.ports.length)
     config.workspacePorts.set(input.data.id, input.data.ports);
   else config.workspacePorts.delete(input.data.id);
+  config.workspaceVpn.set(input.data.id, {
+    enabled: input.data.vpnEnabled,
+    config: input.data.vpnConfig,
+    auth: input.data.vpnAuth,
+  });
   manager.setAutoStop(input.data.id, input.data.autoStop);
   return reply.code(204).send();
 });
