@@ -139,6 +139,7 @@ export function WorkspacesPage({
   onRefresh: () => Promise<void>;
 }) {
   const [statuses, setStatuses] = useState<Record<string, RuntimeStatus>>({});
+
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState<PublicWorkspace | null>(null);
   const [name, setName] = useState("");
@@ -147,6 +148,10 @@ export function WorkspacesPage({
   const [autoStops, setAutoStops] = useState<Record<string, boolean>>({});
   const [portsBusy, setPortsBusy] = useState<string | null>(null);
   const [portsDrafts, setPortsDrafts] = useState<Record<string, string>>({});
+  const [vpnBusy, setVpnBusy] = useState<string | null>(null);
+  const [vpnDrafts, setVpnDrafts] = useState<
+    Record<string, { enabled: boolean; config: string; auth: string }>
+  >({});
   const [lifecycleBusy, setLifecycleBusy] = useState<string | null>(null);
   const [imageWorkspace, setImageWorkspace] = useState<PublicWorkspace | null>(
     null,
@@ -216,6 +221,43 @@ export function WorkspacesPage({
         ? failure.message
         : "Workspace progress could not be refreshed.",
     );
+  }
+  function joinVpnAuth(user: string, password: string): string {
+    if (user === "" && password === "") return "";
+    return `${user}\n${password}`;
+  }
+  function vpnDraft(workspace: PublicWorkspace): {
+    enabled: boolean;
+    config: string;
+    auth: string;
+  } {
+    return (
+      vpnDrafts[workspace.id] ?? {
+        enabled: workspace.vpnEnabled,
+        config: workspace.vpnConfig,
+        auth: workspace.vpnAuth,
+      }
+    );
+  }
+  async function setVpn(
+    workspace: PublicWorkspace,
+    value: { enabled: boolean; config: string; auth: string },
+  ): Promise<void> {
+    setVpnDrafts((current) => ({ ...current, [workspace.id]: value }));
+    setVpnBusy(workspace.id);
+    setError(null);
+    try {
+      await request("POST", `/workspaces/${workspace.id}/vpn`, value);
+      await onRefresh();
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "The workspace VPN setting could not be saved.",
+      );
+    } finally {
+      setVpnBusy(null);
+    }
   }
   async function setPorts(
     workspace: PublicWorkspace,
