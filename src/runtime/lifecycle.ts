@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import { workspaceId } from "../shared/portal.ts";
 import { sessionSnapshot } from "../shared/session.ts";
@@ -21,6 +22,7 @@ import {
   lookupContainer,
   lookupNetwork,
   lookupVolume,
+  pinGatewayRoute,
   removeContainer,
   removeImage,
   removeNetwork,
@@ -334,6 +336,7 @@ export class WorkspaceManager {
         )
       ) {
         if (!running) await startContainer(dockerBin, name);
+        await this.#pinModelGateway(dockerBin, name);
         return "running";
       }
       if (running) await stopContainer(dockerBin, name);
@@ -368,7 +371,25 @@ export class WorkspaceManager {
       },
     });
     await startContainer(dockerBin, name);
+    await this.#pinModelGateway(dockerBin, name);
     return "running";
+  }
+
+  /**
+   * Best-effort veth pin of the model gateway address (see pinGatewayRoute);
+   * images without iproute2 or non-IPv4 gateway URLs keep their default routing.
+   */
+  async #pinModelGateway(dockerBin: string, name: string): Promise<void> {
+    const url = this.#config.modelGatewayUrl;
+    if (url === undefined || this.#config.modelGatewaySecret === undefined)
+      return;
+    const host = new URL(url).hostname;
+    if (!isIPv4(host)) return;
+    try {
+      await pinGatewayRoute(dockerBin, name, host);
+    } catch {
+      // Custom images without iproute2 simply keep their default routing.
+    }
   }
 
   async waitUntilReady(rawId: string, sessionId: string): Promise<void> {

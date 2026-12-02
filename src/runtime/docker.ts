@@ -112,7 +112,9 @@ export interface ContainerInspect {
     Binds?: string[] | null;
     SecurityOpt?: string[] | null;
   };
-  NetworkSettings?: { Networks?: Record<string, unknown> | null };
+  NetworkSettings?: {
+    Networks?: Record<string, { Gateway?: string[] | null } | null> | null;
+  };
   State?: { Status?: string };
 }
 
@@ -188,6 +190,37 @@ export async function lookupContainer(
   if (id === undefined) return undefined;
   const result = await runDocker(dockerBin, ["container", "inspect", id]);
   return (JSON.parse(result.stdout.toString("utf8")) as ContainerInspect[])[0];
+}
+
+/**
+ * Pin one destination through the container's own bridge gateway with a /32
+ * route. VPN clients started inside a workspace add supernet routes (Proton
+ * pushes 0.0.0.0/1 + 128.0.0.0/1 via tun0) that would otherwise capture the
+ * agent's replies to the model gateway and blackhole them into the tunnel;
+ * a more-specific /32 added at start wins forever, even while the tunnel is up.
+ */
+export async function pinGatewayRoute(
+  dockerBin: string,
+  container: string,
+  destination: string,
+): Promise<boolean> {
+  const inspect = await lookupContainer(dockerBin, container);
+  if (inspect === undefined) return false;
+  const gateway = Object.values(inspect.NetworkSettings?.Networks ?? {})
+    .flatMap((network) => network?.Gateway ?? [])
+    .find((address) => address !== "");
+  if (gateway === undefined) return false;
+  await runDocker(dockerBin, [
+    "exec",
+    container,
+    "ip",
+    "route",
+    "replace",
+    `${destination}/32`,
+    "via",
+    gateway,
+  ]);
+  return true;
 }
 
 export async function lookupVolume(
