@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { harnessId } from "./harness.ts";
-import { workspaceId } from "./portal.ts";
+import { workspaceId, workspacePortMapping } from "./portal.ts";
 import { workspaceImageActivationInput } from "./workspace-image.ts";
 
 export const runtimeDiagnostic = z.object({
@@ -20,6 +20,7 @@ export const workspaceRegistrationInput = z
     autoStop: z.boolean(),
     accountId: z.uuid(),
     imageId: workspaceImageActivationInput.shape.imageId,
+    ports: z.array(workspacePortMapping).default([]),
   })
   .strict();
 

@@ -145,6 +145,8 @@ export function WorkspacesPage({
   const [harness, setHarness] = useState<HarnessId>(harnesses[0]?.id ?? "omp");
   const [autoStopBusy, setAutoStopBusy] = useState<string | null>(null);
   const [autoStops, setAutoStops] = useState<Record<string, boolean>>({});
+  const [portsBusy, setPortsBusy] = useState<string | null>(null);
+  const [portsDrafts, setPortsDrafts] = useState<Record<string, string>>({});
   const [lifecycleBusy, setLifecycleBusy] = useState<string | null>(null);
   const [imageWorkspace, setImageWorkspace] = useState<PublicWorkspace | null>(
     null,
@@ -214,6 +216,32 @@ export function WorkspacesPage({
         ? failure.message
         : "Workspace progress could not be refreshed.",
     );
+  }
+  async function setPorts(
+    workspace: PublicWorkspace,
+    raw: string,
+  ): Promise<void> {
+    const ports =
+      raw === ""
+        ? []
+        : raw
+            .split(",")
+            .map((entry) => entry.trim())
+            .filter(Boolean);
+    setPortsBusy(workspace.id);
+    setError(null);
+    try {
+      await request("POST", `/workspaces/${workspace.id}/ports`, { ports });
+      await onRefresh();
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "The workspace ports could not be saved.",
+      );
+    } finally {
+      setPortsBusy(null);
+    }
   }
   async function setAutoStop(workspace: PublicWorkspace, enabled: boolean) {
     if (autoStopBusy) return;
@@ -400,6 +428,34 @@ export function WorkspacesPage({
                   }
                 />
                 Auto-stop when idle
+              </label>
+              <label className="workspace-ports">
+                <span>Ports</span>
+                <input
+                  type="text"
+                  placeholder="e.g. 8090:80"
+                  value={
+                    portsDrafts[workspace.id] ?? workspace.ports.join(", ")
+                  }
+                  disabled={
+                    portsBusy === workspace.id ||
+                    workspace.provisioning.state !== "ready"
+                  }
+                  onChange={(event) =>
+                    setPortsDrafts((current) => ({
+                      ...current,
+                      [workspace.id]: event.currentTarget.value,
+                    }))
+                  }
+                  onBlur={(event) => {
+                    const value = event.currentTarget.value.trim();
+                    if (value === workspace.ports.join(", ")) return;
+                    void setPorts(workspace, value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                />
               </label>
               <div className="card-actions">
                 <button

@@ -75,6 +75,7 @@ async function matchesConfig(
   devices: readonly string[],
   user: string,
   volumes: readonly string[],
+  ports: readonly string[],
 ): Promise<boolean> {
   const hex = (value: string) => value.replace(/^sha256:/, "");
   // Docker reports the image id while Podman reports the tag reference, so a
@@ -119,11 +120,31 @@ async function matchesConfig(
   const bindKey = (entry: string) => entry.split(":").slice(0, 2).join(":");
   const actualBinds = (container.HostConfig?.Binds ?? []).map(bindKey);
   const expectedBinds = volumes.map(bindKey);
+  // Docker reports published ports as `container/proto: [{HostIp,HostPort}]`.
+  const actualPorts = new Set(
+    Object.entries(container.HostConfig?.PortBindings ?? {}).flatMap(
+      ([target, bindings]) =>
+        (bindings ?? []).map(({ HostPort }) => `${target}:${HostPort ?? ""}`),
+    ),
+  );
+  const expectedPorts = new Set(
+    ports.map((mapping) => {
+      const [host = "", rest = ""] = mapping.split(":");
+      const [containerPort = "", proto = "tcp"] = rest.split("/");
+      return `${containerPort}/${proto}:${host}`;
+    }),
+  );
+  // Unlike devices, engines always report PortBindings truthfully, so any
+  // difference (including removing all publishes) must force a recreate.
+  const portsOk =
+    actualPorts.size === expectedPorts.size &&
+    [...expectedPorts].every((entry) => actualPorts.has(entry));
   return (
     attached.length === expected.length &&
     expected.every((name) => attached.includes(name)) &&
     capKey(actualCaps) === capKey(capAdd) &&
     devicesOk &&
+    portsOk &&
     actualBinds.length === expectedBinds.length &&
     expectedBinds.every((mount) => actualBinds.includes(mount))
   );
@@ -317,6 +338,7 @@ export class WorkspaceManager {
       `${join(this.#config.toolArchivesRoot, accountId)}:${containerPaths.toolArchives}:ro`,
       ...this.#config.extraMounts,
     ];
+    const ports = this.#config.workspacePorts.get(id) ?? [];
     const existing = await lookupContainer(dockerBin, name);
     if (existing !== undefined) {
       assertOwned("container", id, existing.Config?.Labels);
@@ -333,6 +355,7 @@ export class WorkspaceManager {
           this.#config.devices,
           this.#config.user,
           volumes,
+          ports,
         )
       ) {
         if (!running) await startContainer(dockerBin, name);
@@ -357,6 +380,7 @@ export class WorkspaceManager {
       devices: this.#config.devices,
       user: this.#config.user,
       volumes,
+      ports,
       environment: {
         WH_HARNESS: harness,
         ...(this.#config.modelGatewayUrl && this.#config.modelGatewaySecret

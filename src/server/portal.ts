@@ -26,6 +26,7 @@ import {
   usageReportInput,
   workspaceAutoStopInput,
   workspaceId,
+  workspacePortsInput,
   workspaceProvisioning,
   workspaceSessionId,
   workspaceUsage,

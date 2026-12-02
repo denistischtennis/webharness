@@ -325,6 +325,12 @@ export function workspaceProvisioningValue(
     error,
   });
 }
+export const workspacePortMapping = z
+  .string()
+  .regex(
+    /^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})(\/(?:tcp|udp))?$/,
+    "Use host:container or host:container/tcp.",
+  );
 export const publicWorkspace = z.preprocess(
   (value) => {
     if (!value || typeof value !== "object" || "ownerUsername" in value)
@@ -338,6 +344,7 @@ export const publicWorkspace = z.preprocess(
     ownerUsername: usernameInput,
     harness: harnessId,
     autoStop: z.boolean().default(true),
+    ports: z.array(workspacePortMapping).default([]),
     provisioning: workspaceProvisioning.default(
       workspaceProvisioningValue("ready", "ready"),
     ),
@@ -352,6 +359,9 @@ export const createWorkspaceInput = z
   .strict();
 export const workspaceAutoStopInput = z
   .object({ enabled: z.boolean() })
+  .strict();
+export const workspacePortsInput = z
+  .object({ ports: z.array(workspacePortMapping).max(8) })
   .strict();
 export const createWorkspaceSessionInput = z
   .object({

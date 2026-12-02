@@ -150,6 +150,9 @@ app.post("/api/workspaces/register", async (request, reply) => {
   if (input.data.imageId)
     config.workspaceImages.set(input.data.id, input.data.imageId);
   else config.workspaceImages.delete(input.data.id);
+  if (input.data.ports.length)
+    config.workspacePorts.set(input.data.id, input.data.ports);
+  else config.workspacePorts.delete(input.data.id);
   manager.setAutoStop(input.data.id, input.data.autoStop);
   return reply.code(204).send();
 });

@@ -197,6 +197,8 @@ export class Accounts {
       !workspaceColumns.some(({ name }) => name === "active_build_id")
     )
       db.exec("ALTER TABLE workspaces ADD COLUMN active_build_id TEXT");
+    if (shape && !workspaceColumns.some(({ name }) => name === "ports"))
+      db.exec("ALTER TABLE workspaces ADD COLUMN ports TEXT");
     if (
       shape &&
       !workspaceColumns.some(({ name }) => name === "provisioning_state")
@@ -235,6 +237,7 @@ export class Accounts {
         id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id),
         name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp',
         auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1)),
+        ports TEXT,
         dockerfile TEXT, build_context BLOB, build_context_name TEXT, active_build_id TEXT,
         provisioning_state TEXT NOT NULL DEFAULT 'ready',
         provisioning_phase TEXT NOT NULL DEFAULT 'ready', provisioning_error TEXT
@@ -432,7 +435,8 @@ export class Accounts {
     const workspaces = this.#db
       .prepare(`
       SELECT workspaces.id, workspaces.name, accounts.username AS ownerUsername, workspaces.harness,
-             workspaces.auto_stop AS autoStop, workspaces.provisioning_state AS provisioningState,
+             workspaces.auto_stop AS autoStop, workspaces.ports AS portsJson,
+             workspaces.provisioning_state AS provisioningState,
              workspaces.provisioning_phase AS provisioningPhase,
              workspaces.provisioning_error AS provisioningError
       FROM workspaces JOIN accounts ON accounts.id = workspaces.owner_id
@@ -440,9 +444,10 @@ export class Accounts {
     `)
       .all(actor.role, actor.id) as (Omit<
       PublicWorkspace,
-      "sessions" | "autoStop" | "provisioning"
+      "sessions" | "autoStop" | "provisioning" | "ports"
     > & {
       autoStop: number;
+      portsJson: string | null;
       provisioningState: PublicWorkspace["provisioning"]["state"];
       provisioningPhase: PublicWorkspace["provisioning"]["phase"];
       provisioningError: string | null;
@@ -456,6 +461,7 @@ export class Accounts {
       ownerUsername: workspace.ownerUsername,
       harness: workspace.harness,
       autoStop: workspace.autoStop === 1,
+      ports: this.#parsePorts(workspace.portsJson),
       provisioning: workspaceProvisioningValue(
         workspaceProvisioningState.parse(workspace.provisioningState),
         workspaceProvisioningPhase.parse(workspace.provisioningPhase),
@@ -479,12 +485,13 @@ export class Accounts {
     harness: HarnessId;
     autoStop: boolean;
     imageId: string | null;
+    ports: string[];
   }[] {
     return (
       this.#db
         .prepare(`
           SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
-                 workspace_image_builds.image_id AS imageId
+                 workspace_image_builds.image_id AS imageId, workspaces.ports AS portsJson
           FROM workspaces
           LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
           WHERE workspaces.owner_id = ? ORDER BY workspaces.id
@@ -494,10 +501,14 @@ export class Accounts {
         harness: HarnessId;
         autoStop: number;
         imageId: string | null;
+        portsJson: string | null;
       }[]
     ).map((workspace) => ({
-      ...workspace,
+      id: workspace.id,
+      harness: workspace.harness,
       autoStop: workspace.autoStop === 1,
+      imageId: workspace.imageId,
+      ports: this.#parsePorts(workspace.portsJson),
     }));
   }
 
@@ -507,12 +518,14 @@ export class Accounts {
     autoStop: boolean;
     accountId: string;
     imageId: string | null;
+    ports: string[];
   }[] {
     return (
       this.#db
         .prepare(`
           SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
-                 workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId
+                 workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId,
+                 workspaces.ports AS portsJson
           FROM workspaces
           LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
           WHERE workspaces.provisioning_state = 'ready'
@@ -524,10 +537,15 @@ export class Accounts {
         autoStop: number;
         accountId: string;
         imageId: string | null;
+        portsJson: string | null;
       }[]
     ).map((workspace) => ({
-      ...workspace,
+      id: workspace.id,
+      harness: workspace.harness,
       autoStop: workspace.autoStop === 1,
+      accountId: workspace.accountId,
+      imageId: workspace.imageId,
+      ports: this.#parsePorts(workspace.portsJson),
     }));
   }
 
@@ -540,10 +558,11 @@ export class Accounts {
   }
 
   runtimeWorkspace(actor: Actor, id: string) {
-    return this.#db
+    const row = this.#db
       .prepare(`
         SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
-               workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId
+               workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId,
+               workspaces.ports AS portsJson
         FROM workspaces
         LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
         WHERE workspaces.id = ? AND (? = 'admin' OR workspaces.owner_id = ?)
@@ -555,8 +574,12 @@ export class Accounts {
           autoStop: number;
           accountId: string;
           imageId: string | null;
+          portsJson: string | null;
         }
       | undefined;
+    if (row === undefined) return undefined;
+    const { portsJson, ...workspace } = row;
+    return { ...workspace, ports: this.#parsePorts(portsJson) };
   }
 
   harnessSettings(actor: Actor, harness: HarnessId): string | undefined {
@@ -608,6 +631,7 @@ export class Accounts {
         ownerUsername: actor.username,
         harness,
         autoStop: true,
+        ports: [],
         provisioning: workspaceProvisioningValue("provisioning", "database"),
         sessions: [workspaceSession],
       };
@@ -649,6 +673,17 @@ export class Accounts {
         .get(id, actor.role, actor.id) as { harness: HarnessId } | undefined
     )?.harness;
   }
+  #parsePorts(value: string | null): string[] {
+    if (value === null || value === "") return [];
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed)
+        ? parsed.filter((entry): entry is string => typeof entry === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  }
   setWorkspaceAutoStop(actor: Actor, id: string, enabled: boolean): boolean {
     const result = this.#db
       .prepare(
@@ -662,6 +697,20 @@ export class Accounts {
         id,
         "success",
       );
+    return result.changes > 0;
+  }
+  setWorkspacePorts(
+    actor: Actor,
+    id: string,
+    ports: readonly string[],
+  ): boolean {
+    const result = this.#db
+      .prepare(
+        "UPDATE workspaces SET ports = ? WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+      )
+      .run(JSON.stringify([...ports]), id, actor.role, actor.id);
+    if (result.changes)
+      this.audit(actor.username, "workspace.ports.configure", id, "success");
     return result.changes > 0;
   }
   workspaceImageSource(actor: Actor, id: string) {

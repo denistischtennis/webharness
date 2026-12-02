@@ -272,6 +272,8 @@ export interface CreateContainerArgs {
   network: string;
   /** Named-volume mounts only, e.g. `wh-<uuid>-data:/home/node`. */
   volumes: readonly string[];
+  /** Published ports, e.g. `["8090:80"]`; an empty list keeps the container dark. */
+  ports: readonly string[];
   /** Fixed environment derived by the runtime; never supplied by clients. */
   environment?: Readonly<Record<string, string>>;
   /** /dev/shm size in MiB; Docker's 64 MiB default is too small for Chromium. */
@@ -316,6 +318,7 @@ export async function createContainer(
     "--network",
     args.network,
     ...args.volumes.flatMap((mount) => ["--volume", mount]),
+    ...args.ports.flatMap((port) => ["--publish", port]),
     ...args.devices.flatMap((device) => ["--device", device]),
   ];
   for (const [name, value] of Object.entries(args.environment ?? {})) {

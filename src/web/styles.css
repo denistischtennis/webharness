@@ -2347,6 +2347,18 @@ select:focus-visible {
 .workspace-auto-stop input {
   min-height: 0;
 }
+.workspace-ports {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.workspace-ports input {
+  min-height: 0;
+  width: 8rem;
+  font-size: 12px;
+}
 .modal-backdrop {
   position: fixed;
   z-index: 80;

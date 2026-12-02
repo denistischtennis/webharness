@@ -44,6 +44,7 @@ export interface RuntimeConfig {
   accounts: Map<string, string>;
   toolArchivesRoot: string;
   workspaceImages: Map<string, string>;
+  workspacePorts: Map<string, string[]>;
 }
 
 export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
@@ -169,6 +170,7 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     modelGatewayUrl,
     modelGatewaySecret,
     workspaceImages: new Map(),
+    workspacePorts: new Map(),
     harnesses: new Map(),
     accounts: new Map(),
     toolArchivesRoot,
