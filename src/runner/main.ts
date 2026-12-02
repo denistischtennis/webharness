@@ -10,6 +10,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rm,
   stat,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -880,6 +881,10 @@ app.post("/api/download", async (request, reply) => {
   return reply.send(Readable.toWeb(stream));
 });
 
+// A container recreated on an existing volume inherits the previous runner's
+// socket file; binding over a dead socket fails with EADDRINUSE. The runtime
+// guarantees a single container per workspace, so drop any stale file first.
+await rm(socketPath, { force: true }).catch(() => {});
 await app.listen({ path: socketPath });
 await chmod(socketPath, 0o600);
 let closing = false;
