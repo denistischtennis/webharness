@@ -499,6 +499,111 @@ export function WorkspacesPage({
                   }}
                 />
               </label>
+              <label className="workspace-vpn">
+                <input
+                  type="checkbox"
+                  checked={vpnDraft(workspace).enabled}
+                  disabled={
+                    vpnBusy === workspace.id ||
+                    workspace.provisioning.state !== "ready"
+                  }
+                  onChange={(event) =>
+                    void setVpn(workspace, {
+                      ...vpnDraft(workspace),
+                      enabled: event.currentTarget.checked,
+                    })
+                  }
+                />
+                VPN
+              </label>
+              {vpnDraft(workspace).enabled && (
+                <div className="workspace-vpn-fields">
+                  <textarea
+                    aria-label="OpenVPN config"
+                    placeholder="OpenVPN client config (.ovpn)"
+                    rows={4}
+                    value={vpnDraft(workspace).config}
+                    disabled={vpnBusy === workspace.id}
+                    onChange={(event) =>
+                      setVpnDrafts((current) => ({
+                        ...current,
+                        [workspace.id]: {
+                          ...vpnDraft(workspace),
+                          config: event.currentTarget.value,
+                        },
+                      }))
+                    }
+                    onBlur={(event) => {
+                      const value = event.currentTarget.value;
+                      if (value === workspace.vpnConfig) return;
+                      void setVpn(workspace, {
+                        ...vpnDraft(workspace),
+                        config: value,
+                      });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    aria-label="VPN username"
+                    placeholder="username"
+                    value={vpnDraft(workspace).auth.split("\n", 1)[0] ?? ""}
+                    disabled={vpnBusy === workspace.id}
+                    onChange={(event) =>
+                      setVpnDrafts((current) => ({
+                        ...current,
+                        [workspace.id]: {
+                          ...vpnDraft(workspace),
+                          auth: joinVpnAuth(
+                            event.currentTarget.value,
+                            vpnDraft(workspace)
+                              .auth.split("\n")
+                              .slice(1)
+                              .join("\n"),
+                          ),
+                        },
+                      }))
+                    }
+                    onBlur={(event) => {
+                      const auth = joinVpnAuth(
+                        event.currentTarget.value,
+                        workspace.vpnAuth.split("\n").slice(1).join("\n"),
+                      );
+                      if (auth === workspace.vpnAuth) return;
+                      void setVpn(workspace, { ...vpnDraft(workspace), auth });
+                    }}
+                  />
+                  <input
+                    type="password"
+                    aria-label="VPN password"
+                    placeholder="password"
+                    value={vpnDraft(workspace)
+                      .auth.split("\n")
+                      .slice(1)
+                      .join("\n")}
+                    disabled={vpnBusy === workspace.id}
+                    onChange={(event) =>
+                      setVpnDrafts((current) => ({
+                        ...current,
+                        [workspace.id]: {
+                          ...vpnDraft(workspace),
+                          auth: joinVpnAuth(
+                            vpnDraft(workspace).auth.split("\n", 1)[0] ?? "",
+                            event.currentTarget.value,
+                          ),
+                        },
+                      }))
+                    }
+                    onBlur={(event) => {
+                      const auth = joinVpnAuth(
+                        workspace.vpnAuth.split("\n", 1)[0] ?? "",
+                        event.currentTarget.value,
+                      );
+                      if (auth === workspace.vpnAuth) return;
+                      void setVpn(workspace, { ...vpnDraft(workspace), auth });
+                    }}
+                  />
+                </div>
+              )}
               <div className="card-actions">
                 <button
                   type="button"
