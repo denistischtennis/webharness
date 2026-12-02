@@ -105,12 +105,19 @@ function commands(
   });
 }
 
-/** Text files are embedded as text; images become image blocks, others blobs. */
-export function promptBlocks(input: PromptInput): ContentBlock[] {
+/**
+ * Builds ACP content for a prompt whose attachments were already written to
+ * disk (one path per file, same order). Images stay inline for vision, text
+ * files embed their content plus the real URI, other files become links.
+ */
+export function promptBlocks(
+  input: PromptInput,
+  paths: readonly string[],
+): ContentBlock[] {
   const blocks: ContentBlock[] = [];
   if (input.text) blocks.push({ type: "text", text: input.text });
-  for (const file of input.files) {
-    const uri = `file:///${encodeURIComponent(basename(file.name))}`;
+  input.files.forEach((file, index) => {
+    const uri = fileUri(paths[index] ?? file.name);
     if (file.mime.startsWith("image/")) {
       blocks.push({ type: "image", data: file.data, mimeType: file.mime });
     } else if (isTextFile(file)) {
@@ -124,15 +131,13 @@ export function promptBlocks(input: PromptInput): ContentBlock[] {
       });
     } else {
       blocks.push({
-        type: "resource",
-        resource: {
-          uri,
-          mimeType: file.mime || "application/octet-stream",
-          blob: file.data,
-        },
+        type: "resource_link",
+        name: basename(file.name),
+        uri,
+        mimeType: file.mime || "application/octet-stream",
       });
     }
-  }
+  });
   return blocks;
 }
 export class Session implements HarnessSession {
@@ -459,6 +464,10 @@ export class Session implements HarnessSession {
     if (!this.#ready || !this.#connection || !this.#sessionId)
       return "unavailable";
     if (this.#turnId) return "busy";
+    const paths = await materializeAttachments(
+      join(this.#options.cwd, ".uploads"),
+      input.files,
+    );
     this.#requests.set(input.id, key);
     if (this.#requests.size > 256) {
       const oldest = this.#requests.keys().next().value;
@@ -478,7 +487,7 @@ export class Session implements HarnessSession {
     void this.#connection.agent
       .request("session/prompt", {
         sessionId: this.#sessionId,
-        prompt: promptBlocks(input),
+        prompt: promptBlocks(input, paths),
       })
       .then(
         ({ stopReason }) =>
@@ -507,6 +516,10 @@ export class Session implements HarnessSession {
       !this.#sessionId
     )
       return "unavailable";
+    const paths = await materializeAttachments(
+      join(this.#options.cwd, ".uploads"),
+      input.files,
+    );
     const entry = this.#projection.recordUser(
       input.text,
       input.files.map(({ id, name, mime }) => ({ id, name, mime })),
@@ -518,7 +531,7 @@ export class Session implements HarnessSession {
         "_session/steering",
         {
           sessionId: this.#sessionId,
-          prompt: promptBlocks(input),
+          prompt: promptBlocks(input, paths),
           _meta: { steering: { queue: input.queue } },
         },
       );

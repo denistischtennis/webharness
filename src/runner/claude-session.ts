@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
   CanUseTool,
   Options as ClaudeQueryOptions,
@@ -9,6 +9,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ContentBlockParam } from "@anthropic-ai/sdk/resources/messages";
+import { materializeAttachments } from "../shared/files.ts";
 import {
   isTextFile,
   type PermissionInput,
@@ -203,9 +204,10 @@ export class ClaudeSession implements HarnessSession {
       return previous === key ? "accepted" : "conflict";
     if (!this.#ready) return "unavailable";
     if (this.busy) return "busy";
-    if (input.files.some((file) => !supportedAttachment(file)))
-      return "unsupported";
-
+    const paths = await materializeAttachments(
+      join(this.#options.cwd, ".uploads"),
+      input.files,
+    );
     this.#projection.recordUser(
       input.text,
       input.files.map(({ id, name, mime }) => ({ id, name, mime })),
@@ -248,7 +250,7 @@ export class ClaudeSession implements HarnessSession {
       }
     };
     const turnId = randomUUID();
-    const prompt = promptMessage(input, this.#sessionId);
+    const prompt = promptMessage(input, this.#sessionId, paths);
     const options: ClaudeQueryOptions = {
       abortController,
       canUseTool,
@@ -586,10 +588,11 @@ export class ClaudeSession implements HarnessSession {
 function promptMessage(
   input: PromptInput,
   sessionId: string | null,
+  paths: readonly string[],
 ): AsyncIterable<SDKUserMessage> {
   const content: ContentBlockParam[] = [];
   if (input.text) content.push({ type: "text", text: input.text });
-  for (const file of input.files) {
+  input.files.forEach((file, index) => {
     if (file.mime.startsWith("image/"))
       content.push({
         type: "image",
@@ -609,12 +612,17 @@ function promptMessage(
         source: { type: "base64", media_type: file.mime, data: file.data },
         title: file.name,
       });
-    else
+    else if (isTextFile(file))
       content.push({
         type: "text",
         text: `[Attached file: ${file.name}]\n${Buffer.from(file.data, "base64").toString("utf8")}`,
       });
-  }
+    else
+      content.push({
+        type: "text",
+        text: `[Attached file: ${file.name}] (${paths[index]})`,
+      });
+  });
   return {
     async *[Symbol.asyncIterator]() {
       const message: SDKUserMessage = {
@@ -627,14 +635,6 @@ function promptMessage(
       yield message;
     },
   };
-}
-
-function supportedAttachment(file: PromptInput["files"][number]): boolean {
-  return (
-    file.mime.startsWith("image/") ||
-    file.mime === "application/pdf" ||
-    isTextFile(file)
-  );
 }
 
 function printable(value: unknown): string {

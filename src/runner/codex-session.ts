@@ -1,7 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { materializeAttachments } from "../shared/files.ts";
 import {
   isTextFile,
   type PermissionInput,
@@ -25,14 +26,6 @@ import type {
   PromptAdmission,
   SteerAdmission,
 } from "./harness-session.ts";
-
-const imageExtensions: Record<string, string> = {
-  ".png": "png",
-  ".jpg": "jpg",
-  ".jpeg": "jpeg",
-  ".gif": "gif",
-  ".webp": "webp",
-};
 
 type Options = {
   cwd: string;
@@ -292,33 +285,39 @@ export class CodexSession implements HarnessSession {
     const command = input.files.length ? null : codexCommand(input.text);
     if (command) return this.#runCommand(input, key, command);
     if (this.busy) return "busy";
-    if (
-      input.files.some(
-        (file) => !file.mime.startsWith("image/") && !isTextFile(file),
-      )
-    )
-      return "unsupported";
+    const paths = await materializeAttachments(
+      join(this.#options.cwd, ".uploads"),
+      input.files,
+    );
     const entry = this.#projection.recordUser(
       input.text,
       input.files.map(({ id, name, mime }) => ({ id, name, mime })),
       input.id,
     );
-    const imagePaths: string[] = [];
-    const textInputs = input.files.flatMap((file) =>
-      isTextFile(file)
-        ? [
-            {
-              type: "text",
-              text: `[Attached file: ${file.name}]\n${Buffer.from(file.data, "base64").toString("utf8")}`,
-              text_elements: [],
-            },
-          ]
-        : [],
+    const imagePaths = input.files.flatMap((file, index) => {
+      const path = paths[index];
+      return file.mime.startsWith("image/") && path !== undefined ? [path] : [];
+    });
+    const textInputs = input.files.flatMap((file, index) =>
+      file.mime.startsWith("image/")
+        ? []
+        : isTextFile(file)
+          ? [
+              {
+                type: "text",
+                text: `[Attached file: ${file.name}]\n${Buffer.from(file.data, "base64").toString("utf8")}`,
+                text_elements: [],
+              },
+            ]
+          : [
+              {
+                type: "text",
+                text: `[Attached file: ${file.name}] (${paths[index]})`,
+                text_elements: [],
+              },
+            ],
     );
     try {
-      for (const file of input.files)
-        if (file.mime.startsWith("image/"))
-          imagePaths.push(await this.#writeImage(file));
       const response = await this.#rpc.request<TurnResponse>("turn/start", {
         threadId: this.#threadId,
         clientUserMessageId: input.id,
@@ -686,19 +685,6 @@ export class CodexSession implements HarnessSession {
       changed = true;
     }
     if (changed) this.#publish();
-  }
-
-  async #writeImage(file: PromptInput["files"][number]): Promise<string> {
-    const extension =
-      imageExtensions[extname(file.name).toLowerCase()] ?? "png";
-    const directory = join(dirname(this.#options.stateFile), "codex-inputs");
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const path = join(directory, `${randomUUID()}.${extension}`);
-    await writeFile(path, Buffer.from(file.data, "base64"), {
-      mode: 0o600,
-      flag: "wx",
-    });
-    return path;
   }
 
   async #writeState(threadId: string): Promise<void> {
