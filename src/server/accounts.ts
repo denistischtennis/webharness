@@ -455,13 +455,7 @@ export class Accounts {
     `)
       .all(actor.role, actor.id) as (Omit<
       PublicWorkspace,
-      | "sessions"
-      | "autoStop"
-      | "provisioning"
-      | "ports"
-      | "vpnEnabled"
-      | "vpnConfig"
-      | "vpnAuth"
+      "sessions" | "autoStop" | "provisioning" | "ports"
     > & {
       autoStop: number;
       portsJson: string | null;

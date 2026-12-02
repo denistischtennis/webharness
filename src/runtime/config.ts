@@ -45,7 +45,6 @@ export interface RuntimeConfig {
   toolArchivesRoot: string;
   workspaceImages: Map<string, string>;
   workspacePorts: Map<string, string[]>;
-  workspaceVpn: Map<string, { enabled: boolean; config: string; auth: string }>;
 }
 
 export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
