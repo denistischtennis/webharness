@@ -927,6 +927,7 @@ export async function registerPortal(
     const attached = accounts.vpnWorkspaceIds(params.data.id);
     if (!accounts.updateVpn(actor, params.data.id, input.data))
       return responseError(reply, 404, "VPN profile not found.");
+    let failed = 0;
     for (const workspaceId of attached) {
       const workspace = accounts.runtimeWorkspace(actor, workspaceId);
       if (workspace === undefined) continue;
@@ -936,13 +937,14 @@ export async function registerPortal(
         "/api/workspaces/register",
         workspace,
       );
-      if (registration.status !== 204)
-        return responseError(
-          reply,
-          502,
-          "The VPN profile could not be applied to a workspace.",
-        );
+      if (registration.status !== 204) failed += 1;
     }
+    if (failed > 0)
+      return responseError(
+        reply,
+        502,
+        `The VPN profile could not be applied to ${failed} workspace(s).`,
+      );
     return reply.code(204).send();
   });
   app.post("/api/vpns/:id/remove", async (request, reply) => {
