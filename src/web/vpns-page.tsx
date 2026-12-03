@@ -249,6 +249,11 @@ export function VpnsPage({
               />
             </label>
           </div>
+          <div className="vpn-form-actions">
+            <button type="submit" className="primary" disabled={busy !== null}>
+              Save
+            </button>
+          </div>
         </form>
       )}
       {!vpns.length && !form && !error && (
