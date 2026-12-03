@@ -843,22 +843,31 @@ export class Accounts {
     id: string,
     input: { vpnId: string | null; enabled: boolean },
   ): boolean {
-    if (input.enabled && (input.vpnId === null || !this.vpnExists(input.vpnId)))
-      return false;
-    const result = this.#db
-      .prepare(
-        "UPDATE workspaces SET vpn_enabled = ?, vpn_id = ? WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+    return this.#transaction(() => {
+      const current = this.#db
+        .prepare(
+          "SELECT vpn_id AS vpnId FROM workspaces WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+        )
+        .get(id, actor.role, actor.id) as { vpnId: string | null } | undefined;
+      if (current === undefined) return false;
+      if (
+        input.vpnId !== null &&
+        input.vpnId !== current.vpnId &&
+        this.#db
+          .prepare(
+            "SELECT id FROM vpns WHERE id = ? AND (? = 'admin' OR account_id = ?)",
+          )
+          .get(input.vpnId, actor.role, actor.id) === undefined
       )
-      .run(input.enabled ? 1 : 0, input.vpnId, id, actor.role, actor.id);
-    if (result.changes)
+        return false;
+      this.#db
+        .prepare(
+          "UPDATE workspaces SET vpn_enabled = ?, vpn_id = ? WHERE id = ?",
+        )
+        .run(input.enabled ? 1 : 0, input.vpnId, id);
       this.audit(actor.username, "workspace.vpn.configure", id, "success");
-    return result.changes > 0;
-  }
-  vpnExists(vpnId: string): boolean {
-    return (
-      this.#db.prepare("SELECT 1 FROM vpns WHERE id = ?").get(vpnId) !==
-      undefined
-    );
+      return true;
+    });
   }
   vpns(actor: Actor): PublicVpn[] {
     const rows = this.#db
