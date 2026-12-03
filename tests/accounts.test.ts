@@ -8,6 +8,7 @@ import {
   inviteResult,
   portalState,
   publicWorkspace,
+  publicWorkspaceSession,
   workspaceProvisioning,
 } from "../src/shared/portal.ts";
 import { sessionSnapshot } from "../src/shared/session.ts";
@@ -210,6 +211,7 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   await waitForProvisioning(codexWorkspace.id, first.cookie);
   assert.equal(createdWorkspace.sessions[0]?.name, "Session 1");
   assert.equal(createdWorkspace.sessions[0]?.archivedAt, null);
+  assert.equal(createdWorkspace.sessions[0]?.folder, "");
   assert.equal(
     (
       await call("workspaces", first.cookie, {
@@ -489,9 +491,40 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   const secondSession = (await createdSession.json()) as {
     id: string;
     name: string;
+    folder: string;
   };
   assert.equal(secondSession.name, "Parallel review");
+  assert.equal(secondSession.folder, "");
   assert.notEqual(secondSession.id, first.session);
+  const scopedSession = publicWorkspaceSession.parse(
+    await (
+      await call(`${workspace}/sessions`, first.cookie, {
+        name: "Scoped",
+        folder: "projects/alpha",
+      })
+    ).json(),
+  );
+  assert.equal(scopedSession.folder, "projects/alpha");
+  const scopedState = portalState.parse(
+    await (await call("portal", first.cookie)).json(),
+  );
+  assert.ok(scopedState.mode === "accounts");
+  assert.equal(
+    scopedState.workspaces
+      .find(({ id }) => id === first.workspace)
+      ?.sessions.find(({ id }) => id === scopedSession.id)?.folder,
+    "projects/alpha",
+  );
+  assert.equal(
+    (
+      await call(
+        `${workspace}/sessions/${scopedSession.id}/delete`,
+        first.cookie,
+        { native: true },
+      )
+    ).status,
+    204,
+  );
   const renamedSession = await call(
     `${workspace}/sessions/${secondSession.id}/rename`,
     first.cookie,

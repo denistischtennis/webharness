@@ -10,11 +10,14 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
+  unlink,
+  writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import Fastify from "fastify";
 import { z } from "zod";
@@ -52,10 +55,15 @@ import {
   workspaceFileInput,
   workspaceFileSearchInput,
   workspaceFileSearchResponse,
+  workspaceMkdirInput,
+  workspaceMkdirResponse,
+  workspaceUploadInput,
+  workspaceUploadResponse,
 } from "../shared/session.ts";
 import {
   deleteSessionInput,
   nativeHistoryInput,
+  sessionCreateInput,
 } from "../shared/session-lifecycle.ts";
 import {
   harnessSettingInput,
@@ -158,11 +166,18 @@ const workspaceKey = createHash("sha256").update(cwd).digest("hex");
 const sessions = new Map<string, HarnessSession>();
 const terminals = new TerminalManager(cwd);
 
-function sessionFor(id: string): HarnessSession {
+const folderFileFor = (id: string) =>
+  join(stateDir, `${workspaceKey}.${id}.folder`);
+
+async function sessionFor(id: string): Promise<HarnessSession> {
   let session = sessions.get(id);
   if (!session) {
     const stateFile = join(stateDir, `${workspaceKey}.${id}.session`);
-    session = preparedHarness.createSession(stateFile);
+    const folder = await readFile(folderFileFor(id), "utf8").catch(() => "");
+    session = preparedHarness.createSession(
+      stateFile,
+      folder ? join(cwd, folder) : cwd,
+    );
     sessions.set(id, session);
     void session.start();
   }
@@ -236,9 +251,38 @@ app.post("/api/terminals/:terminalId/close", async (request, reply) => {
   return reply.code(204).send();
 });
 
+app.post("/api/sessions/:sessionId/create", async (request, reply) => {
+  const { sessionId } = sessionParams.parse(request.params);
+  const input = sessionCreateInput.safeParse(request.body);
+  if (!input.success)
+    return reply.code(400).send(sendError("Invalid session create request."));
+  const target = resolve(cwd, input.data.folder || ".");
+  const canonical = await realpath(target).catch(() => null);
+  if (
+    !canonical ||
+    (canonical !== cwd && !canonical.startsWith(`${cwd}${sep}`))
+  )
+    return reply.code(403).send(sendError("Path is outside the workspace."));
+  if (!(await stat(canonical)).isDirectory())
+    return reply
+      .code(409)
+      .send(sendError("Session folder is not a directory."));
+  const folderPath = folderFileFor(sessionId);
+  const existing = await readFile(folderPath, "utf8").catch(() => undefined);
+  if (existing !== undefined && existing !== input.data.folder)
+    return reply
+      .code(409)
+      .send(sendError("Session folder already registered."));
+  if (existing === undefined) {
+    const pending = join(stateDir, `${workspaceKey}.${sessionId}.folder.tmp`);
+    await writeFile(pending, input.data.folder, { mode: 0o600 });
+    await rename(pending, folderPath);
+  }
+  return reply.code(201).send({ folder: input.data.folder });
+});
 app.get("/api/sessions/:sessionId/session", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   return reply.header("Cache-Control", "no-store").send(session.snapshot());
 });
 app.get("/api/activity", async (_request, reply) =>
@@ -261,13 +305,13 @@ app.post("/api/sessions/:sessionId/history", async (request, reply) => {
   const input = nativeHistoryInput.safeParse(request.body ?? {});
   if (!input.success)
     return reply.code(400).send(sendError("Invalid history request."));
-  const page = await sessionFor(sessionId).history(input.data);
+  const page = await (await sessionFor(sessionId)).history(input.data);
   if (!page) return reply.code(404).send(sendError("No stored history yet."));
   return reply.header("Cache-Control", "no-store").send(page);
 });
-app.get("/api/sessions/:sessionId/events", (request, reply) => {
+app.get("/api/sessions/:sessionId/events", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   reply.hijack();
   const stream = reply.raw;
   stream.writeHead(200, {
@@ -569,7 +613,7 @@ app.get("/api/file-events", (_request, reply) => {
 });
 app.post("/api/sessions/:sessionId/prompt", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   const input = promptInput.safeParse(request.body);
   if (!input.success)
     return reply
@@ -599,7 +643,7 @@ app.post("/api/sessions/:sessionId/steer", async (request, reply) => {
   const input = steerInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid steering message."));
-  switch (await sessionFor(sessionId).steer(input.data)) {
+  switch (await (await sessionFor(sessionId)).steer(input.data)) {
     case "accepted":
       return reply.code(202).send();
     case "conflict":
@@ -614,7 +658,7 @@ app.post("/api/sessions/:sessionId/steer", async (request, reply) => {
 });
 app.post("/api/sessions/:sessionId/cancel", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   const input = cancelInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid turn ID."));
@@ -627,7 +671,7 @@ app.post("/api/sessions/:sessionId/subagent", async (request, reply) => {
   const input = subagentActionInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid subagent action."));
-  if (!(await sessionFor(sessionId).subagentAction(input.data)))
+  if (!(await (await sessionFor(sessionId)).subagentAction(input.data)))
     return reply
       .code(409)
       .send(sendError("That subagent action is unavailable."));
@@ -635,7 +679,7 @@ app.post("/api/sessions/:sessionId/subagent", async (request, reply) => {
 });
 app.post("/api/sessions/:sessionId/permission", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   const input = permissionInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid permission response."));
@@ -651,7 +695,7 @@ app.post("/api/sessions/:sessionId/permission", async (request, reply) => {
 });
 app.post("/api/sessions/:sessionId/config", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   const input = sessionConfigInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid session setting."));
@@ -665,14 +709,14 @@ app.post("/api/sessions/:sessionId/config", async (request, reply) => {
 });
 app.post("/api/sessions/:sessionId/reconnect", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
-  void sessionFor(sessionId).start();
+  void (await sessionFor(sessionId)).start();
   return reply.code(202).send();
 });
 app.post("/api/sessions/:sessionId/stop", async (request, reply) => {
   const { sessionId } = sessionParams.parse(request.params);
   if (!z.object({}).strict().safeParse(request.body).success)
     return reply.code(400).send(sendError("Invalid session stop request."));
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   if (!(await session.stop()))
     return reply
       .code(409)
@@ -684,7 +728,7 @@ app.post("/api/sessions/:sessionId/delete", async (request, reply) => {
   const input = deleteSessionInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid session delete request."));
-  const session = sessionFor(sessionId);
+  const session = await sessionFor(sessionId);
   if (!(await session.stop()))
     return reply
       .code(409)
@@ -694,6 +738,7 @@ app.post("/api/sessions/:sessionId/delete", async (request, reply) => {
       .code(409)
       .send(sendError("The session is busy or could not be deleted."));
   sessions.delete(sessionId);
+  await unlink(folderFileFor(sessionId)).catch(() => undefined);
   return reply.code(204).send();
 });
 app.get("/api/settings", async (_request, reply) => {
@@ -784,6 +829,47 @@ app.post("/api/tree", async (request, reply) => {
         : 1,
   );
   return fileTreeResponse.parse({ path: input.data.path, entries: visible });
+});
+app.post("/api/mkdir", async (request, reply) => {
+  const input = workspaceMkdirInput.safeParse(request.body);
+  if (!input.success)
+    return reply.code(400).send(sendError("Invalid workspace folder path."));
+  const target = resolve(cwd, input.data.path);
+  if (!target.startsWith(`${cwd}${sep}`))
+    return reply.code(403).send(sendError("Path is outside the workspace."));
+  const existing = await lstat(target).catch(() => undefined);
+  if (existing?.isSymbolicLink())
+    return reply
+      .code(409)
+      .send(sendError("A symlink already exists at that path."));
+  if (existing)
+    return existing.isDirectory()
+      ? reply
+          .code(200)
+          .send(workspaceMkdirResponse.parse({ path: relative(cwd, target) }))
+      : reply.code(409).send(sendError("A file already exists at that path."));
+  await mkdir(target, { recursive: true, mode: 0o755 });
+  return reply
+    .code(201)
+    .send(workspaceMkdirResponse.parse({ path: relative(cwd, target) }));
+});
+app.post("/api/upload", async (request, reply) => {
+  const input = workspaceUploadInput.safeParse(request.body);
+  if (!input.success)
+    return reply.code(400).send(sendError("Invalid workspace upload."));
+  const target = resolve(cwd, input.data.path);
+  const parent = await realpath(dirname(target)).catch(() => null);
+  if (!parent || (parent !== cwd && !parent.startsWith(`${cwd}${sep}`)))
+    return reply.code(403).send(sendError("Path is outside the workspace."));
+  const existing = await lstat(target).catch(() => undefined);
+  if (existing?.isSymbolicLink())
+    return reply
+      .code(409)
+      .send(sendError("A symlink already exists at that path."));
+  if (existing?.isDirectory())
+    return reply.code(409).send(sendError("A folder exists at that path."));
+  await writeFile(target, Buffer.from(input.data.content, "base64"));
+  return workspaceUploadResponse.parse({ path: relative(cwd, target) });
 });
 app.post("/api/sessions/:sessionId/search-files", async (request, reply) => {
   sessionParams.parse(request.params);

@@ -233,6 +233,8 @@ export class Accounts {
       .get() as { sql: string } | undefined;
     if (sessionShape && !sessionShape.sql.includes("archived_at"))
       db.exec("ALTER TABLE workspace_sessions ADD COLUMN archived_at INTEGER");
+    if (sessionShape && !sessionShape.sql.includes("folder"))
+      db.exec("ALTER TABLE workspace_sessions ADD COLUMN folder TEXT");
     db.exec(`
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
@@ -253,7 +255,7 @@ export class Accounts {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS workspace_sessions (
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-        name TEXT NOT NULL, created_at INTEGER NOT NULL, archived_at INTEGER
+        name TEXT NOT NULL, created_at INTEGER NOT NULL, archived_at INTEGER, folder TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS workspace_image_builds (
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -473,7 +475,7 @@ export class Accounts {
       provisioningError: string | null;
     })[];
     const sessionQuery = this.#db.prepare(
-      "SELECT id, name, CASE WHEN archived_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', archived_at / 1000.0, 'unixepoch') END AS archivedAt FROM workspace_sessions WHERE workspace_id = ? ORDER BY archived_at IS NOT NULL, created_at, id",
+      "SELECT id, name, CASE WHEN archived_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', archived_at / 1000.0, 'unixepoch') END AS archivedAt, COALESCE(folder, '') AS folder FROM workspace_sessions WHERE workspace_id = ? ORDER BY archived_at IS NOT NULL, created_at, id",
     );
     return workspaces.map((workspace) => ({
       id: workspace.id,
@@ -674,12 +676,17 @@ export class Accounts {
           "INSERT INTO workspaces (id, owner_id, name, harness, provisioning_state, provisioning_phase) VALUES (?, ?, ?, ?, 'provisioning', 'database')",
         )
         .run(id, actor.id, name, harness);
-      const workspaceSession = { id, name: "Session 1", archivedAt: null };
+      const workspaceSession = {
+        id,
+        name: "Session 1",
+        archivedAt: null,
+        folder: "",
+      };
       this.#db
         .prepare(
-          "INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at) VALUES (?, ?, ?, ?, NULL)",
+          "INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at, folder) VALUES (?, ?, ?, ?, NULL, ?)",
         )
-        .run(workspaceSession.id, id, workspaceSession.name, Date.now());
+        .run(workspaceSession.id, id, workspaceSession.name, Date.now(), "");
       this.audit(actor.username, "workspace.create", id, "success");
       return {
         id,
@@ -909,7 +916,7 @@ export class Accounts {
     if (!this.canAccess(actor, workspaceId)) return;
     return this.#db
       .prepare(
-        "SELECT id, name, CASE WHEN archived_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', archived_at / 1000.0, 'unixepoch') END AS archivedAt FROM workspace_sessions WHERE id = ? AND workspace_id = ?",
+        "SELECT id, name, CASE WHEN archived_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', archived_at / 1000.0, 'unixepoch') END AS archivedAt, COALESCE(folder, '') AS folder FROM workspace_sessions WHERE id = ? AND workspace_id = ?",
       )
       .get(sessionId, workspaceId) as
       | PublicWorkspace["sessions"][number]
@@ -921,7 +928,12 @@ export class Accounts {
     return session?.archivedAt === null ? session : undefined;
   }
 
-  createWorkspaceSession(actor: Actor, workspaceId: string, name?: string) {
+  createWorkspaceSession(
+    actor: Actor,
+    workspaceId: string,
+    name?: string,
+    folder = "",
+  ) {
     return this.#transaction(() => {
       if (!this.canAccess(actor, workspaceId)) return;
       const row = this.#db
@@ -933,12 +945,13 @@ export class Accounts {
         id: randomUUID(),
         name: name ?? `Session ${row.count + 1}`,
         archivedAt: null,
+        folder,
       };
       this.#db
         .prepare(
-          "INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at) VALUES (?, ?, ?, ?, NULL)",
+          "INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at, folder) VALUES (?, ?, ?, ?, NULL, ?)",
         )
-        .run(session.id, workspaceId, session.name, Date.now());
+        .run(session.id, workspaceId, session.name, Date.now(), folder);
       this.audit(
         actor.username,
         "workspace.session.create",

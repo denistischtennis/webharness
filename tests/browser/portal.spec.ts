@@ -333,6 +333,57 @@ test("file viewer switches modes, scrolls source, and resizes", async ({
   }
 });
 
+test("uploads a file into the workspace", async ({ page }) => {
+  const runtime = await createPortalRuntime();
+  try {
+    await page.goto(runtime.url);
+    await redeem(page, runtime.invitation);
+    await page.getByLabel("Workspace name").fill("Upload project");
+    await page.getByRole("button", { name: "New workspace" }).click();
+    await page.getByRole("button", { name: "Show file panel" }).click();
+    await page
+      .locator("#workspace-file-panel .file-upload-input")
+      .setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("uploaded via e2e\n"),
+      });
+    await expect(
+      page.getByRole("button", { name: "notes.txt", exact: true }),
+    ).toBeVisible();
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("uploads a file via the explorer context menu", async ({ page }) => {
+  const runtime = await createPortalRuntime();
+  try {
+    await page.goto(runtime.url);
+    await redeem(page, runtime.invitation);
+    await page.getByLabel("Workspace name").fill("Context upload");
+    await page.getByRole("button", { name: "New workspace" }).click();
+    await page.getByRole("button", { name: "Show file panel" }).click();
+    await page
+      .locator("#workspace-file-panel .file-tree-row.directory")
+      .first()
+      .click({ button: "right" });
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Upload files…" }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({
+      name: "context.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("context menu upload\n"),
+    });
+    await expect(
+      page.getByRole("button", { name: "context.txt", exact: true }),
+    ).toBeVisible();
+  } finally {
+    await runtime.close();
+  }
+});
+
 test("admin invites an owner who can reopen their own workspace on mobile", async ({
   page,
   browser,

@@ -461,6 +461,16 @@ export async function createPortalRuntime(options?: {
         }),
       );
     }
+    if (action === "upload") {
+      const content =
+        parsedBody && typeof parsedBody === "object" && "content" in parsedBody
+          ? String(parsedBody.content)
+          : "";
+      if (!requestedPath || !content) return res.writeHead(400).end();
+      fileEntries.add(requestedPath);
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ path: requestedPath }));
+    }
     if (action === "file") {
       if (fileDelayMs) {
         const { promise, resolve } = Promise.withResolvers<void>();

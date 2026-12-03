@@ -429,6 +429,28 @@ export const workspaceDownloadInput = workspaceFileInput.extend({
 });
 export type WorkspaceDownloadInput = z.infer<typeof workspaceDownloadInput>;
 export type WorkspaceFileInput = z.infer<typeof workspaceFileInput>;
+export const workspaceMkdirInput = z
+  .object({ path: workspacePathInput.refine((value) => value.length > 0) })
+  .strict();
+export const workspaceMkdirResponse = z
+  .object({ path: workspacePathInput })
+  .strict();
+export type WorkspaceMkdirInput = z.infer<typeof workspaceMkdirInput>;
+export type WorkspaceMkdirResponse = z.infer<typeof workspaceMkdirResponse>;
+/** Maximum raw size of one explorer upload; matches the 6 MiB Skill/Tool archive limit. */
+export const workspaceUploadMaxBytes = 6 * 1024 * 1024;
+export const workspaceUploadInput = z
+  .object({
+    path: workspacePathInput.refine((value) => value.length > 0),
+    content: z.base64().max(Math.ceil(workspaceUploadMaxBytes / 3) * 4),
+  })
+  .strict();
+export type WorkspaceUploadInput = z.infer<typeof workspaceUploadInput>;
+export const workspaceUploadResponse = z
+  .object({ path: workspacePathInput })
+  .strict();
+export type WorkspaceUploadResponse = z.infer<typeof workspaceUploadResponse>;
+
 export const fileTreeResponse = z.object({
   path: workspacePathInput,
   entries: z.array(

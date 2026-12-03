@@ -10,6 +10,10 @@ import {
 import {
   fileContentResponse,
   workspaceDownloadInput,
+  workspaceMkdirInput,
+  workspaceMkdirResponse,
+  workspaceUploadInput,
+  workspaceUploadResponse,
 } from "../src/shared/session.ts";
 
 test("file previews use webharness limits and presentation metadata", () => {
@@ -56,4 +60,56 @@ test("file contracts reject traversal and describe bounded previews", () => {
       truncated: false,
     },
   );
+});
+
+test("workspace mkdir contracts reject empty, absolute, and traversal paths", () => {
+  assert.equal(workspaceMkdirInput.safeParse({ path: "" }).success, false);
+  assert.equal(workspaceMkdirInput.safeParse({ path: "/abs" }).success, false);
+  assert.equal(workspaceMkdirInput.safeParse({ path: "../x" }).success, false);
+  assert.equal(
+    workspaceMkdirInput.safeParse({ path: "projects/alpha" }).success,
+    true,
+  );
+  assert.deepEqual(workspaceMkdirResponse.parse({ path: "projects/alpha" }), {
+    path: "projects/alpha",
+  });
+});
+
+test("workspace upload contracts require a relative path and bounded base64", () => {
+  assert.equal(
+    workspaceUploadInput.safeParse({ path: "", content: "aGk=" }).success,
+    false,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "../secret",
+      content: "aGk=",
+    }).success,
+    false,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "/abs.txt",
+      content: "aGk=",
+    }).success,
+    false,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/a.md",
+      content: "!!!",
+    }).success,
+    false,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/a.md",
+      content: "aGk=",
+      mime: "text/markdown",
+    }).success,
+    false,
+  );
+  assert.deepEqual(workspaceUploadResponse.parse({ path: "docs/a.md" }), {
+    path: "docs/a.md",
+  });
 });

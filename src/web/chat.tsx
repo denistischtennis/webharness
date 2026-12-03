@@ -1413,7 +1413,7 @@ export interface ConversationProps {
   /** Allows a stopped account workspace to accept a prompt that starts it. */
   startOnSend?: boolean;
   /** Account workspace sessions rendered as open-session tabs. */
-  sessionTabs?: readonly { id: string; name: string }[];
+  sessionTabs?: readonly { id: string; name: string; folder?: string }[];
   activeSessionId?: string;
   onSelectSession?: (id: string) => void;
   /** Creates a native empty session and seeds its browser draft from one message. */
@@ -2161,6 +2161,7 @@ export function Conversation({
             <button
               type="button"
               key={session.id}
+              title={session.folder || undefined}
               aria-current={session.id === activeSessionId ? "page" : undefined}
               onClick={() => onSelectSession?.(session.id)}
             >

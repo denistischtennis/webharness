@@ -54,6 +54,8 @@ import {
   workspaceDownloadInput,
   workspaceFileInput,
   workspaceFileSearchInput,
+  workspaceMkdirInput,
+  workspaceUploadInput,
 } from "../shared/session.ts";
 import {
   deleteSessionInput,
@@ -147,6 +149,8 @@ const workspaceWrites = {
   "git-status": emptyBody,
   "git-diff": gitDiffInput,
   "search-files": workspaceFileSearchInput,
+  mkdir: workspaceMkdirInput,
+  upload: workspaceUploadInput,
 };
 type LiveRequest = { actor: Actor; response: ServerResponse };
 
@@ -1153,17 +1157,45 @@ export async function registerPortal(
     const input = createWorkspaceSessionInput.safeParse(request.body);
     if (!params.success || !input.success)
       return responseError(reply, 400, "Invalid workspace session request.");
-    if (
-      input.data.sourceSessionId &&
-      !accounts.activeSession(actor, params.data.id, input.data.sourceSessionId)
-    )
-      return responseError(reply, 404, "Fork source session not found.");
+    let source: PublicWorkspace["sessions"][number] | undefined;
+    if (input.data.sourceSessionId !== undefined) {
+      source = accounts.activeSession(
+        actor,
+        params.data.id,
+        input.data.sourceSessionId,
+      );
+      if (!source)
+        return responseError(reply, 404, "Fork source session not found.");
+    }
+    const folder = input.data.folder ?? source?.folder ?? "";
     const session = accounts.createWorkspaceSession(
       actor,
       params.data.id,
       input.data.name,
+      folder,
     );
     if (!session) return responseError(reply, 404, "Workspace not found.");
+    if (folder) {
+      if (!(await requireRegisteredWorkspace(actor, params.data.id, reply))) {
+        accounts.deleteWorkspaceSession(actor, params.data.id, session.id);
+        return reply;
+      }
+      const created = await runtimeCall(
+        socket,
+        "POST",
+        `/api/workspaces/${params.data.id}/sessions/${session.id}/create`,
+        { folder },
+      );
+      if (created.status >= 400) {
+        accounts.deleteWorkspaceSession(actor, params.data.id, session.id);
+        const payload = created.payload as { error?: unknown } | null;
+        const message =
+          typeof payload?.error === "string"
+            ? payload.error
+            : "Workspace runtime unavailable.";
+        return responseError(reply, created.status, message);
+      }
+    }
     return reply.code(201).send(publicWorkspaceSession.parse(session));
   });
   app.get("/api/workspaces/:id/usage", async (request, reply) => {
@@ -2171,7 +2203,15 @@ export async function registerPortal(
   }
   for (const [action, schema] of Object.entries(workspaceWrites).filter(
     ([action]) =>
-      !["tree", "file", "download", "git-status", "git-diff"].includes(action),
+      ![
+        "tree",
+        "file",
+        "download",
+        "git-status",
+        "git-diff",
+        "mkdir",
+        "upload",
+      ].includes(action),
   )) {
     app.post(
       `/api/workspaces/:id/sessions/:sessionId/${action}`,
@@ -2240,7 +2280,15 @@ export async function registerPortal(
   }
   for (const [action, schema] of Object.entries(workspaceWrites).filter(
     ([action]) =>
-      ["tree", "file", "download", "git-status", "git-diff"].includes(action),
+      [
+        "tree",
+        "file",
+        "download",
+        "git-status",
+        "git-diff",
+        "mkdir",
+        "upload",
+      ].includes(action),
   )) {
     app.post(`/api/workspaces/:id/${action}`, async (request, reply) => {
       const actor = authenticate(request, reply);

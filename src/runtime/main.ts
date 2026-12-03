@@ -223,6 +223,7 @@ const chatRoutes: readonly [method: "GET" | "POST", route: ChatRoute][] = [
   ["POST", "reconnect"],
   ["POST", "config"],
   ["POST", "delete"],
+  ["POST", "create"],
   ["POST", "history"],
   ["POST", "search-files"],
 ];
@@ -244,6 +245,8 @@ const workspaceRoutes: readonly [method: "GET" | "POST", route: ChatRoute][] = [
   ["POST", "extensions-rollback"],
   ["POST", "setting"],
   ["POST", "tree"],
+  ["POST", "mkdir"],
+  ["POST", "upload"],
   ["POST", "file"],
   ["POST", "download"],
   ["POST", "git-status"],

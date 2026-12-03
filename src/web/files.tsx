@@ -9,12 +9,14 @@ import {
   LoaderCircle,
   PanelRightClose,
   SquareTerminal,
+  Upload,
   WrapText,
   X,
 } from "lucide-react";
 import mammoth from "mammoth";
 import {
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -33,6 +35,8 @@ import {
   fileContentResponse,
   fileTreeResponse,
   type WorkspaceFileLocation,
+  workspaceUploadMaxBytes,
+  workspaceUploadResponse,
 } from "../shared/session.ts";
 import { GitChanges } from "./changes.tsx";
 import { WorkspaceTerminal } from "./terminal.tsx";
@@ -93,6 +97,19 @@ async function fetchFileBlob(
   return response.blob();
 }
 
+function fileToBase64(file: File): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  const reader = new FileReader();
+  reader.onerror = () =>
+    reject(new Error(`Reading ${file.name || "file"} failed.`));
+  reader.onload = () => {
+    const dataUrl = String(reader.result ?? "");
+    resolve(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  };
+  reader.readAsDataURL(file);
+  return promise;
+}
+
 function resolveMarkdownPath(current: string, href: string): string | null {
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) return null;
   const directory = current.split("/").slice(0, -1);
@@ -118,6 +135,8 @@ function TreeDirectory({
   selected,
   refreshKey,
   onOpen,
+  onUpload,
+  onShowMenu,
 }: {
   base: string;
   path: string;
@@ -126,6 +145,8 @@ function TreeDirectory({
   selected: string | null;
   refreshKey: number;
   onOpen: (path: string) => void;
+  onUpload: (directory: string) => void;
+  onShowMenu: (event: ReactMouseEvent, directory: string) => void;
 }) {
   const [open, setOpen] = useState(path === "");
   const [listing, setListing] = useState<FileTreeResponse | null>(null);
@@ -158,20 +179,32 @@ function TreeDirectory({
 
   return (
     <div className="file-tree-directory">
-      <button
-        type="button"
-        className="file-tree-row directory"
-        style={{ paddingLeft: 8 + depth * 14 }}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <ChevronRight
-          size={11}
-          className={open ? "file-chevron is-open" : "file-chevron"}
-        />
-        {open ? <FolderOpen size={14} /> : <Folder size={14} />}
-        <span>{label}</span>
-      </button>
+      <div className="file-tree-item">
+        <button
+          type="button"
+          className="file-tree-row directory"
+          style={{ paddingLeft: 8 + depth * 14 }}
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          onContextMenu={(event) => onShowMenu(event, path)}
+        >
+          <ChevronRight
+            size={11}
+            className={open ? "file-chevron is-open" : "file-chevron"}
+          />
+          {open ? <FolderOpen size={14} /> : <Folder size={14} />}
+          <span>{label}</span>
+        </button>
+        <button
+          type="button"
+          className="file-row-action"
+          aria-label={`Upload files to ${label}`}
+          title={`Upload to ${label}`}
+          onClick={() => onUpload(path)}
+        >
+          <Upload size={12} />
+        </button>
+      </div>
       {open && error && <p className="file-tree-error">{error}</p>}
       {open && listing && (
         <div>
@@ -186,6 +219,8 @@ function TreeDirectory({
                 selected={selected}
                 refreshKey={refreshKey}
                 onOpen={onOpen}
+                onUpload={onUpload}
+                onShowMenu={onShowMenu}
               />
             ) : (
               <FileRow
@@ -195,6 +230,7 @@ function TreeDirectory({
                 depth={depth + 1}
                 active={selected === entry.path}
                 onOpen={onOpen}
+                onShowMenu={onShowMenu}
               />
             ),
           )}
@@ -218,15 +254,21 @@ function FileRow({
   depth,
   active,
   onOpen,
+  onShowMenu,
 }: {
   base: string;
   entry: FileNode;
   depth: number;
   active: boolean;
   onOpen: (path: string) => void;
+  onShowMenu: (event: ReactMouseEvent, directory: string) => void;
 }) {
+  const directory = entry.path.replace(/\/[^/]*$/, "");
   return (
-    <div className={active ? "file-tree-item active" : "file-tree-item"}>
+    <div
+      className={active ? "file-tree-item active" : "file-tree-item"}
+      onContextMenu={(event) => onShowMenu(event, directory)}
+    >
       <button
         type="button"
         className="file-tree-row"
@@ -512,6 +554,14 @@ export function WorkspaceFiles({
   const [pendingFile, setPendingFile] = useState<PendingFile | null>(null);
   const [activeReveal, setActiveReveal] =
     useState<WorkspaceFileLocation | null>(null);
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const uploadDirectory = useRef("");
+  const [uploading, setUploading] = useState(false);
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    directory: string;
+  } | null>(null);
   const panelStyle = {
     "--file-panel-width": `${readFilePanelWidth()}px`,
   } as CSSProperties;
@@ -609,6 +659,64 @@ export function WorkspaceFiles({
       );
     }
   }, [readFile]);
+  const uploadFiles = useCallback(
+    async (directory: string, files: File[]) => {
+      setUploading(true);
+      setError(null);
+      try {
+        for (const file of files) {
+          if (file.size > workspaceUploadMaxBytes)
+            throw new Error(
+              `${file.name || "file"} exceeds the 6 MiB upload limit.`,
+            );
+          const path = directory ? `${directory}/${file.name}` : file.name;
+          await postJson(
+            base,
+            "upload",
+            { path, content: await fileToBase64(file) },
+            (value) => workspaceUploadResponse.parse(value),
+          );
+        }
+      } catch (failure) {
+        setError(
+          failure instanceof Error ? failure.message : "File upload failed.",
+        );
+      } finally {
+        setUploading(false);
+        refresh();
+      }
+    },
+    [base, refresh],
+  );
+  const promptUpload = useCallback(
+    (directory: string) => {
+      if (uploading) return;
+      uploadDirectory.current = directory;
+      uploadInput.current?.click();
+    },
+    [uploading],
+  );
+  const showMenu = useCallback(
+    (event: ReactMouseEvent, directory: string) => {
+      if (uploading) return;
+      event.preventDefault();
+      setMenu({ x: event.clientX, y: event.clientY, directory });
+    },
+    [uploading],
+  );
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
   const closeTab = useCallback((path: string) => {
     setTabs((current) => {
       const index = current.findIndex((tab) => tab.path === path);
@@ -727,6 +835,26 @@ export function WorkspaceFiles({
             </div>
           ))}
         </div>
+        <input
+          ref={uploadInput}
+          type="file"
+          multiple
+          className="file-upload-input"
+          onChange={(event) => {
+            const files = [...(event.currentTarget.files ?? [])];
+            event.currentTarget.value = "";
+            if (files.length) void uploadFiles(uploadDirectory.current, files);
+          }}
+        />
+        <button
+          type="button"
+          className="file-viewer-icon-button"
+          aria-label="Upload files to workspace root"
+          disabled={uploading}
+          onClick={() => promptUpload("")}
+        >
+          {uploading ? <LoaderCircle size={15} /> : <Upload size={15} />}
+        </button>
         <span className="file-sync-status" role="status">
           Live
         </span>
@@ -739,6 +867,30 @@ export function WorkspaceFiles({
           <PanelRightClose size={15} />
         </button>
       </header>
+      {menu && (
+        <div
+          className="file-context-menu"
+          role="menu"
+          aria-label="Folder actions"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 188),
+            top: Math.min(menu.y, window.innerHeight - 52),
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menu.directory;
+              setMenu(null);
+              promptUpload(target);
+            }}
+          >
+            <Upload size={12} />
+            <span>Upload files…</span>
+          </button>
+        </div>
+      )}
       <section
         className="workspace-files"
         aria-label="Workspace files"
@@ -758,6 +910,8 @@ export function WorkspaceFiles({
             selected={activeTab === "explorer" ? null : activeTab}
             refreshKey={refreshKey}
             onOpen={(path) => void openFile(path)}
+            onUpload={promptUpload}
+            onShowMenu={showMenu}
           />
         </div>
       </section>

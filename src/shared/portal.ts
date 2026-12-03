@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { harnessDescriptor, harnessId, modelApiFormat } from "./harness.ts";
-import { subagentItem, taskItem } from "./session.ts";
+import { subagentItem, taskItem, workspacePathInput } from "./session.ts";
 
 export const accountId = z.uuid();
 export const workspaceId = z.uuid();
@@ -269,6 +269,7 @@ export const publicWorkspaceSession = z.object({
   id: workspaceSessionId,
   name: sessionName,
   archivedAt: z.string().nullable(),
+  folder: workspacePathInput.default(""),
 });
 export const workspaceProvisioningPhase = z.enum([
   "database",
@@ -379,6 +380,7 @@ export const createWorkspaceSessionInput = z
     draft: z.string().max(48_000).optional(),
     sourceSessionId: workspaceSessionId.optional(),
     sourceMessageId: z.string().max(256).optional(),
+    folder: workspacePathInput.optional(),
   })
   .strict()
   .refine(

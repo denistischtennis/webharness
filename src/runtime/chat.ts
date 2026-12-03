@@ -19,10 +19,13 @@ import {
   workspaceDownloadInput,
   workspaceFileInput,
   workspaceFileSearchInput,
+  workspaceMkdirInput,
+  workspaceUploadInput,
 } from "../shared/session.ts";
 import {
   deleteSessionInput,
   nativeHistoryInput,
+  sessionCreateInput,
 } from "../shared/session-lifecycle.ts";
 import { harnessSettingInput } from "../shared/settings.ts";
 import {
@@ -58,8 +61,11 @@ const postSchemas = {
   "extensions-rollback": z.object({}).strict(),
   config: sessionConfigInput,
   delete: deleteSessionInput,
+  create: sessionCreateInput,
   history: nativeHistoryInput,
   tree: workspaceFileInput,
+  mkdir: workspaceMkdirInput,
+  upload: workspaceUploadInput,
   file: workspaceFileInput,
   "search-files": workspaceFileSearchInput,
   download: workspaceDownloadInput,
@@ -145,6 +151,9 @@ export async function handleChat(
     route === "extensions-upgrade-preview" ||
     route === "extensions-rollback" ||
     route === "tree" ||
+    route === "mkdir" ||
+    route === "upload" ||
+    route === "create" ||
     route === "search-files" ||
     route === "download" ||
     route === "git-status" ||

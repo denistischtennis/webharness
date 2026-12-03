@@ -4,6 +4,7 @@ import {
   Plus,
   Power,
   RefreshCw,
+  Settings,
   Trash2,
   X,
 } from "lucide-react";
@@ -148,6 +149,11 @@ export function WorkspacesPage({
   const [imageWorkspace, setImageWorkspace] = useState<PublicWorkspace | null>(
     null,
   );
+  const [settingsId, setSettingsId] = useState<string | null>(null);
+  const settingsWorkspace =
+    settingsId === null
+      ? null
+      : (workspaces.find(({ id }) => id === settingsId) ?? null);
   const provisioningWorkspace =
     creating ??
     workspaces.find(

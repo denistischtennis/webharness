@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,4 +185,153 @@ test("runner keeps independent persisted sessions active in one workspace", asyn
   );
   assert.equal(remaining.length, 1);
   assert.ok(remaining[0]?.endsWith(`${first}.session`));
+});
+
+test("runner registers session folders and creates workspace directories", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-runner-folders-"));
+  const state = join(root, "state");
+  const socket = join(state, "runner.sock");
+  await mkdir(join(root, "sub"));
+  await mkdir(join(root, "other"));
+  const runner = spawn(process.execPath, ["src/runner/main.ts"], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      WH_STATE_DIR: state,
+      WH_WORKSPACE: root,
+      WH_OMP_BIN: agent,
+      WH_FIXTURE_TOOL_DELAY_MS: "2000",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(async () => {
+    if (runner.exitCode === null && runner.signalCode === null) {
+      const exited = once(runner, "exit");
+      runner.kill();
+      await exited;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  let output = "";
+  const ready = Promise.withResolvers<void>();
+  runner.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    output += chunk;
+    if (output.includes("private socket.")) ready.resolve();
+  });
+  runner.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    output += chunk;
+  });
+  runner.once("exit", (code) =>
+    ready.reject(new Error(`runner exited ${code}: ${output}`)),
+  );
+  await ready.promise;
+
+  const scoped = randomUUID();
+  const created = await call(socket, `/api/sessions/${scoped}/create`, {
+    folder: "sub",
+  });
+  assert.equal(created.status, 201, created.body);
+  assert.deepEqual(JSON.parse(created.body), { folder: "sub" });
+  const live = await call(socket, `/api/sessions/${scoped}/session`);
+  assert.equal(live.status, 200, live.body);
+  assert.equal(sessionSnapshot.parse(JSON.parse(live.body)).workspace, "sub");
+  const missing = await call(socket, `/api/sessions/${scoped}/create`, {
+    folder: "missing",
+  });
+  assert.equal(missing.status, 403, missing.body);
+  const repeat = await call(socket, `/api/sessions/${scoped}/create`, {
+    folder: "sub",
+  });
+  assert.equal(repeat.status, 201, repeat.body);
+  const conflict = await call(socket, `/api/sessions/${scoped}/create`, {
+    folder: "other",
+  });
+  assert.equal(conflict.status, 409, conflict.body);
+  const nested = await call(socket, "/api/mkdir", { path: "sub/nested" });
+  assert.equal(nested.status, 201, nested.body);
+  assert.deepEqual(JSON.parse(nested.body), { path: "sub/nested" });
+  const empty = await call(socket, "/api/mkdir", { path: "" });
+  assert.equal(empty.status, 400, empty.body);
+});
+
+test("runner uploads workspace files, overwriting regular files only", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-runner-upload-"));
+  const state = join(root, "state");
+  const socket = join(state, "runner.sock");
+  await mkdir(join(root, "sub"));
+  await writeFile(join(root, "notes.txt"), "original\n");
+  await symlink(join(root, "notes.txt"), join(root, "link.txt"));
+  const runner = spawn(process.execPath, ["src/runner/main.ts"], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      WH_STATE_DIR: state,
+      WH_WORKSPACE: root,
+      WH_OMP_BIN: agent,
+      WH_FIXTURE_TOOL_DELAY_MS: "2000",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(async () => {
+    if (runner.exitCode === null && runner.signalCode === null) {
+      const exited = once(runner, "exit");
+      runner.kill();
+      await exited;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  let output = "";
+  const ready = Promise.withResolvers<void>();
+  runner.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    output += chunk;
+    if (output.includes("private socket.")) ready.resolve();
+  });
+  runner.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    output += chunk;
+  });
+  runner.once("exit", (code) =>
+    ready.reject(new Error(`runner exited ${code}: ${output}`)),
+  );
+  await ready.promise;
+
+  const uploaded = await call(socket, "/api/upload", {
+    path: "notes.txt",
+    content: Buffer.from("first\n").toString("base64"),
+  });
+  assert.equal(uploaded.status, 200, uploaded.body);
+  assert.deepEqual(JSON.parse(uploaded.body), { path: "notes.txt" });
+  assert.equal(await readFile(join(root, "notes.txt"), "utf8"), "first\n");
+  const replaced = await call(socket, "/api/upload", {
+    path: "notes.txt",
+    content: Buffer.from("second\n").toString("base64"),
+  });
+  assert.equal(replaced.status, 200, replaced.body);
+  assert.equal(await readFile(join(root, "notes.txt"), "utf8"), "second\n");
+  const nested = await call(socket, "/api/upload", {
+    path: "sub/note.txt",
+    content: Buffer.from("nested\n").toString("base64"),
+  });
+  assert.equal(nested.status, 200, nested.body);
+  const missingParent = await call(socket, "/api/upload", {
+    path: "missing/note.txt",
+    content: Buffer.from("orphan\n").toString("base64"),
+  });
+  assert.equal(missingParent.status, 403, missingParent.body);
+  const escaped = await call(socket, "/api/upload", {
+    path: "../escape.txt",
+    content: Buffer.from("escape\n").toString("base64"),
+  });
+  assert.equal(escaped.status, 400, escaped.body);
+  const ontoFolder = await call(socket, "/api/upload", {
+    path: "sub",
+    content: Buffer.from("folder\n").toString("base64"),
+  });
+  assert.equal(ontoFolder.status, 409, ontoFolder.body);
+  assert.match(ontoFolder.body, /A folder exists at that path\./);
+  const ontoSymlink = await call(socket, "/api/upload", {
+    path: "link.txt",
+    content: Buffer.from("through\n").toString("base64"),
+  });
+  assert.equal(ontoSymlink.status, 409, ontoSymlink.body);
+  assert.match(ontoSymlink.body, /A symlink already exists at that path\./);
 });

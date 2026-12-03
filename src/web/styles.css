@@ -2492,6 +2492,283 @@ select:focus-visible {
   color: var(--muted);
   font-size: 12px;
 }
+.new-session-dialog {
+  display: grid;
+  gap: 14px;
+  width: min(560px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    0 8px 32px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(235, 225, 210, 0.07);
+}
+.new-session-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 0;
+}
+.new-session-dialog > header > div {
+  min-width: 0;
+}
+.new-session-dialog h2 {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 18px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.new-session-dialog header span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.new-session-dialog form {
+  display: grid;
+  gap: 8px;
+  padding: 0 6px 6px;
+}
+.new-session-dialog form > label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.new-session-dialog input {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  transition:
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.new-session-dialog input:hover {
+  border-color: color-mix(in srgb, var(--border) 62%, var(--accent));
+}
+.new-session-dialog input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.new-session-dialog button[type="submit"] {
+  min-height: 40px;
+  border-radius: 8px;
+}
+.new-session-dialog .icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  transition:
+    background 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.new-session-dialog .icon-button:hover {
+  background: var(--raised);
+}
+.new-session-dialog .folder-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.new-session-dialog .folder-manager {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.new-session-dialog .manager-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 8px 8px 0 0;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.new-session-dialog .manager-up {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex: none;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  transition: background 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.new-session-dialog .manager-up:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.new-session-dialog .manager-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.new-session-dialog .manager-path > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--muted);
+}
+.new-session-dialog .manager-path.is-active > span {
+  color: var(--text);
+  font-weight: 600;
+}
+.new-session-dialog .manager-path svg:first-child {
+  flex: none;
+  color: var(--muted);
+}
+.new-session-dialog .manager-path .row-check {
+  flex: none;
+  color: var(--accent);
+}
+.new-session-dialog .manager-list {
+  max-height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.new-session-dialog .manager-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.new-session-dialog .manager-list button:hover {
+  background: var(--raised);
+}
+.new-session-dialog .manager-list button.is-selected {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-weight: 600;
+}
+.new-session-dialog .manager-list .row-icon {
+  flex: none;
+  color: var(--muted);
+}
+.new-session-dialog .manager-list .item-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.new-session-dialog .manager-list .row-check {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+}
+.new-session-dialog .manager-list .folder-empty {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.new-session-dialog .manager-create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+.new-session-dialog .manager-create label {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.new-session-dialog .manager-create input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.new-session-dialog .manager-create button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  transition:
+    background 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.new-session-dialog .manager-create button:hover {
+  background: var(--border);
+}
+.new-session-dialog .notice.error {
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-session-dialog input,
+  .new-session-dialog .manager-list button,
+  .new-session-dialog .manager-create button,
+  .new-session-dialog .manager-up {
+    transition: none;
+  }
+}
+.session-folder {
+  font-size: 11px;
+  opacity: 0.6;
+}
 .workspace-image-editor > header,
 .workspace-image-actions,
 .workspace-image-history > div {
@@ -2558,6 +2835,10 @@ select:focus-visible {
   .workspace-image-editor {
     max-height: calc(100vh - 16px);
     padding: 14px;
+  }
+  .new-session-dialog {
+    align-self: center;
+    padding: 10px;
   }
   .workspace-settings-dialog {
     max-height: calc(100vh - 16px);

@@ -203,6 +203,38 @@ button.file-tab > span {
   padding: 4px 7px 12px;
   overflow: auto;
 }
+
+.file-upload-input {
+  display: none;
+}
+
+.file-context-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+.file-context-menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.file-context-menu button:hover {
+  background: var(--bg-hover);
+}
 .file-tree-row {
   min-height: 24px;
   padding-block: 2px;

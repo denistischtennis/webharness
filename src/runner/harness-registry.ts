@@ -34,7 +34,7 @@ export interface RunnerHarnessContext {
 export interface PreparedHarness {
   readonly id: HarnessId;
   readonly version: string;
-  createSession(stateFile: string): HarnessSession;
+  createSession(stateFile: string, cwd?: string): HarnessSession;
   readSettings(): Promise<HarnessSettingsResponse>;
   writeSetting?(input: HarnessSettingInput): Promise<boolean>;
 }
@@ -102,9 +102,9 @@ const prepareOmp: PrepareHarness = async (context) => {
   return {
     id: "omp",
     version: sharedHarnessRegistry.omp.version,
-    createSession: (stateFile) =>
+    createSession: (stateFile, sessionCwd) =>
       new Session({
-        cwd: context.cwd,
+        cwd: sessionCwd ?? context.cwd,
         command,
         stateFile,
         mcpServers: context.mcpServers,
@@ -123,9 +123,9 @@ const prepareCodex: PrepareHarness = async (context) => {
   return {
     id: "codex",
     version: sharedHarnessRegistry.codex.version,
-    createSession: (stateFile) =>
+    createSession: (stateFile, sessionCwd) =>
       new CodexSession({
-        cwd: context.cwd,
+        cwd: sessionCwd ?? context.cwd,
         command: context.environment.WH_CODEX_BIN || "codex",
         stateFile,
         codexHome: prepared.home,
@@ -143,9 +143,9 @@ const prepareClaude: PrepareHarness = async (context) => {
   return {
     id: "claude",
     version: sharedHarnessRegistry.claude.version,
-    createSession: (stateFile) =>
+    createSession: (stateFile, sessionCwd) =>
       new ClaudeSession({
-        cwd: context.cwd,
+        cwd: sessionCwd ?? context.cwd,
         stateFile,
         configDir: prepared.configDir,
         executable: context.environment.WH_CLAUDE_BIN,

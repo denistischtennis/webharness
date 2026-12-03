@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { sessionName, workspaceSessionId } from "./portal.ts";
-import { sessionEntry } from "./session.ts";
+import { sessionEntry, workspacePathInput } from "./session.ts";
 
 export const renameSessionInput = z.object({ name: sessionName }).strict();
 export const sessionLifecycleInput = z.object({}).strict();
 export const deleteSessionInput = z
   .object({ native: z.boolean().default(true) })
+  .strict();
+
+export const sessionCreateInput = z
+  .object({ folder: workspacePathInput })
   .strict();
 
 export const sessionLifecycleResult = z
@@ -30,6 +34,7 @@ export const nativeHistoryResponse = z
 
 export type RenameSessionInput = z.infer<typeof renameSessionInput>;
 export type DeleteSessionInput = z.infer<typeof deleteSessionInput>;
+export type SessionCreateInput = z.infer<typeof sessionCreateInput>;
 export type NativeHistoryInput = z.infer<typeof nativeHistoryInput>;
 export type NativeHistoryResponse = z.infer<typeof nativeHistoryResponse>;
 

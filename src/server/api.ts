@@ -169,6 +169,7 @@ if (accountsMode) {
     "download",
     "git-status",
     "git-diff",
+    "upload",
   ] as const)
     app.post(`/api/${route}`, (request, reply) =>
       forward(socketPath, `/api/${route}`, request, reply),
