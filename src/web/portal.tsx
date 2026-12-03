@@ -107,6 +107,7 @@ import {
   InterfaceSettings,
   NativeSettingsGroups,
 } from "./settings-controls.tsx";
+import { VpnsPage } from "./vpns-page.tsx";
 import { WorkspacesPage } from "./workspaces-page.tsx";
 
 export interface PortalProps {
@@ -316,6 +317,7 @@ type View =
   | { kind: "activity" }
   | { kind: "usage" }
   | { kind: "tasks" }
+  | { kind: "vpn" }
   | { kind: "accounts" }
   | { kind: "audit" };
 
@@ -338,6 +340,7 @@ function readView(): View {
     page === "activity" ||
     page === "usage" ||
     page === "tasks" ||
+    page === "vpn" ||
     page === "accounts" ||
     page === "audit"
   )
@@ -1079,6 +1082,18 @@ function AccountHome({
               <button
                 type="button"
                 className="thread"
+                aria-current={view.kind === "vpn" ? "page" : undefined}
+                onClick={() => {
+                  setView({ kind: "vpn" });
+                  setNavigation(false);
+                }}
+              >
+                <ShieldCheck size={15} />
+                <span>VPN</span>
+              </button>
+              <button
+                type="button"
+                className="thread"
                 aria-current={view.kind === "activity" ? "page" : undefined}
                 onClick={() => {
                   setView({ kind: "activity" });
@@ -1223,6 +1238,13 @@ function AccountHome({
         )}
         {view.kind === "usage" && (
           <UsagePage workspaces={workspaces} menuButton={menuButton} />
+        )}
+        {view.kind === "vpn" && (
+          <VpnsPage
+            workspaces={workspaces}
+            menuButton={menuButton}
+            onRefresh={onRefresh}
+          />
         )}
         {view.kind === "tasks" && (
           <TasksPage

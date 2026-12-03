@@ -455,7 +455,7 @@ export function WorkspacesPage({
   );
 }
 
-function joinVpnAuth(user: string, password: string): string {
+export function joinVpnAuth(user: string, password: string): string {
   if (user === "" && password === "") return "";
   return `${user}\n${password}`;
 }
@@ -473,17 +473,9 @@ function WorkspaceSettingsDialog({
   const [autoStopBusy, setAutoStopBusy] = useState(false);
   const [ports, setPorts] = useState(workspace.ports.join(", "));
   const [portsBusy, setPortsBusy] = useState(false);
-  const [vpn, setVpn] = useState({
-    enabled: workspace.vpnEnabled,
-    config: workspace.vpnConfig,
-    auth: workspace.vpnAuth,
-  });
+  const [vpnEnabled, setVpnEnabled] = useState(workspace.vpnEnabled);
   const [vpnBusy, setVpnBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const vpnUnchanged =
-    vpn.enabled === workspace.vpnEnabled &&
-    vpn.config === workspace.vpnConfig &&
-    vpn.auth === workspace.vpnAuth;
 
   async function saveAutoStop(enabled: boolean): Promise<void> {
     if (autoStopBusy) return;
@@ -533,14 +525,19 @@ function WorkspaceSettingsDialog({
       setPortsBusy(false);
     }
   }
-  async function saveVpn(): Promise<void> {
-    if (vpnBusy || vpnUnchanged) return;
+  async function saveVpn(enabled: boolean): Promise<void> {
+    if (vpnBusy || workspace.vpnId === null) return;
+    setVpnEnabled(enabled);
     setVpnBusy(true);
     setNotice(null);
     try {
-      await request("POST", `/workspaces/${workspace.id}/vpn`, vpn);
+      await request("POST", `/workspaces/${workspace.id}/vpn`, {
+        vpnId: workspace.vpnId,
+        enabled,
+      });
       await onSaved();
     } catch (failure) {
+      setVpnEnabled(workspace.vpnEnabled);
       setNotice(
         failure instanceof Error
           ? failure.message
@@ -613,92 +610,22 @@ function WorkspaceSettingsDialog({
           aria-labelledby="settings-vpn-title"
         >
           <h3 id="settings-vpn-title">VPN</h3>
-          <label className="settings-toggle">
-            <input
-              type="checkbox"
-              aria-labelledby="settings-vpn-title"
-              checked={vpn.enabled}
-              disabled={vpnBusy}
-              onChange={(event) =>
-                setVpn({ ...vpn, enabled: event.currentTarget.checked })
-              }
-            />
-            Route this workspace through OpenVPN
-          </label>
-          {vpn.enabled && (
-            <>
-              <label className="settings-field">
-                <span>Client config (.ovpn)</span>
-                <input
-                  type="file"
-                  accept=".ovpn,.conf,application/x-openvpn-profile,text/plain"
-                  disabled={vpnBusy}
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = "";
-                    if (file === undefined) return;
-                    void file.text().then((text) => {
-                      if (text.trim() === "") return;
-                      setVpn({ ...vpn, config: text });
-                    });
-                  }}
-                />
-              </label>
-              <textarea
-                aria-label="OpenVPN config"
-                placeholder="OpenVPN client config (.ovpn)"
-                rows={6}
-                value={vpn.config}
+          {workspace.vpnId === null ? (
+            <small>
+              No VPN assigned. Add profiles and attach workspaces in the VPN
+              tab.
+            </small>
+          ) : (
+            <label className="settings-toggle">
+              <input
+                type="checkbox"
+                aria-labelledby="settings-vpn-title"
+                checked={vpnEnabled}
                 disabled={vpnBusy}
-                onChange={(event) =>
-                  setVpn({ ...vpn, config: event.currentTarget.value })
-                }
+                onChange={(event) => void saveVpn(event.currentTarget.checked)}
               />
-              <div className="settings-vpn-auth">
-                <label>
-                  <span>Username</span>
-                  <input
-                    type="text"
-                    value={vpn.auth.split("\n", 1)[0] ?? ""}
-                    disabled={vpnBusy}
-                    onChange={(event) =>
-                      setVpn({
-                        ...vpn,
-                        auth: joinVpnAuth(
-                          event.currentTarget.value,
-                          vpn.auth.split("\n").slice(1).join("\n"),
-                        ),
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  <span>Password</span>
-                  <input
-                    type="password"
-                    value={vpn.auth.split("\n").slice(1).join("\n")}
-                    disabled={vpnBusy}
-                    onChange={(event) =>
-                      setVpn({
-                        ...vpn,
-                        auth: joinVpnAuth(
-                          vpn.auth.split("\n", 1)[0] ?? "",
-                          event.currentTarget.value,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-              </div>
-              <button
-                type="button"
-                className="secondary"
-                disabled={vpnBusy || vpnUnchanged}
-                onClick={() => void saveVpn()}
-              >
-                {vpnBusy ? "Saving..." : "Save VPN"}
-              </button>
-            </>
+              Route through {workspace.vpnName} (kill switch)
+            </label>
           )}
         </section>
         {notice && <div className="notice">{notice}</div>}

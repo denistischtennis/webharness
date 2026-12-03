@@ -9,6 +9,7 @@ import {
   accountId,
   accountModelInput,
   activityReport,
+  createVpnInput,
   createWorkspaceInput,
   createWorkspaceSessionInput,
   customProviderInput,
@@ -24,6 +25,8 @@ import {
   usageDeleteInput,
   usageReport,
   usageReportInput,
+  vpnsResponse,
+  vpnWorkspaceInput,
   workspaceAutoStopInput,
   workspaceId,
   workspacePortsInput,
@@ -97,6 +100,7 @@ import { sendPwaManifest } from "./pwa.ts";
 const emptyBody = z.object({}).strict();
 const runtimeBusyResponse = z.object({ busy: z.boolean() }).strict();
 const workspaceParams = z.object({ id: workspaceId });
+const vpnParams = z.object({ id: z.uuid() });
 const workspaceSessionParams = z.object({
   id: workspaceId,
   sessionId: workspaceSessionId,
@@ -898,6 +902,120 @@ export async function registerPortal(
     );
     if (registration.status !== 204)
       return responseError(reply, 502, "Workspace VPN could not be applied.");
+    return reply.code(204).send();
+  });
+  app.get("/api/vpns", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    return reply.send(vpnsResponse.parse({ vpns: accounts.vpns(actor) }));
+  });
+  app.post("/api/vpns", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const input = createVpnInput.safeParse(request.body);
+    if (!input.success)
+      return responseError(reply, 400, "Invalid VPN profile.");
+    return reply.code(201).send(accounts.createVpn(actor, input.data));
+  });
+  app.post("/api/vpns/:id/update", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = vpnParams.safeParse(request.params);
+    const input = createVpnInput.safeParse(request.body);
+    if (!params.success || !input.success)
+      return responseError(reply, 400, "Invalid VPN profile.");
+    const attached = accounts.vpnWorkspaceIds(params.data.id);
+    if (!accounts.updateVpn(actor, params.data.id, input.data))
+      return responseError(reply, 404, "VPN profile not found.");
+    for (const workspaceId of attached) {
+      const workspace = accounts.runtimeWorkspace(actor, workspaceId);
+      if (workspace === undefined) continue;
+      const registration = await runtimeCall(
+        runtimeSocket,
+        "POST",
+        "/api/workspaces/register",
+        workspace,
+      );
+      if (registration.status !== 204)
+        return responseError(
+          reply,
+          502,
+          "The VPN profile could not be applied to a workspace.",
+        );
+    }
+    return reply.code(204).send();
+  });
+  app.post("/api/vpns/:id/remove", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = vpnParams.safeParse(request.params);
+    if (!params.success)
+      return responseError(reply, 400, "Invalid VPN profile.");
+    const result = accounts.deleteVpn(actor, params.data.id);
+    if (result === "missing")
+      return responseError(reply, 404, "VPN profile not found.");
+    if (result === "attached")
+      return responseError(
+        reply,
+        409,
+        "Detach this VPN from its workspaces first.",
+      );
+    return reply.code(204).send();
+  });
+  app.post("/api/vpns/:id/workspaces", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = vpnParams.safeParse(request.params);
+    const input = vpnWorkspaceInput.safeParse(request.body);
+    if (!params.success || !input.success)
+      return responseError(reply, 400, "Invalid VPN workspace.");
+    if (
+      !accounts.attachVpnWorkspace(
+        actor,
+        params.data.id,
+        input.data.workspaceId,
+      )
+    )
+      return responseError(reply, 404, "VPN or workspace not found.");
+    const workspace = accounts.runtimeWorkspace(actor, input.data.workspaceId);
+    if (workspace === undefined)
+      return responseError(reply, 404, "Workspace not found.");
+    const registration = await runtimeCall(
+      runtimeSocket,
+      "POST",
+      "/api/workspaces/register",
+      workspace,
+    );
+    if (registration.status !== 204)
+      return responseError(reply, 502, "The VPN could not be applied.");
+    return reply.code(204).send();
+  });
+  app.post("/api/vpns/:id/workspaces/remove", async (request, reply) => {
+    const actor = authenticate(request, reply);
+    if (!actor) return reply;
+    const params = vpnParams.safeParse(request.params);
+    const input = vpnWorkspaceInput.safeParse(request.body);
+    if (!params.success || !input.success)
+      return responseError(reply, 400, "Invalid VPN workspace.");
+    if (
+      !accounts.detachVpnWorkspace(
+        actor,
+        params.data.id,
+        input.data.workspaceId,
+      )
+    )
+      return responseError(reply, 404, "VPN or workspace not found.");
+    const workspace = accounts.runtimeWorkspace(actor, input.data.workspaceId);
+    if (workspace === undefined)
+      return responseError(reply, 404, "Workspace not found.");
+    const registration = await runtimeCall(
+      runtimeSocket,
+      "POST",
+      "/api/workspaces/register",
+      workspace,
+    );
+    if (registration.status !== 204)
+      return responseError(reply, 502, "The VPN could not be removed.");
     return reply.code(204).send();
   });
   app.post("/api/workspaces/:id/ports", async (request, reply) => {

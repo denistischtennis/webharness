@@ -10,8 +10,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { stateDir } from "../shared/config.ts";
 import {
+  type CreateVpnInput,
   type HarnessId,
   type PublicAccount,
+  type PublicVpn,
   type PublicWorkspace,
   workspaceProvisioningPhase,
   workspaceProvisioningState,
@@ -24,6 +26,8 @@ const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const fakeSalt = randomBytes(16).toString("hex");
+const vpnGateway = (config: string): string =>
+  config.match(/^\s*remote\s+(\S+)/m)?.[1] ?? "";
 const legacyUsername = (identity: string, used: Set<string>): string => {
   const stem =
     identity
@@ -207,6 +211,8 @@ export class Accounts {
       db.exec("ALTER TABLE workspaces ADD COLUMN vpn_config TEXT");
     if (shape && !workspaceColumns.some(({ name }) => name === "vpn_auth"))
       db.exec("ALTER TABLE workspaces ADD COLUMN vpn_auth TEXT");
+    if (shape && !workspaceColumns.some(({ name }) => name === "vpn_id"))
+      db.exec("ALTER TABLE workspaces ADD COLUMN vpn_id TEXT");
     if (
       shape &&
       !workspaceColumns.some(({ name }) => name === "provisioning_state")
@@ -249,6 +255,7 @@ export class Accounts {
         auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1)),
         ports TEXT,
         vpn_enabled INTEGER NOT NULL DEFAULT 0, vpn_config TEXT, vpn_auth TEXT,
+        vpn_id TEXT,
         dockerfile TEXT, build_context BLOB, build_context_name TEXT, active_build_id TEXT,
         provisioning_state TEXT NOT NULL DEFAULT 'ready',
         provisioning_phase TEXT NOT NULL DEFAULT 'ready', provisioning_error TEXT
@@ -268,6 +275,11 @@ export class Accounts {
         harness TEXT NOT NULL, settings TEXT NOT NULL,
         PRIMARY KEY (account_id, harness)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS vpns (
+        id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, config TEXT NOT NULL, auth TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      ) STRICT;
       CREATE INDEX IF NOT EXISTS workspace_sessions_by_workspace ON workspace_sessions(workspace_id, archived_at, created_at, id);
       INSERT INTO workspace_sessions (id, workspace_id, name, created_at, archived_at)
         SELECT id, id, 'Session 1', 0, NULL FROM workspaces
@@ -285,6 +297,49 @@ export class Accounts {
         target TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('success', 'denied', 'failed'))
       ) STRICT;
     `);
+    this.#migrateLegacyVpn(db);
+  }
+
+  #migrateLegacyVpn(db: DatabaseSync): void {
+    const legacy = db
+      .prepare(`
+        SELECT owner_id AS ownerId, name, vpn_config AS config, COALESCE(vpn_auth, '') AS auth
+        FROM workspaces
+        WHERE vpn_id IS NULL AND vpn_config IS NOT NULL AND vpn_config <> ''
+        ORDER BY owner_id, name
+      `)
+      .all() as {
+      ownerId: string;
+      name: string;
+      config: string;
+      auth: string;
+    }[];
+    if (!legacy.length) return;
+    const ids = new Map<string, string>();
+    const insert = db.prepare(
+      "INSERT INTO vpns (id, account_id, name, config, auth, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    const link = db.prepare(
+      "UPDATE workspaces SET vpn_id = ? WHERE owner_id = ? AND vpn_config = ? AND COALESCE(vpn_auth, '') = ?",
+    );
+    for (const row of legacy) {
+      const key = `${row.ownerId}\u0000${row.config}\u0000${row.auth}`;
+      let id = ids.get(key);
+      if (id === undefined) {
+        id = randomUUID();
+        const host = vpnGateway(row.config);
+        insert.run(
+          id,
+          row.ownerId,
+          host === "" ? `${row.name} VPN` : host,
+          row.config,
+          row.auth,
+          Date.now(),
+        );
+        ids.set(key, id);
+      }
+      link.run(id, row.ownerId, row.config, row.auth);
+    }
   }
 
   close() {
@@ -447,12 +502,13 @@ export class Accounts {
       .prepare(`
       SELECT workspaces.id, workspaces.name, accounts.username AS ownerUsername, workspaces.harness,
              workspaces.auto_stop AS autoStop, workspaces.ports AS portsJson,
-             workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
-             workspaces.vpn_auth AS vpnAuth,
+             workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_id AS vpnId,
+             vpns.name AS vpnName,
              workspaces.provisioning_state AS provisioningState,
              workspaces.provisioning_phase AS provisioningPhase,
              workspaces.provisioning_error AS provisioningError
       FROM workspaces JOIN accounts ON accounts.id = workspaces.owner_id
+      LEFT JOIN vpns ON vpns.id = workspaces.vpn_id
       WHERE ? = 'admin' OR owner_id = ? ORDER BY ownerUsername, workspaces.name, workspaces.id
     `)
       .all(actor.role, actor.id) as (Omit<
@@ -462,14 +518,14 @@ export class Accounts {
       | "provisioning"
       | "ports"
       | "vpnEnabled"
-      | "vpnConfig"
-      | "vpnAuth"
+      | "vpnId"
+      | "vpnName"
     > & {
       autoStop: number;
       portsJson: string | null;
       vpnEnabled: number;
-      vpnConfig: string | null;
-      vpnAuth: string | null;
+      vpnId: string | null;
+      vpnName: string | null;
       provisioningState: PublicWorkspace["provisioning"]["state"];
       provisioningPhase: PublicWorkspace["provisioning"]["phase"];
       provisioningError: string | null;
@@ -485,8 +541,8 @@ export class Accounts {
       autoStop: workspace.autoStop === 1,
       ports: this.#parsePorts(workspace.portsJson),
       vpnEnabled: workspace.vpnEnabled === 1,
-      vpnConfig: workspace.vpnConfig ?? "",
-      vpnAuth: workspace.vpnAuth ?? "",
+      vpnId: workspace.vpnId,
+      vpnName: workspace.vpnName ?? "",
       provisioning: workspaceProvisioningValue(
         workspaceProvisioningState.parse(workspace.provisioningState),
         workspaceProvisioningPhase.parse(workspace.provisioningPhase),
@@ -520,10 +576,11 @@ export class Accounts {
         .prepare(`
           SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
                  workspace_image_builds.image_id AS imageId, workspaces.ports AS portsJson,
-                 workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
-                 workspaces.vpn_auth AS vpnAuth
+                 workspaces.vpn_enabled AS vpnEnabled, vpns.config AS vpnConfig,
+                 vpns.auth AS vpnAuth
           FROM workspaces
           LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
+          LEFT JOIN vpns ON vpns.id = workspaces.vpn_id
           WHERE workspaces.owner_id = ? ORDER BY workspaces.id
         `)
         .all(accountId) as {
@@ -565,10 +622,11 @@ export class Accounts {
           SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
                  workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId,
                  workspaces.ports AS portsJson,
-                 workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
-                 workspaces.vpn_auth AS vpnAuth
+                 workspaces.vpn_enabled AS vpnEnabled, vpns.config AS vpnConfig,
+                 vpns.auth AS vpnAuth
           FROM workspaces
           LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
+          LEFT JOIN vpns ON vpns.id = workspaces.vpn_id
           WHERE workspaces.provisioning_state = 'ready'
           ORDER BY workspaces.id
         `)
@@ -610,10 +668,11 @@ export class Accounts {
         SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
                workspaces.owner_id AS accountId, workspace_image_builds.image_id AS imageId,
                workspaces.ports AS portsJson,
-               workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_config AS vpnConfig,
-               workspaces.vpn_auth AS vpnAuth
+               workspaces.vpn_enabled AS vpnEnabled, vpns.config AS vpnConfig,
+               vpns.auth AS vpnAuth
         FROM workspaces
         LEFT JOIN workspace_image_builds ON workspace_image_builds.id = workspaces.active_build_id
+        LEFT JOIN vpns ON vpns.id = workspaces.vpn_id
         WHERE workspaces.id = ? AND (? = 'admin' OR workspaces.owner_id = ?)
       `)
       .get(id, actor.role, actor.id) as
@@ -696,8 +755,8 @@ export class Accounts {
         autoStop: true,
         ports: [],
         vpnEnabled: false,
-        vpnConfig: "",
-        vpnAuth: "",
+        vpnId: null,
+        vpnName: "",
         provisioning: workspaceProvisioningValue("provisioning", "database"),
         sessions: [workspaceSession],
       };
@@ -782,22 +841,159 @@ export class Accounts {
   setWorkspaceVpn(
     actor: Actor,
     id: string,
-    input: { enabled: boolean; config: string; auth: string },
+    input: { vpnId: string | null; enabled: boolean },
+  ): boolean {
+    if (input.enabled && (input.vpnId === null || !this.vpnExists(input.vpnId)))
+      return false;
+    const result = this.#db
+      .prepare(
+        "UPDATE workspaces SET vpn_enabled = ?, vpn_id = ? WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+      )
+      .run(input.enabled ? 1 : 0, input.vpnId, id, actor.role, actor.id);
+    if (result.changes)
+      this.audit(actor.username, "workspace.vpn.configure", id, "success");
+    return result.changes > 0;
+  }
+  vpnExists(vpnId: string): boolean {
+    return (
+      this.#db.prepare("SELECT 1 FROM vpns WHERE id = ?").get(vpnId) !==
+      undefined
+    );
+  }
+  vpns(actor: Actor): PublicVpn[] {
+    const rows = this.#db
+      .prepare(`
+        SELECT id, name, config, auth
+        FROM vpns
+        WHERE ? = 'admin' OR account_id = ?
+           OR id IN (SELECT vpn_id FROM workspaces WHERE owner_id = ? AND vpn_id IS NOT NULL)
+        ORDER BY name COLLATE NOCASE, id
+      `)
+      .all(actor.role, actor.id, actor.id) as {
+      id: string;
+      name: string;
+      config: string;
+      auth: string;
+    }[];
+    const attached = this.#db
+      .prepare(`
+        SELECT workspaces.vpn_id AS vpnId, workspaces.id, workspaces.name,
+               workspaces.vpn_enabled AS enabled
+        FROM workspaces JOIN accounts ON accounts.id = workspaces.owner_id
+        WHERE (? = 'admin' OR workspaces.owner_id = ?) AND workspaces.vpn_id IS NOT NULL
+        ORDER BY workspaces.name, workspaces.id
+      `)
+      .all(actor.role, actor.id) as {
+      vpnId: string;
+      id: string;
+      name: string;
+      enabled: number;
+    }[];
+    return rows.map((vpn) => ({
+      id: vpn.id,
+      name: vpn.name,
+      gateway: vpnGateway(vpn.config),
+      username: vpn.auth.split("\n", 1)[0]?.trim() ?? "",
+      config: vpn.config,
+      auth: vpn.auth,
+      workspaces: attached
+        .filter((row) => row.vpnId === vpn.id)
+        .map((row) => ({
+          id: row.id,
+          name: row.name,
+          enabled: row.enabled === 1,
+        })),
+    }));
+  }
+  createVpn(actor: Actor, input: CreateVpnInput): PublicVpn {
+    const id = randomUUID();
+    this.#db
+      .prepare(
+        "INSERT INTO vpns (id, account_id, name, config, auth, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, actor.id, input.name, input.config, input.auth, Date.now());
+    this.audit(actor.username, "vpn.create", id, "success");
+    return {
+      id,
+      name: input.name,
+      gateway: vpnGateway(input.config),
+      username: input.auth.split("\n", 1)[0]?.trim() ?? "",
+      config: input.config,
+      auth: input.auth,
+      workspaces: [],
+    };
+  }
+  updateVpn(actor: Actor, id: string, input: CreateVpnInput): boolean {
+    const result = this.#db
+      .prepare(
+        "UPDATE vpns SET name = ?, config = ?, auth = ? WHERE id = ? AND (? = 'admin' OR account_id = ?)",
+      )
+      .run(input.name, input.config, input.auth, id, actor.role, actor.id);
+    if (result.changes) this.audit(actor.username, "vpn.update", id, "success");
+    return result.changes > 0;
+  }
+  vpnWorkspaceIds(vpnId: string): string[] {
+    return (
+      this.#db
+        .prepare("SELECT id FROM workspaces WHERE vpn_id = ? ORDER BY id")
+        .all(vpnId) as { id: string }[]
+    ).map((row) => row.id);
+  }
+  deleteVpn(actor: Actor, id: string): "deleted" | "attached" | "missing" {
+    return this.#transaction(() => {
+      const owned = this.#db
+        .prepare(
+          "SELECT id FROM vpns WHERE id = ? AND (? = 'admin' OR account_id = ?)",
+        )
+        .get(id, actor.role, actor.id);
+      if (owned === undefined) return "missing";
+      const attached = this.#db
+        .prepare("SELECT COUNT(*) AS count FROM workspaces WHERE vpn_id = ?")
+        .get(id) as { count: number };
+      if (attached.count > 0) return "attached";
+      this.#db.prepare("DELETE FROM vpns WHERE id = ?").run(id);
+      this.audit(actor.username, "vpn.delete", id, "success");
+      return "deleted";
+    });
+  }
+  attachVpnWorkspace(
+    actor: Actor,
+    vpnId: string,
+    workspaceId: string,
+  ): boolean {
+    return this.#transaction(() => {
+      const owned = this.#db
+        .prepare(
+          "SELECT id FROM vpns WHERE id = ? AND (? = 'admin' OR account_id = ?)",
+        )
+        .get(vpnId, actor.role, actor.id);
+      const workspace = this.#db
+        .prepare(
+          "SELECT id FROM workspaces WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+        )
+        .get(workspaceId, actor.role, actor.id);
+      if (owned === undefined || workspace === undefined) return false;
+      this.#db
+        .prepare(
+          "UPDATE workspaces SET vpn_id = ?, vpn_enabled = 1 WHERE id = ?",
+        )
+        .run(vpnId, workspaceId);
+      this.audit(actor.username, "vpn.attach", workspaceId, "success");
+      return true;
+    });
+  }
+  detachVpnWorkspace(
+    actor: Actor,
+    vpnId: string,
+    workspaceId: string,
   ): boolean {
     const result = this.#db
       .prepare(
-        "UPDATE workspaces SET vpn_enabled = ?, vpn_config = ?, vpn_auth = ? WHERE id = ? AND (? = 'admin' OR owner_id = ?)",
+        "UPDATE workspaces SET vpn_id = NULL, vpn_enabled = 0 WHERE id = ? AND vpn_id = ? AND (? = 'admin' OR owner_id = ?)",
       )
-      .run(
-        input.enabled ? 1 : 0,
-        input.config,
-        input.auth,
-        id,
-        actor.role,
-        actor.id,
-      );
+      .run(workspaceId, vpnId, actor.role, actor.id);
     if (result.changes)
-      this.audit(actor.username, "workspace.vpn.configure", id, "success");
+      this.audit(actor.username, "vpn.detach", workspaceId, "success");
     return result.changes > 0;
   }
   workspaceImageSource(actor: Actor, id: string) {

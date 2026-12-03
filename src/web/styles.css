@@ -2437,9 +2437,7 @@ select:focus-visible {
   min-height: 0;
   width: auto;
 }
-.workspace-settings-dialog input[type="text"],
-.workspace-settings-dialog input[type="password"],
-.workspace-settings-dialog textarea {
+.workspace-settings-dialog input[type="text"] {
   width: 100%;
   min-height: 40px;
   padding: 6px 12px;
@@ -2450,47 +2448,122 @@ select:focus-visible {
   font: inherit;
   font-size: 13px;
 }
-.workspace-settings-dialog textarea {
+.workspace-settings-dialog small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.vpn-card {
+  display: grid;
+  gap: 10px;
+}
+.vpn-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vpn-card-head .card-title {
+  font-size: 14px;
+  font-weight: 640;
+}
+.vpn-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+.vpn-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.vpn-members {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vpn-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.vpn-member input[type="checkbox"] {
+  min-height: 0;
+  width: auto;
+}
+.vpn-member button {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.vpn-attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vpn-attach select {
+  min-width: 14rem;
+}
+.vpn-form {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 45%, var(--panel));
+}
+.vpn-form-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vpn-form h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.vpn-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.vpn-form input:not([type="checkbox"]),
+.vpn-form textarea {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.vpn-form textarea {
   min-height: 120px;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
   resize: vertical;
 }
-.workspace-settings-dialog input[type="file"] {
-  width: auto;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-}
-.workspace-settings-dialog .settings-field {
-  display: grid;
+.vpn-form-actions {
+  display: flex;
   gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
 }
-.workspace-settings-dialog .settings-group > button {
-  justify-self: start;
-}
-.workspace-settings-dialog .settings-vpn-auth {
+.vpn-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
-}
-.workspace-settings-dialog .settings-vpn-auth label {
-  display: grid;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-.workspace-settings-dialog small {
-  color: var(--muted);
-  font-size: 12px;
 }
 .new-session-dialog {
   display: grid;
@@ -2844,7 +2917,7 @@ select:focus-visible {
     max-height: calc(100vh - 16px);
     padding: 14px;
   }
-  .workspace-settings-dialog .settings-vpn-auth {
+  .vpn-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .workspace-image-dockerfile textarea {

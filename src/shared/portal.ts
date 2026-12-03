@@ -4,6 +4,7 @@ import { subagentItem, taskItem, workspacePathInput } from "./session.ts";
 
 export const accountId = z.uuid();
 export const workspaceId = z.uuid();
+export const vpnId = z.uuid();
 export const workspaceSessionId = z.uuid();
 export type { HarnessId } from "./harness.ts";
 export const modelId = z.string().trim().min(1).max(200);
@@ -347,8 +348,8 @@ export const publicWorkspace = z.preprocess(
     autoStop: z.boolean().default(true),
     ports: z.array(workspacePortMapping).default([]),
     vpnEnabled: z.boolean().default(false),
-    vpnConfig: z.string().default(""),
-    vpnAuth: z.string().default(""),
+    vpnId: vpnId.nullable().default(null),
+    vpnName: z.string().default(""),
     provisioning: workspaceProvisioning.default(
       workspaceProvisioningValue("ready", "ready"),
     ),
@@ -368,12 +369,31 @@ export const workspacePortsInput = z
   .object({ ports: z.array(workspacePortMapping).max(8) })
   .strict();
 export const workspaceVpnInput = z
+  .object({ vpnId: vpnId.nullable(), enabled: z.boolean() })
+  .strict();
+export const createVpnInput = z
   .object({
-    enabled: z.boolean(),
-    config: z.string().max(64_000).default(""),
+    name: workspaceName,
+    config: z.string().min(1).max(64_000),
     auth: z.string().max(8_000).default(""),
   })
   .strict();
+export const vpnWorkspaceInput = z.object({ workspaceId }).strict();
+export const publicVpnWorkspace = z
+  .object({ id: workspaceId, name: workspaceName, enabled: z.boolean() })
+  .strict();
+export const publicVpn = z
+  .object({
+    id: vpnId,
+    name: workspaceName,
+    gateway: z.string().default(""),
+    username: z.string().default(""),
+    config: z.string().default(""),
+    auth: z.string().default(""),
+    workspaces: z.array(publicVpnWorkspace).default([]),
+  })
+  .strict();
+export const vpnsResponse = z.object({ vpns: z.array(publicVpn) }).strict();
 export const createWorkspaceSessionInput = z
   .object({
     name: sessionName.optional(),
@@ -414,6 +434,9 @@ export type PortalState = z.infer<typeof portalState>;
 export type PublicAccount = z.infer<typeof publicAccount>;
 export type PublicWorkspace = z.infer<typeof publicWorkspace>;
 export type PublicWorkspaceSession = z.infer<typeof publicWorkspaceSession>;
+export type PublicVpn = z.infer<typeof publicVpn>;
+export type PublicVpnWorkspace = z.infer<typeof publicVpnWorkspace>;
+export type CreateVpnInput = z.infer<typeof createVpnInput>;
 export type AccountModelInput = z.infer<typeof accountModelInput>;
 export type ModelCatalog = z.infer<typeof modelCatalog>;
 export type ProviderCatalog = z.infer<typeof providerCatalog>;
