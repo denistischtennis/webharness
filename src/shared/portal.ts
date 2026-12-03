@@ -378,6 +378,10 @@ export const createVpnInput = z
     auth: z.string().max(8_000).default(""),
   })
   .strict();
+export function joinVpnAuth(user: string, password: string): string {
+  if (user === "" && password === "") return "";
+  return `${user}\n${password}`;
+}
 export const vpnWorkspaceInput = z.object({ workspaceId }).strict();
 export const publicVpnWorkspace = z
   .object({ id: workspaceId, name: workspaceName, enabled: z.boolean() })

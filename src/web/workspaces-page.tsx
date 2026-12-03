@@ -455,11 +455,6 @@ export function WorkspacesPage({
   );
 }
 
-export function joinVpnAuth(user: string, password: string): string {
-  if (user === "" && password === "") return "";
-  return `${user}\n${password}`;
-}
-
 function WorkspaceSettingsDialog({
   workspace,
   onClose,

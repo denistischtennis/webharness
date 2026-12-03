@@ -7,6 +7,8 @@ import {
   useState,
 } from "react";
 import {
+  type CreateVpnInput,
+  joinVpnAuth,
   type PublicVpn,
   type PublicWorkspace,
   vpnsResponse,
@@ -16,11 +18,8 @@ import {
   parsePortalResponse as parse,
   portalRequest as request,
 } from "./portal-client.ts";
-import { joinVpnAuth } from "./workspaces-page.tsx";
 
-type VpnDraft = { name: string; config: string; auth: string };
-
-const emptyDraft: VpnDraft = { name: "", config: "", auth: "" };
+const emptyDraft: CreateVpnInput = { name: "", config: "", auth: "" };
 
 export function VpnsPage({
   workspaces,
@@ -35,7 +34,7 @@ export function VpnsPage({
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<{
     id: string | null;
-    draft: VpnDraft;
+    draft: CreateVpnInput;
   } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [attachDrafts, setAttachDrafts] = useState<Record<string, string>>({});
@@ -79,7 +78,7 @@ export function VpnsPage({
       setBusy(null);
     }
   }
-  function editDraft(patch: Partial<VpnDraft>): void {
+  function editDraft(patch: Partial<CreateVpnInput>): void {
     setForm((current) =>
       current === null
         ? current
@@ -212,6 +211,7 @@ export function VpnsPage({
               rows={8}
               placeholder="OpenVPN client config (.ovpn)"
               value={form.draft.config}
+              required
               onChange={(event) =>
                 editDraft({ config: event.currentTarget.value })
               }
@@ -367,11 +367,7 @@ export function VpnsPage({
               <button
                 type="submit"
                 className="secondary"
-                disabled={
-                  attachDrafts[vpn.id] === undefined ||
-                  attachDrafts[vpn.id] === "" ||
-                  busy !== null
-                }
+                disabled={!attachDrafts[vpn.id] || busy !== null}
               >
                 <Plus size={13} />
                 Attach
