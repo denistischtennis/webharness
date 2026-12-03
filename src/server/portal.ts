@@ -277,10 +277,7 @@ export async function registerPortal(
       runtimeSocket,
       "POST",
       "/api/workspaces/register",
-      {
-        ...workspace,
-        autoStop: workspace.autoStop === 1,
-      },
+      workspace,
     );
     return result.status === 204;
   }
@@ -928,17 +925,8 @@ export async function registerPortal(
     if (!accounts.updateVpn(actor, params.data.id, input.data))
       return responseError(reply, 404, "VPN profile not found.");
     let failed = 0;
-    for (const workspaceId of attached) {
-      const workspace = accounts.runtimeWorkspace(actor, workspaceId);
-      if (workspace === undefined) continue;
-      const registration = await runtimeCall(
-        runtimeSocket,
-        "POST",
-        "/api/workspaces/register",
-        workspace,
-      );
-      if (registration.status !== 204) failed += 1;
-    }
+    for (const workspaceId of attached)
+      if (!(await registerWorkspace(actor, workspaceId, false))) failed += 1;
     if (failed > 0)
       return responseError(
         reply,
@@ -979,16 +967,7 @@ export async function registerPortal(
       )
     )
       return responseError(reply, 404, "VPN or workspace not found.");
-    const workspace = accounts.runtimeWorkspace(actor, input.data.workspaceId);
-    if (workspace === undefined)
-      return responseError(reply, 404, "Workspace not found.");
-    const registration = await runtimeCall(
-      runtimeSocket,
-      "POST",
-      "/api/workspaces/register",
-      workspace,
-    );
-    if (registration.status !== 204)
+    if (!(await registerWorkspace(actor, input.data.workspaceId, false)))
       return responseError(reply, 502, "The VPN could not be applied.");
     return reply.code(204).send();
   });
@@ -1007,16 +986,7 @@ export async function registerPortal(
       )
     )
       return responseError(reply, 404, "VPN or workspace not found.");
-    const workspace = accounts.runtimeWorkspace(actor, input.data.workspaceId);
-    if (workspace === undefined)
-      return responseError(reply, 404, "Workspace not found.");
-    const registration = await runtimeCall(
-      runtimeSocket,
-      "POST",
-      "/api/workspaces/register",
-      workspace,
-    );
-    if (registration.status !== 204)
+    if (!(await registerWorkspace(actor, input.data.workspaceId, false)))
       return responseError(reply, 502, "The VPN could not be removed.");
     return reply.code(204).send();
   });

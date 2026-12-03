@@ -689,9 +689,17 @@ export class Accounts {
         }
       | undefined;
     if (row === undefined) return undefined;
-    const { portsJson, vpnEnabled, vpnConfig, vpnAuth, ...workspace } = row;
+    const {
+      portsJson,
+      autoStop,
+      vpnEnabled,
+      vpnConfig,
+      vpnAuth,
+      ...workspace
+    } = row;
     return {
       ...workspace,
+      autoStop: autoStop === 1,
       ports: this.#parsePorts(portsJson),
       vpnEnabled: vpnEnabled === 1,
       vpnConfig: vpnConfig ?? "",

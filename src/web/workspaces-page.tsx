@@ -481,7 +481,6 @@ function WorkspaceSettingsDialog({
       await request("POST", `/workspaces/${workspace.id}/auto-stop`, {
         enabled,
       });
-      await onSaved();
     } catch (failure) {
       setAutoStop(workspace.autoStop);
       setNotice(
@@ -491,6 +490,7 @@ function WorkspaceSettingsDialog({
       );
     } finally {
       setAutoStopBusy(false);
+      void onSaved();
     }
   }
   async function savePorts(): Promise<void> {
@@ -509,7 +509,6 @@ function WorkspaceSettingsDialog({
       await request("POST", `/workspaces/${workspace.id}/ports`, {
         ports: next,
       });
-      await onSaved();
     } catch (failure) {
       setNotice(
         failure instanceof Error
@@ -518,6 +517,7 @@ function WorkspaceSettingsDialog({
       );
     } finally {
       setPortsBusy(false);
+      void onSaved();
     }
   }
   async function saveVpn(enabled: boolean): Promise<void> {
@@ -530,7 +530,6 @@ function WorkspaceSettingsDialog({
         vpnId: workspace.vpnId,
         enabled,
       });
-      await onSaved();
     } catch (failure) {
       setVpnEnabled(workspace.vpnEnabled);
       setNotice(
@@ -540,6 +539,7 @@ function WorkspaceSettingsDialog({
       );
     } finally {
       setVpnBusy(false);
+      void onSaved();
     }
   }
   return (

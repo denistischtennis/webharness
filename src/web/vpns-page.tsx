@@ -64,8 +64,6 @@ export function VpnsPage({
     setError(null);
     try {
       await request("POST", path, body);
-      await load();
-      await onRefresh();
       return true;
     } catch (failure) {
       setError(
@@ -76,6 +74,8 @@ export function VpnsPage({
       return false;
     } finally {
       setBusy(null);
+      void load();
+      void onRefresh();
     }
   }
   function editDraft(patch: Partial<CreateVpnInput>): void {
