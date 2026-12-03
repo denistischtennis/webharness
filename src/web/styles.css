@@ -2337,69 +2337,6 @@ select:focus-visible {
 .runtime-status[data-runtime="running"] .dot {
   background: var(--accent);
 }
-.workspace-auto-stop {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.workspace-auto-stop input {
-  min-height: 0;
-}
-.workspace-ports {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.workspace-ports input {
-  min-height: 0;
-  width: 8rem;
-  font-size: 12px;
-}
-.workspace-vpn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.workspace-vpn input {
-  min-height: 0;
-}
-.workspace-vpn-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 4px;
-}
-.workspace-vpn-fields textarea {
-  width: 100%;
-  font-family: var(--mono, monospace);
-  font-size: 11px;
-  resize: vertical;
-}
-.workspace-vpn-fields input {
-  min-height: 0;
-  font-size: 12px;
-}
-.vpn-config-upload {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 11px;
-}
-.vpn-config-upload input {
-  width: 9rem;
-  font-size: 11px;
-}
-.vpn-save {
-  align-self: flex-start;
-  font-size: 11px;
-}
 .modal-backdrop {
   position: fixed;
   z-index: 80;
@@ -2420,6 +2357,140 @@ select:focus-visible {
   border-radius: 10px;
   background: var(--panel);
   box-shadow: 0 24px 80px #0008;
+}
+.workspace-settings-dialog {
+  display: grid;
+  gap: 16px;
+  width: min(620px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 24px 80px #0008;
+}
+.workspace-settings-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.workspace-settings-dialog > header > div {
+  min-width: 0;
+}
+.workspace-settings-dialog h2 {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 18px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.workspace-settings-dialog header span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.workspace-settings-dialog .icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  transition: background 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.workspace-settings-dialog .icon-button:hover {
+  background: var(--raised);
+}
+.workspace-settings-dialog .settings-group {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 45%, var(--panel));
+}
+.workspace-settings-dialog .settings-group h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+}
+.workspace-settings-dialog .settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+.workspace-settings-dialog .settings-toggle input[type="checkbox"] {
+  min-height: 0;
+  width: auto;
+}
+.workspace-settings-dialog input[type="text"],
+.workspace-settings-dialog input[type="password"],
+.workspace-settings-dialog textarea {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.workspace-settings-dialog textarea {
+  min-height: 120px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.workspace-settings-dialog input[type="file"] {
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.workspace-settings-dialog .settings-field {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.workspace-settings-dialog .settings-group > button {
+  justify-self: start;
+}
+.workspace-settings-dialog .settings-vpn-auth {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.workspace-settings-dialog .settings-vpn-auth label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.workspace-settings-dialog small {
+  color: var(--muted);
+  font-size: 12px;
 }
 .workspace-image-editor > header,
 .workspace-image-actions,
@@ -2487,6 +2558,13 @@ select:focus-visible {
   .workspace-image-editor {
     max-height: calc(100vh - 16px);
     padding: 14px;
+  }
+  .workspace-settings-dialog {
+    max-height: calc(100vh - 16px);
+    padding: 14px;
+  }
+  .workspace-settings-dialog .settings-vpn-auth {
+    grid-template-columns: minmax(0, 1fr);
   }
   .workspace-image-dockerfile textarea {
     min-height: 220px;
