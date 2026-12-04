@@ -598,7 +598,10 @@ function WorkspaceSettingsDialog({
               if (event.key === "Enter") event.currentTarget.blur();
             }}
           />
-          <small>Comma-separated host:container port mappings.</small>
+          <small>
+            Comma-separated host:container port mappings. Takes effect on the
+            next workspace start.
+          </small>
         </section>
         <section
           className="settings-group"
@@ -617,12 +620,11 @@ function WorkspaceSettingsDialog({
               ? "VPN kill switch"
               : `VPN kill switch (via ${workspace.vpnName})`}
           </label>
-          {workspace.vpnName === "" && (
-            <small>
-              No profile attached — egress stays LAN-only. Add one in the VPN
-              tab.
-            </small>
-          )}
+          <small>
+            {workspace.vpnName === ""
+              ? "No profile attached — egress stays LAN-only. Add one in the VPN tab."
+              : "Profile routing takes effect on the next workspace start."}
+          </small>
         </section>
         {notice && <div className="notice">{notice}</div>}
       </section>
