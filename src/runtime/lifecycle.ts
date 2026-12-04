@@ -370,19 +370,42 @@ export class WorkspaceManager {
     const killSwitch = vpn !== undefined && vpn.enabled;
     const tunneled = killSwitch && (vpn?.config ?? "") !== "";
     const allPorts = this.#config.workspacePorts.get(id) ?? [];
-    const sidecar =
-      !killSwitch || network === "none"
-        ? undefined
-        : await this.#ensureVpnSidecar(
-            dockerBin,
-            id,
-            imageId,
-            harness,
-            network,
-            allPorts,
-            tunneled,
-          );
-    if (sidecar === undefined) await this.#removeStaleSidecar(dockerBin, id);
+    const wantsSidecar = killSwitch && network !== "none";
+    const existingWorkspace = await lookupContainer(dockerBin, name);
+    if (existingWorkspace !== undefined)
+      assertOwned("container", id, existingWorkspace.Config?.Labels);
+    let sidecar: string | undefined;
+    if (!wantsSidecar) {
+      await this.#removeStaleSidecar(dockerBin, id);
+    } else {
+      const reusable = await this.#reusableSidecar(
+        dockerBin,
+        id,
+        imageId,
+        tunneled,
+      );
+      if (reusable !== undefined) {
+        sidecar = reusable;
+      } else {
+        // A fresh sidecar publishes the workspace's host ports; they only
+        // become free when the old workspace container is removed, so tear it
+        // down first and recreate it against the new namespace below.
+        if (existingWorkspace !== undefined) {
+          if (existingWorkspace.State?.Status === "running")
+            await stopContainer(dockerBin, name);
+          await removeContainer(dockerBin, name);
+        }
+        sidecar = await this.#createSidecar(
+          dockerBin,
+          id,
+          imageId,
+          harness,
+          network,
+          allPorts,
+          tunneled,
+        );
+      }
+    }
     const attach = sidecar === undefined ? network : `container:${sidecar}`;
     const volumes = [
       `${volumeName(id)}:${containerPaths.home}`,
@@ -468,12 +491,52 @@ export class WorkspaceManager {
     await removeContainer(dockerBin, sidecarName);
   }
 
+  /** Content hash identifying a sidecar configuration (mode, config, LANs). */
+  #sidecarHash(id: string, tunneled: boolean): string {
+    const vpn = this.#config.workspaceVpn.get(id);
+    return createHash("sha256")
+      .update(
+        tunneled
+          ? `on\n${vpn?.config ?? ""}\n${vpn?.auth ?? ""}`
+          : `off\n${this.#config.vpnLanSubnets}`,
+      )
+      .digest("hex")
+      .slice(0, 16);
+  }
+
   /**
-   * Ensures the sidecar container whose network namespace the workspace joins.
-   * The sidecar runs vpn-ctl (firewall killswitch; openvpn whenever a tunnel
-   * is attached); config changes are detected via a hash label and recreate it.
+   * Returns the id of an existing sidecar that already matches the requested
+   * image and config hash (starting it when stopped); undefined when a new
+   * sidecar has to be created.
    */
-  async #ensureVpnSidecar(
+  async #reusableSidecar(
+    dockerBin: string,
+    id: string,
+    imageId: string,
+    tunneled: boolean,
+  ): Promise<string | undefined> {
+    const name = `${containerName(id)}-vpn`;
+    const existing = await lookupContainer(dockerBin, name);
+    if (existing === undefined) return undefined;
+    assertOwned("container", id, existing.Config?.Labels);
+    if (
+      labelOf(existing.Config?.Labels, "wh.vpnhash") !==
+        this.#sidecarHash(id, tunneled) ||
+      labelOf(existing.Config?.Labels, "wh.image") !== imageId
+    )
+      return undefined;
+    if (existing.State?.Status !== "running")
+      await startContainer(dockerBin, name);
+    // Engines normalize `container:<name>` to the full id, and matchesConfig
+    // compares against that normalized form.
+    return existing.Id;
+  }
+
+  /**
+   * Creates (replacing any stale container) and starts the vpn-ctl sidecar
+   * that owns the workspace's network namespace, firewall and published ports.
+   */
+  async #createSidecar(
     dockerBin: string,
     id: string,
     imageId: string,
@@ -485,31 +548,10 @@ export class WorkspaceManager {
     const vpn = this.#config.workspaceVpn.get(id);
     if (tunneled && vpn === undefined)
       throw new ConflictError("Workspace VPN is not registered.");
-    if (network === "none")
-      throw new ConflictError("VPN requires a configured workspace network.");
     const name = `${containerName(id)}-vpn`;
-    const hash = createHash("sha256")
-      .update(
-        tunneled
-          ? `on\n${vpn?.config ?? ""}\n${vpn?.auth ?? ""}`
-          : `off\n${this.#config.vpnLanSubnets}`,
-      )
-      .digest("hex")
-      .slice(0, 16);
     const existing = await lookupContainer(dockerBin, name);
     if (existing !== undefined) {
       assertOwned("container", id, existing.Config?.Labels);
-      const currentImage = labelOf(existing.Config?.Labels, "wh.image");
-      if (
-        labelOf(existing.Config?.Labels, "wh.vpnhash") === hash &&
-        currentImage === imageId
-      ) {
-        if (existing.State?.Status !== "running")
-          await startContainer(dockerBin, name);
-        // Return the id: engines normalize `container:<name>` to the full id,
-        // and matchesConfig compares against that normalized form.
-        return existing.Id;
-      }
       if (existing.State?.Status === "running")
         await stopContainer(dockerBin, name);
       await removeContainer(dockerBin, name);
@@ -525,7 +567,7 @@ export class WorkspaceManager {
         `wh.harness=${harness}`,
         `wh.account=${this.#config.accounts.get(id) ?? ""}`,
         "wh.role=vpn",
-        `wh.vpnhash=${hash}`,
+        `wh.vpnhash=${this.#sidecarHash(id, tunneled)}`,
       ],
       network,
       volumes: [],
