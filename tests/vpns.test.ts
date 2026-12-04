@@ -71,6 +71,26 @@ test("VPN profiles support creation, assignment, toggling, and removal", {
   assert.equal(created.status, 202);
   const workspace = publicWorkspace.parse(await created.json());
   await waitForProvisioning(workspace.id, admin);
+  assert.equal(workspace.vpnEnabled, true);
+  assert.equal(workspace.vpnId, null);
+  assert.equal(
+    (
+      await call(`workspaces/${workspace.id}/vpn`, admin, {
+        vpnId: null,
+        enabled: false,
+      })
+    ).status,
+    204,
+  );
+  assert.equal(
+    (
+      await call(`workspaces/${workspace.id}/vpn`, admin, {
+        vpnId: null,
+        enabled: true,
+      })
+    ).status,
+    204,
+  );
 
   const response = await call("vpns", admin, {
     name: "edge",

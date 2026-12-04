@@ -521,7 +521,7 @@ function WorkspaceSettingsDialog({
     }
   }
   async function saveVpn(enabled: boolean): Promise<void> {
-    if (vpnBusy || workspace.vpnId === null) return;
+    if (vpnBusy) return;
     setVpnEnabled(enabled);
     setVpnBusy(true);
     setNotice(null);
@@ -605,22 +605,23 @@ function WorkspaceSettingsDialog({
           aria-labelledby="settings-vpn-title"
         >
           <h3 id="settings-vpn-title">VPN</h3>
-          {workspace.vpnId === null ? (
+          <label className="settings-toggle">
+            <input
+              type="checkbox"
+              aria-labelledby="settings-vpn-title"
+              checked={vpnEnabled}
+              disabled={vpnBusy}
+              onChange={(event) => void saveVpn(event.currentTarget.checked)}
+            />
+            {workspace.vpnName === ""
+              ? "VPN kill switch"
+              : `VPN kill switch (via ${workspace.vpnName})`}
+          </label>
+          {workspace.vpnName === "" && (
             <small>
-              No VPN assigned — egress stays LAN-only behind the killswitch. Add
-              profiles in the VPN tab.
+              No profile attached — egress stays LAN-only. Add one in the VPN
+              tab.
             </small>
-          ) : (
-            <label className="settings-toggle">
-              <input
-                type="checkbox"
-                aria-labelledby="settings-vpn-title"
-                checked={vpnEnabled}
-                disabled={vpnBusy}
-                onChange={(event) => void saveVpn(event.currentTarget.checked)}
-              />
-              VPN kill switch (via {workspace.vpnName})
-            </label>
           )}
         </section>
         {notice && <div className="notice">{notice}</div>}

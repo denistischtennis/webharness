@@ -367,10 +367,11 @@ export class WorkspaceManager {
     if (!accountId) throw new ConflictError("Workspace is not registered.");
     const name = containerName(id);
     const vpn = this.#config.workspaceVpn.get(id);
-    const useVpn = vpn !== undefined && vpn.enabled && vpn.config !== "";
+    const killSwitch = vpn !== undefined && vpn.enabled;
+    const tunneled = killSwitch && (vpn?.config ?? "") !== "";
     const allPorts = this.#config.workspacePorts.get(id) ?? [];
     const sidecar =
-      network === "none"
+      !killSwitch || network === "none"
         ? undefined
         : await this.#ensureVpnSidecar(
             dockerBin,
@@ -379,8 +380,9 @@ export class WorkspaceManager {
             harness,
             network,
             allPorts,
-            useVpn,
+            tunneled,
           );
+    if (sidecar === undefined) await this.#removeStaleSidecar(dockerBin, id);
     const attach = sidecar === undefined ? network : `container:${sidecar}`;
     const volumes = [
       `${volumeName(id)}:${containerPaths.home}`,
@@ -453,6 +455,17 @@ export class WorkspaceManager {
     await startContainer(dockerBin, name);
     if (sidecar === undefined) await this.#pinModelGateway(dockerBin, name);
     return "running";
+  }
+
+  /** Removes the vpn sidecar container left behind when the kill switch is off. */
+  async #removeStaleSidecar(dockerBin: string, id: string): Promise<void> {
+    const sidecarName = `${containerName(id)}-vpn`;
+    const existing = await lookupContainer(dockerBin, sidecarName);
+    if (existing === undefined) return;
+    assertOwned("container", id, existing.Config?.Labels);
+    if (existing.State?.Status === "running")
+      await stopContainer(dockerBin, sidecarName);
+    await removeContainer(dockerBin, sidecarName);
   }
 
   /**

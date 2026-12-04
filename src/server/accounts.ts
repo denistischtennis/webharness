@@ -740,7 +740,7 @@ export class Accounts {
       const id = randomUUID();
       this.#db
         .prepare(
-          "INSERT INTO workspaces (id, owner_id, name, harness, provisioning_state, provisioning_phase) VALUES (?, ?, ?, ?, 'provisioning', 'database')",
+          "INSERT INTO workspaces (id, owner_id, name, harness, vpn_enabled, provisioning_state, provisioning_phase) VALUES (?, ?, ?, ?, 1, 'provisioning', 'database')",
         )
         .run(id, actor.id, name, harness);
       const workspaceSession = {
@@ -762,7 +762,7 @@ export class Accounts {
         harness,
         autoStop: true,
         ports: [],
-        vpnEnabled: false,
+        vpnEnabled: true,
         vpnId: null,
         vpnName: "",
         provisioning: workspaceProvisioningValue("provisioning", "database"),
