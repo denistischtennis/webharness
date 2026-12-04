@@ -619,7 +619,7 @@ function WorkspaceSettingsDialog({
                 disabled={vpnBusy}
                 onChange={(event) => void saveVpn(event.currentTarget.checked)}
               />
-              Route through {workspace.vpnName} (kill switch)
+              VPN kill switch (via {workspace.vpnName})
             </label>
           )}
         </section>
