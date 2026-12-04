@@ -1006,7 +1006,7 @@ export class Accounts {
   ): boolean {
     const result = this.#db
       .prepare(
-        "UPDATE workspaces SET vpn_id = NULL, vpn_enabled = 0 WHERE id = ? AND vpn_id = ? AND (? = 'admin' OR owner_id = ?)",
+        "UPDATE workspaces SET vpn_id = NULL WHERE id = ? AND vpn_id = ? AND (? = 'admin' OR owner_id = ?)",
       )
       .run(workspaceId, vpnId, actor.role, actor.id);
     if (result.changes)

@@ -235,6 +235,15 @@ test("VPN profiles support creation, assignment, toggling, and removal", {
     ).status,
     204,
   );
+  const afterDetach = portalState.parse(
+    await (await call("portal", member)).json(),
+  );
+  assert.ok(afterDetach.mode === "accounts");
+  const detached = afterDetach.workspaces.find(
+    ({ id }) => id === memberWorkspace.id,
+  );
+  assert.equal(detached?.vpnId, null);
+  assert.equal(detached?.vpnEnabled, true);
 
   assert.equal(
     (
