@@ -89,6 +89,14 @@ for host in $(awk '$1 == "remote" { print $2 }' "$conf"); do
     allow_dst "$ip"
   done
 done
+
+# keep the LAN reachable via the veth: the provider's supernet routes
+# (0.0.0.0/1 + 128.0.0.0/1 via tun0) would otherwise capture replies to LAN
+# clients and to the host's own address, breaking published-port connections
+for net in $(echo "$lan" | tr ',' ' '); do
+  pin_veth "$net" "$gw" "$dev"
+  allow_dst "$net"
+done
 for ns in $(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf); do
   case "$ns" in 127.*) continue ;; esac
   pin_veth "$ns/32" "$gw" "$dev"
