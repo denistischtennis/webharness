@@ -60,6 +60,7 @@ else process.exitCode = 1;
       workspaceImages: new Map(),
       workspacePorts: new Map(),
       workspaceVpn: new Map(),
+      vpnLanSubnets: "192.168.1.0/24",
       accounts: new Map([
         [workspaceId, "00000000-0000-4000-8000-000000000001"],
       ]),

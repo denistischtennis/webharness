@@ -369,16 +369,18 @@ export class WorkspaceManager {
     const vpn = this.#config.workspaceVpn.get(id);
     const useVpn = vpn !== undefined && vpn.enabled && vpn.config !== "";
     const allPorts = this.#config.workspacePorts.get(id) ?? [];
-    const sidecar = useVpn
-      ? await this.#ensureVpnSidecar(
-          dockerBin,
-          id,
-          imageId,
-          harness,
-          network,
-          allPorts,
-        )
-      : undefined;
+    const sidecar =
+      network === "none"
+        ? undefined
+        : await this.#ensureVpnSidecar(
+            dockerBin,
+            id,
+            imageId,
+            harness,
+            network,
+            allPorts,
+            useVpn,
+          );
     const attach = sidecar === undefined ? network : `container:${sidecar}`;
     const volumes = [
       `${volumeName(id)}:${containerPaths.home}`,
@@ -454,9 +456,9 @@ export class WorkspaceManager {
   }
 
   /**
-   * Ensures the VPN sidecar container whose network namespace the workspace
-   * joins. The sidecar runs vpn-ctl (firewall killswitch + openvpn) as its
-   * entrypoint; config changes are detected via a hash label and recreate it.
+   * Ensures the sidecar container whose network namespace the workspace joins.
+   * The sidecar runs vpn-ctl (firewall killswitch; openvpn whenever a tunnel
+   * is attached); config changes are detected via a hash label and recreate it.
    */
   async #ensureVpnSidecar(
     dockerBin: string,
@@ -465,15 +467,20 @@ export class WorkspaceManager {
     harness: string,
     network: string,
     ports: readonly string[],
+    tunneled: boolean,
   ): Promise<string> {
     const vpn = this.#config.workspaceVpn.get(id);
-    if (vpn === undefined)
+    if (tunneled && vpn === undefined)
       throw new ConflictError("Workspace VPN is not registered.");
     if (network === "none")
       throw new ConflictError("VPN requires a configured workspace network.");
     const name = `${containerName(id)}-vpn`;
     const hash = createHash("sha256")
-      .update(`${vpn.config}\n${vpn.auth}`)
+      .update(
+        tunneled
+          ? `on\n${vpn?.config ?? ""}\n${vpn?.auth ?? ""}`
+          : `off\n${this.#config.vpnLanSubnets}`,
+      )
       .digest("hex")
       .slice(0, 16);
     const existing = await lookupContainer(dockerBin, name);
@@ -510,7 +517,11 @@ export class WorkspaceManager {
       network,
       volumes: [],
       ports: [...ports],
-      environment: { WH_VPN_PIN: this.#modelGatewayAddress() ?? "" },
+      environment: {
+        WH_VPN_PIN: this.#modelGatewayAddress() ?? "",
+        WH_VPN_MODE: tunneled ? "on" : "off",
+        WH_VPN_LAN_SUBNETS: this.#config.vpnLanSubnets,
+      },
       shmMb: 64,
       capAdd: ["NET_ADMIN"],
       devices: ["/dev/net/tun"],
@@ -518,8 +529,15 @@ export class WorkspaceManager {
       securityOpts: ["no-new-privileges=true"],
       entrypoint: `${containerPaths.appDir}/src/runner/vpn-ctl.sh`,
     });
-    await copyInto(dockerBin, name, "/etc/wh-vpn/config.ovpn", vpn.config);
-    await copyInto(dockerBin, name, "/etc/wh-vpn/auth.txt", vpn.auth);
+    if (tunneled) {
+      await copyInto(
+        dockerBin,
+        name,
+        "/etc/wh-vpn/config.ovpn",
+        vpn?.config ?? "",
+      );
+      await copyInto(dockerBin, name, "/etc/wh-vpn/auth.txt", vpn?.auth ?? "");
+    }
     await startContainer(dockerBin, name);
     return created;
   }

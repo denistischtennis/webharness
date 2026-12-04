@@ -607,8 +607,8 @@ function WorkspaceSettingsDialog({
           <h3 id="settings-vpn-title">VPN</h3>
           {workspace.vpnId === null ? (
             <small>
-              No VPN assigned. Add profiles and attach workspaces in the VPN
-              tab.
+              No VPN assigned — egress stays LAN-only behind the killswitch. Add
+              profiles in the VPN tab.
             </small>
           ) : (
             <label className="settings-toggle">

@@ -46,6 +46,8 @@ export interface RuntimeConfig {
   workspaceImages: Map<string, string>;
   workspacePorts: Map<string, string[]>;
   workspaceVpn: Map<string, { enabled: boolean; config: string; auth: string }>;
+  /** LAN CIDRs kept reachable while a workspace has no active VPN tunnel. */
+  vpnLanSubnets: string;
 }
 
 export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
@@ -173,6 +175,7 @@ export function parseRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
     workspaceImages: new Map(),
     workspacePorts: new Map(),
     workspaceVpn: new Map(),
+    vpnLanSubnets: env.WH_VPN_LAN_SUBNETS ?? "192.168.1.0/24",
     harnesses: new Map(),
     accounts: new Map(),
     toolArchivesRoot,

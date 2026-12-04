@@ -4,16 +4,22 @@
 # must use the tunnel except the veth-pinned VPN endpoints, external DNS and
 # the model gateway (plus lo and established replies). The attached workspace
 # shares this namespace and, lacking NET_ADMIN, cannot bypass the rules.
+# With WH_VPN_MODE=off (no profile attached) the same killswitch idles without
+# a tunnel and only permits the LAN subnets.
 #
 # Files (copied in by the runtime before start):
 #   /etc/wh-vpn/config.ovpn  OpenVPN client config (any provider)
 #   /etc/wh-vpn/auth.txt     two-line user/password file for auth-user-pass
 # Env:
-#   WH_VPN_PIN  optional IPv4 kept reachable via the veth (model gateway)
+#   WH_VPN_PIN          optional IPv4 kept reachable via the veth (model gateway)
+#   WH_VPN_MODE         on (default) | off
+#   WH_VPN_LAN_SUBNETS  comma-separated CIDRs allowed while off (default 192.168.1.0/24)
 set -eu
 
 conf=/etc/wh-vpn/config.ovpn
 auth=/etc/wh-vpn/auth.txt
+mode="${WH_VPN_MODE:-on}"
+lan="${WH_VPN_LAN_SUBNETS:-192.168.1.0/24}"
 
 die() {
   echo "vpn-ctl: $1" >&2
@@ -38,6 +44,18 @@ pin_veth() {
   dev="$3"
   ip route replace "$dest" via "$gw" dev "$dev" 2>/dev/null || true
 }
+
+if [ "$mode" = "off" ]; then
+  # No tunnel attached yet: keep loopback, inbound replies and the LAN alive,
+  # drop everything else so the workspace can never reach the internet directly.
+  iptables -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
+  iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
+  for net in $(echo "$lan" | tr ',' ' '); do
+    allow_dst "$net"
+  done
+  iptables -P OUTPUT DROP
+  exec sleep infinity
+fi
 
 [ -f "$conf" ] || die "missing $conf"
 [ -f "$auth" ] || die "missing $auth"
