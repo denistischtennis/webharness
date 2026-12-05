@@ -53,6 +53,13 @@ if [ "$mode" = "off" ]; then
   for net in $(echo "$lan" | tr ',' ' '); do
     allow_dst "$net"
   done
+  if [ -n "${WH_VPN_PIN:-}" ]; then
+    set -- $(ip route show default | awk '$1 == "default" { print $3 " " $5; exit }')
+    if [ -n "${1:-}" ] && [ -n "${2:-}" ]; then
+      pin_veth "$WH_VPN_PIN/32" "$1" "$2"
+    fi
+    allow_dst "$WH_VPN_PIN"
+  fi
   iptables -P OUTPUT DROP
   exec sleep infinity
 fi
