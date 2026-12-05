@@ -75,6 +75,50 @@ test("workspace mkdir contracts reject empty, absolute, and traversal paths", ()
   });
 });
 
+test("workspace upload chunks require an integer offset and gate eof", () => {
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/a.md",
+      content: "aGk=",
+      offset: 0,
+      eof: false,
+    }).success,
+    true,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/a.md",
+      content: "aGk=",
+      offset: 4,
+      eof: true,
+    }).success,
+    true,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/a.md",
+      content: "aGk=",
+      eof: true,
+    }).success,
+    false,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/a.md",
+      content: "aGk=",
+      offset: 1.5,
+    }).success,
+    false,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/a.md",
+      content: "aGk=",
+      offset: -1,
+    }).success,
+    false,
+  );
+});
 test("workspace upload contracts require a relative path and valid base64", () => {
   assert.equal(
     workspaceUploadInput.safeParse({ path: "", content: "aGk=" }).success,

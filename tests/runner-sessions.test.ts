@@ -335,6 +335,28 @@ test("runner uploads workspace files, overwriting regular files only", async (t)
   });
   assert.equal(ontoSymlink.status, 409, ontoSymlink.body);
   assert.match(ontoSymlink.body, /A symlink already exists at that path\./);
+  const chunkStart = await call(socket, "/api/upload", {
+    path: "big.txt",
+    content: Buffer.from("alpha").toString("base64"),
+    offset: 0,
+    eof: false,
+  });
+  assert.equal(chunkStart.status, 200, chunkStart.body);
+  const chunkNext = await call(socket, "/api/upload", {
+    path: "big.txt",
+    content: Buffer.from("-bravo").toString("base64"),
+    offset: 5,
+    eof: true,
+  });
+  assert.equal(chunkNext.status, 200, chunkNext.body);
+  assert.equal(await readFile(join(root, "big.txt"), "utf8"), "alpha-bravo");
+  const badOffset = await call(socket, "/api/upload", {
+    path: "big.txt",
+    content: Buffer.from("-x").toString("base64"),
+    offset: 99,
+    eof: true,
+  });
+  assert.equal(badOffset.status, 409, badOffset.body);
 });
 
 test("runner resubmits steering when the agent reports an expired turn", async (t) => {

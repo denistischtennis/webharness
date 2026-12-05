@@ -440,16 +440,24 @@ export const workspaceMkdirResponse = z
 export type WorkspaceMkdirInput = z.infer<typeof workspaceMkdirInput>;
 export type WorkspaceMkdirResponse = z.infer<typeof workspaceMkdirResponse>;
 /**
- * Explorer uploads have no size cap; this value is exported as the Fastify
- * route bodyLimit for upload routes (Fastify requires an integer > 0).
+ * Explorer uploads have no size cap: files larger than this chunk size are
+ * sent as sequential offset/eof requests so no single JSON body exceeds the
+ * engine string limit (~3.2 GiB base64). Upload routes set their Fastify
+ * bodyLimit to MAX_SAFE_INTEGER (integer > 0 required).
  */
+export const workspaceUploadChunkBytes = 8 * 1024 * 1024;
 export const workspaceUploadBodyLimit = Number.MAX_SAFE_INTEGER;
 export const workspaceUploadInput = z
   .object({
     path: workspacePathInput.refine((value) => value.length > 0),
     content: z.base64(),
+    offset: z.number().int().min(0).optional(),
+    eof: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.eof === undefined || value.offset !== undefined, {
+    message: "eof requires an offset",
+  });
 export type WorkspaceUploadInput = z.infer<typeof workspaceUploadInput>;
 export const workspaceUploadResponse = z
   .object({ path: workspacePathInput })

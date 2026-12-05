@@ -870,7 +870,21 @@ app.post(
         .send(sendError("A symlink already exists at that path."));
     if (existing?.isDirectory())
       return reply.code(409).send(sendError("A folder exists at that path."));
-    await writeFile(target, Buffer.from(input.data.content, "base64"));
+    const bytes = Buffer.from(input.data.content, "base64");
+    if (input.data.offset === undefined || input.data.offset === 0)
+      await writeFile(target, bytes);
+    else {
+      if (existing === undefined || existing.size !== input.data.offset)
+        return reply
+          .code(409)
+          .send(sendError("Upload offset does not match the file size."));
+      const handle = await open(target, "r+");
+      try {
+        await handle.write(bytes, 0, bytes.length, input.data.offset);
+      } finally {
+        await handle.close();
+      }
+    }
     return workspaceUploadResponse.parse({ path: relative(cwd, target) });
   },
 );

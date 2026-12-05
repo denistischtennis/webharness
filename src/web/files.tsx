@@ -35,6 +35,7 @@ import {
   fileContentResponse,
   fileTreeResponse,
   type WorkspaceFileLocation,
+  workspaceUploadChunkBytes,
   workspaceUploadResponse,
 } from "../shared/session.ts";
 import { GitChanges } from "./changes.tsx";
@@ -96,16 +97,15 @@ async function fetchFileBlob(
   return response.blob();
 }
 
-function fileToBase64(file: File): Promise<string> {
+function blobToBase64(blob: Blob, name: string): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   const reader = new FileReader();
-  reader.onerror = () =>
-    reject(new Error(`Reading ${file.name || "file"} failed.`));
+  reader.onerror = () => reject(new Error(`Reading ${name || "file"} failed.`));
   reader.onload = () => {
     const dataUrl = String(reader.result ?? "");
     resolve(dataUrl.slice(dataUrl.indexOf(",") + 1));
   };
-  reader.readAsDataURL(file);
+  reader.readAsDataURL(blob);
   return promise;
 }
 
@@ -663,14 +663,31 @@ export function WorkspaceFiles({
       setUploading(true);
       setError(null);
       try {
+        const chunkSize = workspaceUploadChunkBytes;
         for (const file of files) {
           const path = directory ? `${directory}/${file.name}` : file.name;
-          await postJson(
-            base,
-            "upload",
-            { path, content: await fileToBase64(file) },
-            (value) => workspaceUploadResponse.parse(value),
-          );
+          if (file.size <= chunkSize) {
+            await postJson(
+              base,
+              "upload",
+              { path, content: await blobToBase64(file, file.name) },
+              (value) => workspaceUploadResponse.parse(value),
+            );
+            continue;
+          }
+          for (let offset = 0; offset < file.size; offset += chunkSize) {
+            const end = Math.min(offset + chunkSize, file.size);
+            const content = await blobToBase64(
+              file.slice(offset, end),
+              file.name,
+            );
+            await postJson(
+              base,
+              "upload",
+              { path, content, offset, eof: end === file.size },
+              (value) => workspaceUploadResponse.parse(value),
+            );
+          }
         }
       } catch (failure) {
         setError(
