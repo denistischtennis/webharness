@@ -1708,8 +1708,8 @@ export function Conversation({
         )
         .map(({ id, name }) => ({ value: id, name }));
   const desiredModelId =
-    accountModel ??
-    (currentModel?.type === "select" ? currentModel.currentValue : undefined);
+    (currentModel?.type === "select" ? currentModel.currentValue : undefined) ??
+    accountModel;
   const selectedModelId =
     (desiredModelId &&
       modelOptions.find(
