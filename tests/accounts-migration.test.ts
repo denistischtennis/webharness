@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { type Actor, Accounts } from "../src/server/accounts.ts";
+import { Accounts, type Actor } from "../src/server/accounts.ts";
 
 test("migrates legacy email identities to unique usernames", () => {
   const db = new DatabaseSync(":memory:");

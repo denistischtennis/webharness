@@ -367,7 +367,7 @@ export class WorkspaceManager {
     if (!accountId) throw new ConflictError("Workspace is not registered.");
     const name = containerName(id);
     const vpn = this.#config.workspaceVpn.get(id);
-    const killSwitch = vpn !== undefined && vpn.enabled;
+    const killSwitch = vpn?.enabled ?? false;
     const tunneled = killSwitch && (vpn?.config ?? "") !== "";
     const allPorts = this.#config.workspacePorts.get(id) ?? [];
     const wantsSidecar = killSwitch && network !== "none";

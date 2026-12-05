@@ -30,11 +30,11 @@ allow_dst() {
   dst="$1"
   proto="${2:-}"
   if [ -n "$proto" ]; then
-    iptables -C OUTPUT -d "$dst" -p "$proto" -j ACCEPT 2>/dev/null || true
-    iptables -A OUTPUT -d "$dst" -p "$proto" -j ACCEPT 2>/dev/null || true
+    iptables -C OUTPUT -d "$dst" -p "$proto" -j ACCEPT 2>/dev/null || \
+      iptables -A OUTPUT -d "$dst" -p "$proto" -j ACCEPT 2>/dev/null || true
   else
-    iptables -C OUTPUT -d "$dst" -j ACCEPT 2>/dev/null || true
-    iptables -A OUTPUT -d "$dst" -j ACCEPT 2>/dev/null || true
+    iptables -C OUTPUT -d "$dst" -j ACCEPT 2>/dev/null || \
+      iptables -A OUTPUT -d "$dst" -j ACCEPT 2>/dev/null || true
   fi
 }
 
