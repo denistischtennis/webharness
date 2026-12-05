@@ -23,7 +23,11 @@ async function stop(child: ChildProcess | undefined) {
 }
 
 export async function createRuntime(
-  options: { fixtureAgent?: boolean; fixtureToolDelayMs?: number } = {},
+  options: {
+    fixtureAgent?: boolean;
+    fixtureToolDelayMs?: number;
+    turnStallMs?: number;
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "wh-"));
   const workspace = join(root, "fixture-project");
@@ -68,6 +72,9 @@ export async function createRuntime(
     WH_API_PORT: `${port}`,
     WH_MCP_FILE: mcpFile,
     WH_FIXTURE_TOOL_DELAY_MS: `${options.fixtureToolDelayMs ?? 75}`,
+    ...(options.turnStallMs
+      ? { WH_TURN_STALL_MS: `${options.turnStallMs}` }
+      : {}),
   };
   let api: ChildProcess | undefined;
   let runner: ChildProcess | undefined;

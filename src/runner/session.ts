@@ -31,6 +31,7 @@ import type { HarnessSession, PromptAdmission } from "./harness-session.ts";
 import { deleteOmpSession, readOmpSessionPage } from "./native-session.ts";
 import { Projection } from "./projection.ts";
 
+const DEFAULT_TURN_STALL_MS = 10 * 60_000;
 type Options = {
   cwd: string;
   command: string;
@@ -38,6 +39,7 @@ type Options = {
   mcpServers: McpServer[];
   agentDir?: string;
   environment?: NodeJS.ProcessEnv;
+  turnStallMs?: number;
   commandCategories: (
     names: readonly string[],
   ) => Promise<ReadonlyMap<string, string>>;
@@ -158,6 +160,8 @@ export class Session implements HarnessSession {
   #turnId: string | null = null;
   #notice: string | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #turnStallToken = 0;
+  #turnStallTimer: ReturnType<typeof setTimeout> | null = null;
   #configOptions: SessionSnapshot["configOptions"] = [];
   #commands: SessionSnapshot["commands"] = [];
   #usage: SessionSnapshot["usage"] = null;
@@ -169,6 +173,36 @@ export class Session implements HarnessSession {
   constructor(options: Options) {
     this.#options = options;
     this.#projection = new Projection(options.cwd);
+  }
+  #clearTurnStall() {
+    this.#turnStallToken += 1;
+    if (this.#turnStallTimer) {
+      clearTimeout(this.#turnStallTimer);
+      this.#turnStallTimer = null;
+    }
+  }
+  #armTurnStall(generation: number) {
+    this.#clearTurnStall();
+    const ms = this.#options.turnStallMs ?? DEFAULT_TURN_STALL_MS;
+    if (!(ms > 0)) return;
+    const token = this.#turnStallToken;
+    const timer = setTimeout(() => {
+      if (token !== this.#turnStallToken || generation !== this.#generation)
+        return;
+      this.#turnStallTimer = null;
+      if (this.#turnId && !this.#permissions.size)
+        this.#finish(
+          generation,
+          "The turn stopped responding. Check the model and provider configuration.",
+          this.#turnId,
+        );
+    }, ms);
+    timer.unref?.();
+    this.#turnStallTimer = timer;
+  }
+  #touchActivity(generation: number) {
+    if (generation !== this.#generation) return;
+    if (this.#turnId) this.#armTurnStall(generation);
   }
 
   /** The omp-native session id once the ACP handshake completed. */
@@ -302,6 +336,7 @@ export class Session implements HarnessSession {
             params.sessionId !== this.#sessionId
           )
             return;
+          this.#touchActivity(generation);
           if (params.update.sessionUpdate === "config_option_update") {
             this.#configOptions = configOptions(params.update.configOptions);
             this.#publish();
@@ -448,6 +483,7 @@ export class Session implements HarnessSession {
     this.#ready = false;
     this.#starting = false;
     this.#turnId = null;
+    this.#clearTurnStall();
     this.#settleAll();
     this.#connection?.close();
     this.#connection = null;
@@ -476,6 +512,7 @@ export class Session implements HarnessSession {
     }
     const generation = this.#generation;
     this.#turnId = input.id;
+    this.#armTurnStall(generation);
     this.#turnStartedAt = Date.now();
     this.#turnUsageStart = this.#usage ? { ...this.#usage } : null;
     this.#lastTurn = null;
@@ -606,6 +643,7 @@ export class Session implements HarnessSession {
       turnId !== this.#turnId
     )
       return;
+    this.#clearTurnStall();
     this.#settleAll();
     if (this.#turnStartedAt) {
       this.#lastTurn = {

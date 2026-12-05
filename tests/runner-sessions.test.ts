@@ -403,3 +403,37 @@ test("runner resubmits steering when the agent reports an expired turn", async (
   }
   assert.fail("the steering message was not resubmitted as a prompt");
 });
+
+test("runner closes a stalled turn instead of waiting forever", async (t) => {
+  const runtime = await createRuntime({ fixtureAgent: true, turnStallMs: 300 });
+  t.after(() => runtime.close());
+  const prompt = await runtime.action("prompt", {
+    id: randomUUID(),
+    text: "stall",
+    files: [],
+  });
+  assert.equal(prompt.status, 202);
+  let state = await runtime.snapshot();
+  for (
+    let attempt = 0;
+    attempt < 100 && state.status === "running";
+    attempt++
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    state = await runtime.snapshot();
+  }
+  assert.notEqual(state.status, "running");
+  assert.match(state.notice ?? "", /stopped responding/);
+  assert.ok(
+    state.entries.some(
+      (entry) => entry.kind === "assistant" && entry.text === "still working",
+    ),
+    "the streamed chunk must survive the watchdog",
+  );
+  const next = await runtime.action("prompt", {
+    id: randomUUID(),
+    text: "ping",
+    files: [],
+  });
+  assert.equal(next.status, 202);
+});

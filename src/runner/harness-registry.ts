@@ -110,6 +110,7 @@ const prepareOmp: PrepareHarness = async (context) => {
         mcpServers: context.mcpServers,
         agentDir,
         environment: context.environment,
+        turnStallMs: Number(context.environment.WH_TURN_STALL_MS) || undefined,
         commandCategories,
       }),
     readSettings: () => readHarnessSettings(command, agentDir),

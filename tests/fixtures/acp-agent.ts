@@ -103,6 +103,28 @@ for await (const line of lines) {
       }
       if (
         content?.some(
+          (block) => block.type === "text" && block.text === "stall",
+        )
+      ) {
+        // Stream once but never settle the request: exercises the runner's
+        // stalled-turn watchdog.
+        process.stdout.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "still working" },
+              },
+            },
+          })}\n`,
+        );
+        continue;
+      }
+      if (
+        content?.some(
           (block) => block.type === "text" && block.text === "steer-expired",
         )
       ) {
