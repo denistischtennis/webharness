@@ -35,7 +35,6 @@ import {
   fileContentResponse,
   fileTreeResponse,
   type WorkspaceFileLocation,
-  workspaceUploadMaxBytes,
   workspaceUploadResponse,
 } from "../shared/session.ts";
 import { GitChanges } from "./changes.tsx";
@@ -665,10 +664,6 @@ export function WorkspaceFiles({
       setError(null);
       try {
         for (const file of files) {
-          if (file.size > workspaceUploadMaxBytes)
-            throw new Error(
-              `${file.name || "file"} exceeds the 6 MiB upload limit.`,
-            );
           const path = directory ? `${directory}/${file.name}` : file.name;
           await postJson(
             base,

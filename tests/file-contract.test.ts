@@ -75,7 +75,7 @@ test("workspace mkdir contracts reject empty, absolute, and traversal paths", ()
   });
 });
 
-test("workspace upload contracts require a relative path and bounded base64", () => {
+test("workspace upload contracts require a relative path and valid base64", () => {
   assert.equal(
     workspaceUploadInput.safeParse({ path: "", content: "aGk=" }).success,
     false,
@@ -100,6 +100,13 @@ test("workspace upload contracts require a relative path and bounded base64", ()
       content: "!!!",
     }).success,
     false,
+  );
+  assert.equal(
+    workspaceUploadInput.safeParse({
+      path: "docs/big.bin",
+      content: "QUJD".repeat(2_097_153),
+    }).success,
+    true,
   );
   assert.equal(
     workspaceUploadInput.safeParse({

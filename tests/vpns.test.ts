@@ -82,6 +82,13 @@ test("VPN profiles support creation, assignment, toggling, and removal", {
     ).status,
     204,
   );
+  const guarded = portalState.parse(await (await call("portal", admin)).json());
+  assert.ok(guarded.mode === "accounts");
+  // A workspace without a profile can never opt out of the kill switch.
+  assert.equal(
+    guarded.workspaces.find(({ id }) => id === workspace.id)?.vpnEnabled,
+    true,
+  );
   assert.equal(
     (
       await call(`workspaces/${workspace.id}/vpn`, admin, {

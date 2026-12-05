@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   deleteOmpSession,
   parseOmpSession,
+  parseOmpSessionDetails,
   readOmpSessionPage,
 } from "../src/runner/native-session.ts";
 import { nativeHistoryResponse } from "../src/shared/session-lifecycle.ts";
@@ -62,7 +63,14 @@ const sample = [
     type: "message",
     id: "a2",
     parentId: "t1",
-    message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "Done" }],
+      usage: {
+        totalTokens: 12_345,
+        cost: { input: 0, output: 0, cacheRead: 0, total: 0.25 },
+      },
+    },
   }),
 ].join("\n");
 
@@ -87,7 +95,15 @@ test("parseOmpSession maps native messages onto the shared transcript contract",
   assert.ok(tool?.kind === "tool");
   assert.equal(tool.status, "completed");
   assert.equal(tool.text, "file body");
+  assert.deepEqual(parseOmpSessionDetails(sample, sessionId)?.usage, {
+    used: 12_345,
+    cost: 0.25,
+  });
   assert.equal(parseOmpSession(sample, randomUUID()), null);
+  // omp appends one line at a time; a partial trailing line must not discard
+  // the transcript that was already complete when the browser reloaded.
+  const partial = `${sample}\n{"type":"message","id":"a3"`;
+  assert.equal(parseOmpSession(partial, sessionId)?.length, 5);
 });
 
 test("readOmpSessionPage serves pages and query matches from the agent dir", async (t) => {
@@ -104,6 +120,7 @@ test("readOmpSessionPage serves pages and query matches from the agent dir", asy
   assert.equal(first.total, 5);
   assert.equal(first.entries.length, 2);
   assert.equal(first.nextCursor, 2);
+  assert.deepEqual(first.usage, { used: 12_345, cost: 0.25 });
   const rest = await readOmpSessionPage(agentDir, sessionId, {
     cursor: 2,
     limit: 10,

@@ -390,7 +390,9 @@ export const sessionSnapshot = z.object({
   usage: z
     .object({
       used: z.number().int().nonnegative(),
-      size: z.number().int().positive(),
+      // Null when only the native transcript reports usage and the model
+      // context window has not been announced by the agent yet.
+      size: z.number().int().positive().nullable(),
       cost: z.number().nonnegative().nullable(),
     })
     .nullable()
@@ -437,12 +439,15 @@ export const workspaceMkdirResponse = z
   .strict();
 export type WorkspaceMkdirInput = z.infer<typeof workspaceMkdirInput>;
 export type WorkspaceMkdirResponse = z.infer<typeof workspaceMkdirResponse>;
-/** Maximum raw size of one explorer upload; matches the 6 MiB Skill/Tool archive limit. */
-export const workspaceUploadMaxBytes = 6 * 1024 * 1024;
+/**
+ * Explorer uploads have no size cap; this value is exported as the Fastify
+ * route bodyLimit for upload routes (Fastify requires an integer > 0).
+ */
+export const workspaceUploadBodyLimit = Number.MAX_SAFE_INTEGER;
 export const workspaceUploadInput = z
   .object({
     path: workspacePathInput.refine((value) => value.length > 0),
-    content: z.base64().max(Math.ceil(workspaceUploadMaxBytes / 3) * 4),
+    content: z.base64(),
   })
   .strict();
 export type WorkspaceUploadInput = z.infer<typeof workspaceUploadInput>;

@@ -57,6 +57,7 @@ import {
   workspaceFileSearchResponse,
   workspaceMkdirInput,
   workspaceMkdirResponse,
+  workspaceUploadBodyLimit,
   workspaceUploadInput,
   workspaceUploadResponse,
 } from "../shared/session.ts";
@@ -702,9 +703,7 @@ app.post("/api/sessions/:sessionId/config", async (request, reply) => {
   if (!(await session.configure(input.data)))
     return reply
       .code(409)
-      .send(
-        sendError("That session setting is unavailable or the turn is busy."),
-      );
+      .send(sendError("That session setting is unavailable."));
   return reply.code(204).send();
 });
 app.post("/api/sessions/:sessionId/reconnect", async (request, reply) => {
@@ -853,24 +852,28 @@ app.post("/api/mkdir", async (request, reply) => {
     .code(201)
     .send(workspaceMkdirResponse.parse({ path: relative(cwd, target) }));
 });
-app.post("/api/upload", async (request, reply) => {
-  const input = workspaceUploadInput.safeParse(request.body);
-  if (!input.success)
-    return reply.code(400).send(sendError("Invalid workspace upload."));
-  const target = resolve(cwd, input.data.path);
-  const parent = await realpath(dirname(target)).catch(() => null);
-  if (!parent || (parent !== cwd && !parent.startsWith(`${cwd}${sep}`)))
-    return reply.code(403).send(sendError("Path is outside the workspace."));
-  const existing = await lstat(target).catch(() => undefined);
-  if (existing?.isSymbolicLink())
-    return reply
-      .code(409)
-      .send(sendError("A symlink already exists at that path."));
-  if (existing?.isDirectory())
-    return reply.code(409).send(sendError("A folder exists at that path."));
-  await writeFile(target, Buffer.from(input.data.content, "base64"));
-  return workspaceUploadResponse.parse({ path: relative(cwd, target) });
-});
+app.post(
+  "/api/upload",
+  { bodyLimit: workspaceUploadBodyLimit },
+  async (request, reply) => {
+    const input = workspaceUploadInput.safeParse(request.body);
+    if (!input.success)
+      return reply.code(400).send(sendError("Invalid workspace upload."));
+    const target = resolve(cwd, input.data.path);
+    const parent = await realpath(dirname(target)).catch(() => null);
+    if (!parent || (parent !== cwd && !parent.startsWith(`${cwd}${sep}`)))
+      return reply.code(403).send(sendError("Path is outside the workspace."));
+    const existing = await lstat(target).catch(() => undefined);
+    if (existing?.isSymbolicLink())
+      return reply
+        .code(409)
+        .send(sendError("A symlink already exists at that path."));
+    if (existing?.isDirectory())
+      return reply.code(409).send(sendError("A folder exists at that path."));
+    await writeFile(target, Buffer.from(input.data.content, "base64"));
+    return workspaceUploadResponse.parse({ path: relative(cwd, target) });
+  },
+);
 app.post("/api/sessions/:sessionId/search-files", async (request, reply) => {
   sessionParams.parse(request.params);
   const input = workspaceFileSearchInput.safeParse(request.body);

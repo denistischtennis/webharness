@@ -4,6 +4,7 @@ import serveStatic from "@fastify/static";
 import Fastify from "fastify";
 import { apiHost, apiPort, socketPath } from "../shared/config.ts";
 import { harnessById } from "../shared/harness.ts";
+import { workspaceUploadBodyLimit } from "../shared/session.ts";
 import { forward } from "./forward.ts";
 import { readGatewayConfig } from "./model-config.ts";
 import { ModelAccounts } from "./models.ts";
@@ -148,6 +149,7 @@ if (accountsMode) {
     });
   for (const route of [
     "prompt",
+    "steer",
     "permission",
     "cancel",
     "reconnect",
@@ -169,11 +171,15 @@ if (accountsMode) {
     "download",
     "git-status",
     "git-diff",
-    "upload",
   ] as const)
     app.post(`/api/${route}`, (request, reply) =>
       forward(socketPath, `/api/${route}`, request, reply),
     );
+  app.post(
+    "/api/upload",
+    { bodyLimit: workspaceUploadBodyLimit },
+    (request, reply) => forward(socketPath, "/api/upload", request, reply),
+  );
 }
 const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
 if (existsSync(dist)) await app.register(serveStatic, { root: dist });

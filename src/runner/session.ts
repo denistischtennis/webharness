@@ -495,11 +495,13 @@ export class Session implements HarnessSession {
           this.#finish(
             generation,
             stopReason === "cancelled" ? "Turn stopped." : null,
+            input.id,
           ),
         () =>
           this.#finish(
             generation,
             "The turn failed. Check the model and provider configuration.",
+            input.id,
           ),
       );
     return "accepted";
@@ -536,6 +538,17 @@ export class Session implements HarnessSession {
           _meta: { steering: { queue: input.queue } },
         },
       );
+      if (response.outcome === "promptRequired") {
+        // The agent confirms that no turn is active. Drop the stale turn and
+        // submit the same message as a normal prompt instead of losing it.
+        this.#projection.rejectUser(entry);
+        const staleTurn = this.#turnId;
+        if (staleTurn) this.#finish(this.#generation, null, staleTurn);
+        else this.#publish();
+        return (await this.prompt(input)) === "accepted"
+          ? "accepted"
+          : "unavailable";
+      }
       if (response.outcome !== "injected") {
         this.#projection.rejectUser(entry);
         this.#publish();
@@ -551,8 +564,9 @@ export class Session implements HarnessSession {
   }
 
   async configure(input: SessionConfigInput): Promise<boolean> {
-    if (!this.#ready || !this.#connection || !this.#sessionId || this.#turnId)
-      return false;
+    // omp applies model and effort changes to the next provider request, so a
+    // running turn must not block the selector.
+    if (!this.#ready || !this.#connection || !this.#sessionId) return false;
     const option = this.#configOptions.find(({ id }) => id === input.id);
     if (
       !option ||
@@ -584,11 +598,12 @@ export class Session implements HarnessSession {
       return false;
     }
   }
-  #finish(generation: number, notice: string | null) {
+  #finish(generation: number, notice: string | null, turnId: string | null) {
     if (
       generation !== this.#generation ||
       !this.#connection ||
-      this.#connection.signal.aborted
+      this.#connection.signal.aborted ||
+      turnId !== this.#turnId
     )
       return;
     this.#settleAll();
@@ -685,9 +700,24 @@ export class Session implements HarnessSession {
   async history(
     input: NativeHistoryInput,
   ): Promise<NativeHistoryResponse | null> {
-    return this.#options.agentDir && this.#sessionId
-      ? readOmpSessionPage(this.#options.agentDir, this.#sessionId, input)
-      : null;
+    if (!this.#options.agentDir || !this.#sessionId) return null;
+    const page = await readOmpSessionPage(
+      this.#options.agentDir,
+      this.#sessionId,
+      input,
+    );
+    if (page?.usage && !this.#usage) {
+      // ACP does not always announce usage after session/load. Recover the
+      // last known context occupancy from the native transcript instead of
+      // showing an empty context control after a reload.
+      this.#usage = {
+        used: page.usage.used,
+        size: null,
+        cost: page.usage.cost,
+      };
+      this.#publish();
+    }
+    return page;
   }
 
   async deleteNative(removeNative: boolean): Promise<boolean> {

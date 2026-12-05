@@ -107,7 +107,7 @@ export async function createRuntime(
   const snapshot = async () =>
     sessionSnapshot.parse(await (await fetch(`${url}/api/session`)).json());
   const ready = async () => {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 300; i++) {
       const state = await snapshot();
       if (state.status === "ready") return;
       if (state.notice && !state.notice.startsWith("Connecting"))

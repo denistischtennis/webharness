@@ -40,12 +40,12 @@ import {
   type DragEvent,
   type FormEvent,
   type ReactNode,
+  startTransition,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -227,11 +227,13 @@ function ContextControl({
         aria-expanded={open}
         aria-haspopup="dialog"
         title={
-          contextWindow
-            ? snapshot.usage
+          snapshot.usage
+            ? contextWindow
               ? `${Math.round(ringPercent)}% · ${snapshot.usage.used.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`
-              : `Context window · ${contextWindow.toLocaleString()} tokens`
-            : "Context information"
+              : `${snapshot.usage.used.toLocaleString()} tokens used`
+            : contextWindow
+              ? `Context window · ${contextWindow.toLocaleString()} tokens`
+              : "Context information"
         }
         onClick={() => setOpen((value) => !value)}
       >
@@ -283,14 +285,16 @@ function ContextControl({
               </span>
             )}
           </header>
-          {contextWindow ? (
+          {snapshot.usage || contextWindow ? (
             <div className="context-usage">
               <strong>
                 {snapshot.usage
-                  ? `${snapshot.usage.used.toLocaleString()} / ${contextWindow.toLocaleString()}`
-                  : contextWindow.toLocaleString()}
+                  ? contextWindow
+                    ? `${snapshot.usage.used.toLocaleString()} / ${contextWindow.toLocaleString()}`
+                    : `${snapshot.usage.used.toLocaleString()} tokens used`
+                  : contextWindow?.toLocaleString()}
               </strong>
-              {snapshot.usage && (
+              {snapshot.usage && contextWindow && (
                 <span className="context-meter">
                   <span
                     style={{ width: `${ringPercent}%`, background: ringTone }}
@@ -298,7 +302,9 @@ function ContextControl({
                 </span>
               )}
               <small>
-                Window {contextWindow.toLocaleString()} tokens
+                {contextWindow
+                  ? `Window ${contextWindow.toLocaleString()} tokens`
+                  : "Context window not reported by the agent yet."}
                 {modelCapacity?.maxOutputTokens
                   ? ` · Max output ${modelCapacity.maxOutputTokens.toLocaleString()}`
                   : ""}
@@ -1452,11 +1458,15 @@ export function Conversation({
   const [draftStore] = useState(
     () => drafts?.get(base) ?? createDraft(draftStorageKey(base)),
   );
-  const {
-    text: draft,
-    attachments,
-    sentAttachments,
-  } = useSyncExternalStore(draftStore.subscribe, draftStore.read);
+  // A normal subscription keeps keystrokes as regular updates. React's
+  // useSyncExternalStore forces synchronous re-renders, which can hit the
+  // nested-update limit while a long transcript is still rendering.
+  const [draftState, setDraftState] = useState(draftStore.read);
+  const { text: draft, attachments, sentAttachments } = draftState;
+  useEffect(
+    () => draftStore.subscribe(() => setDraftState(draftStore.read())),
+    [draftStore],
+  );
   const [pending, setPending] = useState(false);
   const [compacting, setCompacting] = useState(false);
   const [submitted, setSubmitted] = useState<string | null>(null);
@@ -1555,7 +1565,7 @@ export function Conversation({
               // OS notification failures do not invalidate the live SSE snapshot.
             }
           }
-          setSnapshot(data.data);
+          startTransition(() => setSnapshot(data.data));
           setConnected(true);
           setSubmitted(null);
         } catch {
@@ -1578,29 +1588,47 @@ export function Conversation({
   useEffect(() => {
     const abort = new AbortController();
     setHistoryBusy(true);
-    void fetchHistory(
-      base,
-      { direction: "backward", limit: historyLimit },
-      abort.signal,
-    )
-      .then((page) => {
-        if (abort.signal.aborted || !page) return;
-        setHistory(page.entries);
-        setOlderCursor(page.nextCursor);
-      })
-      .catch((failure: unknown) => {
-        if (!abort.signal.aborted)
-          setError(
-            failure instanceof Error
-              ? failure.message
-              : "The stored history could not be read.",
-          );
-      })
-      .finally(() => {
-        if (!abort.signal.aborted) setHistoryBusy(false);
-      });
+    let retry: number | undefined;
+    let attempts = 0;
+    function loadHistory(): void {
+      retry = undefined;
+      void fetchHistory(
+        base,
+        { direction: "backward", limit: historyLimit },
+        abort.signal,
+      )
+        .then((page) => {
+          if (abort.signal.aborted) return;
+          if (!page) {
+            // The runner may still be restoring the omp session, or omp may be
+            // appending a partial transcript line mid-turn. Both resolve on
+            // their own, so keep the surface usable and retry in the background.
+            setHistoryBusy(false);
+            if (attempts++ < 40) {
+              retry = window.setTimeout(loadHistory, 500);
+              return;
+            }
+            return;
+          }
+          setHistory(page.entries);
+          setOlderCursor(page.nextCursor);
+        })
+        .catch((failure: unknown) => {
+          if (!abort.signal.aborted)
+            setError(
+              failure instanceof Error
+                ? failure.message
+                : "The stored history could not be read.",
+            );
+        })
+        .finally(() => {
+          if (!abort.signal.aborted && !retry) setHistoryBusy(false);
+        });
+    }
+    loadHistory();
     return () => {
       abort.abort();
+      if (retry !== undefined) window.clearTimeout(retry);
       olderRequest.current?.abort();
       searchRequest.current?.abort();
     };
@@ -1999,12 +2027,13 @@ export function Conversation({
     [history, snapshot?.entries],
   );
 
-  const visible =
-    results?.entries ?? mergeTranscript(history, snapshot?.entries ?? []);
-  const rows = transcriptRows(
-    visible,
-    snapshot?.status === "running",
-    preferences,
+  const visible = useMemo(
+    () => results?.entries ?? mergeTranscript(history, snapshot?.entries ?? []),
+    [history, results?.entries, snapshot?.entries],
+  );
+  const rows = useMemo(
+    () => transcriptRows(visible, snapshot?.status === "running", preferences),
+    [visible, snapshot?.status, preferences],
   );
   const permission = snapshot?.permission;
   const label =
@@ -2737,7 +2766,7 @@ export function Conversation({
                                   ? (selectedModelId ?? option.currentValue)
                                   : option.currentValue
                               }
-                              disabled={actionsDisabled || busy}
+                              disabled={actionsDisabled}
                               onChange={(event) =>
                                 void action("config", {
                                   id: option.id,

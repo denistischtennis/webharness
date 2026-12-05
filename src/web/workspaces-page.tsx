@@ -612,8 +612,8 @@ function WorkspaceSettingsDialog({
             <input
               type="checkbox"
               aria-labelledby="settings-vpn-title"
-              checked={vpnEnabled}
-              disabled={vpnBusy}
+              checked={workspace.vpnName === "" ? true : vpnEnabled}
+              disabled={vpnBusy || workspace.vpnName === ""}
               onChange={(event) => void saveVpn(event.currentTarget.checked)}
             />
             {workspace.vpnName === ""
@@ -622,7 +622,7 @@ function WorkspaceSettingsDialog({
           </label>
           <small>
             {workspace.vpnName === ""
-              ? "No profile attached — egress stays LAN-only. Add one in the VPN tab."
+              ? "No profile attached — the kill switch is always on and egress stays LAN-only. Add a profile in the VPN tab."
               : "Profile routing takes effect on the next workspace start."}
           </small>
         </section>

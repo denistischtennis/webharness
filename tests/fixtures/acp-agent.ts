@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const rpc = process.argv.includes("rpc");
+let expiredSteering = false;
 
 for await (const line of lines) {
   if (rpc) {
@@ -99,6 +100,25 @@ for await (const line of lines) {
       ) {
         result = { stopReason: "end_turn" };
         break;
+      }
+      if (
+        content?.some(
+          (block) => block.type === "text" && block.text === "steer-expired",
+        )
+      ) {
+        // Keep the runner's turn registered while the agent already considers
+        // it finished; steering then reports promptRequired.
+        expiredSteering = true;
+        setTimeout(() => {
+          process.stdout.write(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              id: message.id,
+              result: { stopReason: "end_turn" },
+            })}\n`,
+          );
+        }, 500);
+        continue;
       }
       for (const update of [
         {
@@ -204,6 +224,11 @@ for await (const line of lines) {
       break;
     }
     case "_session/steering":
+      if (expiredSteering) {
+        expiredSteering = false;
+        result = { outcome: "promptRequired" };
+        break;
+      }
       result = {
         outcome: "injected",
         queue:

@@ -254,7 +254,7 @@ export class Accounts {
         name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp',
         auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1)),
         ports TEXT,
-        vpn_enabled INTEGER NOT NULL DEFAULT 0, vpn_config TEXT, vpn_auth TEXT,
+        vpn_enabled INTEGER NOT NULL DEFAULT 1, vpn_config TEXT, vpn_auth TEXT,
         vpn_id TEXT,
         dockerfile TEXT, build_context BLOB, build_context_name TEXT, active_build_id TEXT,
         provisioning_state TEXT NOT NULL DEFAULT 'ready',
@@ -298,6 +298,11 @@ export class Accounts {
       ) STRICT;
     `);
     this.#migrateLegacyVpn(db);
+    // A workspace without a VPN profile may only reach the LAN. Workspaces
+    // created before the kill switch existed must not fall back to open egress.
+    db.exec(
+      "UPDATE workspaces SET vpn_enabled = 1 WHERE vpn_id IS NULL AND vpn_enabled = 0",
+    );
   }
 
   #migrateLegacyVpn(db: DatabaseSync): void {
@@ -872,7 +877,7 @@ export class Accounts {
         .prepare(
           "UPDATE workspaces SET vpn_enabled = ?, vpn_id = ? WHERE id = ?",
         )
-        .run(input.enabled ? 1 : 0, input.vpnId, id);
+        .run(input.vpnId === null || input.enabled ? 1 : 0, input.vpnId, id);
       this.audit(actor.username, "workspace.vpn.configure", id, "success");
       return true;
     });
@@ -1006,7 +1011,7 @@ export class Accounts {
   ): boolean {
     const result = this.#db
       .prepare(
-        "UPDATE workspaces SET vpn_id = NULL WHERE id = ? AND vpn_id = ? AND (? = 'admin' OR owner_id = ?)",
+        "UPDATE workspaces SET vpn_id = NULL, vpn_enabled = 1 WHERE id = ? AND vpn_id = ? AND (? = 'admin' OR owner_id = ?)",
       )
       .run(workspaceId, vpnId, actor.role, actor.id);
     if (result.changes)

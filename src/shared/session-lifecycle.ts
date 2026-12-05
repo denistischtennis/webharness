@@ -29,6 +29,13 @@ export const nativeHistoryResponse = z
     total: z.number().int().min(0),
     nextCursor: z.number().int().min(0).nullable(),
     entries: z.array(sessionEntry),
+    usage: z
+      .object({
+        used: z.number().int().nonnegative(),
+        cost: z.number().nonnegative().nullable(),
+      })
+      .nullable()
+      .default(null),
   })
   .strict();
 
@@ -52,5 +59,6 @@ export function historyPage(
     total,
     entries: entries.slice(start, end),
     nextCursor: backward ? start || null : end < total ? end : null,
+    usage: null,
   };
 }

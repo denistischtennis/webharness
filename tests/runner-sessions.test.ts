@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { sessionSnapshot } from "../src/shared/session.ts";
+import { createRuntime } from "./fixtures/runtime.ts";
 
 const agent = fileURLToPath(
   new URL("./fixtures/acp-agent.ts", import.meta.url),
@@ -334,4 +335,49 @@ test("runner uploads workspace files, overwriting regular files only", async (t)
   });
   assert.equal(ontoSymlink.status, 409, ontoSymlink.body);
   assert.match(ontoSymlink.body, /A symlink already exists at that path\./);
+});
+
+test("runner resubmits steering when the agent reports an expired turn", async (t) => {
+  const runtime = await createRuntime({ fixtureAgent: true });
+  t.after(() => runtime.close());
+  const prompt = await runtime.action("prompt", {
+    id: randomUUID(),
+    text: "steer-expired",
+    files: [],
+  });
+  assert.equal(prompt.status, 202);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if ((await runtime.snapshot()).turnId) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const steered = await runtime.action("steer", {
+    id: randomUUID(),
+    text: "after the turn",
+    files: [],
+    queue: "steering",
+  });
+  assert.equal(steered.status, 202, await steered.text());
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const state = await runtime.snapshot();
+    if (
+      state.status === "ready" &&
+      state.entries.some(
+        (entry) => entry.kind === "user" && entry.text === "after the turn",
+      )
+    ) {
+      // The first prompt answers late; it must not settle the new turn.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const settled = await runtime.snapshot();
+      assert.equal(settled.status, "ready");
+      assert.equal(
+        settled.entries.filter(
+          (entry) => entry.kind === "user" && entry.text === "after the turn",
+        ).length,
+        1,
+      );
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail("the steering message was not resubmitted as a prompt");
 });

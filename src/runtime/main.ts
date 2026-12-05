@@ -12,6 +12,7 @@ import {
   runtimeDiagnostic,
   workspaceRegistrationInput,
 } from "../shared/runtime.ts";
+import { workspaceUploadBodyLimit } from "../shared/session.ts";
 import { terminalId } from "../shared/terminal.ts";
 import { toolSyncBodyLimit } from "../shared/tool-package.ts";
 import {
@@ -295,6 +296,8 @@ for (const [method, route] of workspaceRoutes) {
   if (method === "GET") app.get(path, handler);
   else if (route === "global-tools-sync")
     app.post(path, { bodyLimit: toolSyncBodyLimit() }, handler);
+  else if (route === "upload")
+    app.post(path, { bodyLimit: workspaceUploadBodyLimit }, handler);
   else app.post(path, handler);
 }
 for (const [method, route] of terminalRoutes) {

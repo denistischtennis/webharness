@@ -18,7 +18,12 @@ import {
 const sessionFilePattern = /_([0-9a-f-]{36})\.jsonl$/;
 // Keep only the most recently read projection. The native file is authoritative.
 let cachedHistory:
-  | { file: string; version: string; entries: SessionEntry[] }
+  | {
+      file: string;
+      version: string;
+      entries: SessionEntry[];
+      usage: NativeSessionUsage | null;
+    }
   | undefined;
 
 async function findSessionFile(
@@ -54,12 +59,17 @@ type NativeBlock = {
   name?: string;
   arguments?: unknown;
 };
+type NativeUsage = {
+  totalTokens?: number;
+  cost?: { total?: number };
+};
 type NativeMessage = {
   role?: string;
   content?: NativeBlock[];
   toolCallId?: string;
   toolName?: string;
   isError?: boolean;
+  usage?: NativeUsage;
 };
 type NativeLine = {
   type?: string;
@@ -68,6 +78,7 @@ type NativeLine = {
   summary?: string;
   message?: NativeMessage;
 };
+export type NativeSessionUsage = { used: number; cost: number | null };
 
 const historyTextLimit = 48_000;
 const clip = (text: string) =>
@@ -80,16 +91,33 @@ export function parseOmpSession(
   fileContent: string,
   nativeSessionId: string,
 ): SessionEntry[] | null {
+  return parseOmpSessionDetails(fileContent, nativeSessionId)?.entries ?? null;
+}
+
+export interface OmpSessionDetails {
+  entries: SessionEntry[];
+  usage: NativeSessionUsage | null;
+}
+
+export function parseOmpSessionDetails(
+  fileContent: string,
+  nativeSessionId: string,
+): OmpSessionDetails | null {
   const lines = fileContent.split("\n");
+  const lastContentLine = lines.findLastIndex((line) => line.trim() !== "");
   let headerMatched = false;
+  let usage: NativeSessionUsage | null = null;
   const entries: SessionEntry[] = [];
   const tools = new Map<string, Extract<SessionEntry, { kind: "tool" }>>();
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (!line.trim()) continue;
     let parsed: NativeLine;
     try {
       parsed = JSON.parse(line) as NativeLine;
     } catch {
+      // A live turn appends one line at a time. An incomplete trailing line is
+      // expected and must not hide the rest of the transcript.
+      if (index === lastContentLine) break;
       return null;
     }
     if (!headerMatched) {
@@ -126,6 +154,19 @@ export function parseOmpSession(
       };
       entries.push(entry);
     } else if (message.role === "assistant") {
+      if (message.usage) {
+        const total = message.usage.totalTokens;
+        if (typeof total === "number" && Number.isFinite(total) && total > 0) {
+          const cost = message.usage.cost?.total;
+          usage = {
+            used: Math.round(total),
+            cost:
+              typeof cost === "number" && Number.isFinite(cost) && cost >= 0
+                ? cost
+                : null,
+          };
+        }
+      }
       const blocks = message.content ?? [];
       const thinking = blocks
         .filter((block) => block.type === "thinking")
@@ -198,7 +239,7 @@ export function parseOmpSession(
       }
     }
   }
-  return headerMatched ? entries : null;
+  return headerMatched ? { entries, usage } : null;
 }
 
 /** Locate the native transcript for a session id, rejecting outside paths. */
@@ -225,25 +266,29 @@ export async function readOmpSessionPage(
   if (file === null) return null;
   const info = await stat(file, { bigint: true });
   const version = `${info.ino}:${info.size}:${info.ctimeNs}`;
-  let all =
+  let cached =
     cachedHistory?.file === file && cachedHistory.version === version
-      ? cachedHistory.entries
+      ? cachedHistory
       : null;
-  if (!all) {
-    all = parseOmpSession(await readFile(file, "utf8"), nativeSessionId);
-    if (!all) return null;
-    cachedHistory = { file, version, entries: all };
+  if (!cached) {
+    const parsed = parseOmpSessionDetails(
+      await readFile(file, "utf8"),
+      nativeSessionId,
+    );
+    if (!parsed) return null;
+    cached = { file, version, ...parsed };
+    cachedHistory = cached;
   }
   const needle = input.query?.toLocaleLowerCase();
   const matches = needle
-    ? all.filter((entry) =>
+    ? cached.entries.filter((entry) =>
         [entry.kind === "tool" ? `${entry.title} ${entry.text}` : entry.text]
           .join(" ")
           .toLocaleLowerCase()
           .includes(needle),
       )
-    : all;
-  return historyPage(matches, input);
+    : cached.entries;
+  return { ...historyPage(matches, input), usage: cached.usage };
 }
 
 export async function deleteOmpSession(
