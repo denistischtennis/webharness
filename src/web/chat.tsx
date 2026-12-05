@@ -1699,21 +1699,14 @@ export function Conversation({
   );
   const sessionModelOptions =
     currentModel?.type === "select" ? currentModel.options : [];
-  const modelOptions = [
-    ...sessionModelOptions,
-    ...(models ?? [])
-      .filter(
-        (model) =>
-          model.apiFormat === harnessRegistry[harness.id].modelApiFormat,
-      )
-      .filter(
-        ({ id }) =>
-          !sessionModelOptions.some(
-            ({ value }) => value === id || value.endsWith(`/${id}`),
-          ),
-      )
-      .map(({ id, name }) => ({ value: id, name })),
-  ];
+  const modelOptions = sessionModelOptions.length
+    ? sessionModelOptions
+    : (models ?? [])
+        .filter(
+          (model) =>
+            model.apiFormat === harnessRegistry[harness.id].modelApiFormat,
+        )
+        .map(({ id, name }) => ({ value: id, name }));
   const desiredModelId =
     accountModel ??
     (currentModel?.type === "select" ? currentModel.currentValue : undefined);
