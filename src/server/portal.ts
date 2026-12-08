@@ -81,19 +81,12 @@ import {
   terminalResizeInput,
 } from "../shared/terminal.ts";
 import { toolArchiveMaxBytes } from "../shared/tool-package.ts";
-import {
-  workspaceImageBuildInput,
-  workspaceImageBuildResult,
-  workspaceImageBuildStatus,
-  workspaceImageRollbackInput,
-  workspaceImageSettings,
-} from "../shared/workspace-image.ts";
 import { type Actor, openAccounts, sessionLifetime } from "./accounts.ts";
 import { forward } from "./forward.ts";
 import { GlobalMcps } from "./global-mcps.ts";
 import { GlobalSkills } from "./global-skills.ts";
 import { GlobalTools } from "./global-tools.ts";
-import type { GatewayConfig } from "./model-config.ts";
+import { type GatewayConfig, providerUrl } from "./model-config.ts";
 import type { ModelAccounts } from "./models.ts";
 import { sendPwaManifest } from "./pwa.ts";
 
@@ -114,8 +107,6 @@ const skillDownloadParams = z.object({
 const mcpDownloadParams = z.object({ id: globalMcpRemoveInput.shape.id });
 const toolDownloadParams = z.object({ id: globalToolRemoveInput.shape.id });
 const cookieName = "wh_session";
-const defaultWorkspaceDockerfile = (baseImageId: string) =>
-  `FROM ${baseImageId}\n\nUSER root\n# Add workspace-specific packages and files here.\n\nUSER node\n`;
 const responseError = (reply: FastifyReply, status: number, error: string) =>
   reply.code(status).send({ error });
 const invalidWorkspaceAction = (
@@ -163,6 +154,7 @@ function runtimeCall(
   method: "GET" | "POST",
   path: string,
   body?: object,
+  timeoutMs = 30_000,
 ): Promise<{ status: number; payload: unknown }> {
   const result = Promise.withResolvers<{ status: number; payload: unknown }>();
   const encoded = body === undefined ? undefined : JSON.stringify(body);
@@ -180,15 +172,22 @@ function runtimeCall(
             },
     },
     async (response) => {
-      let text = "";
-      for await (const chunk of response) text += String(chunk);
-      result.resolve({
-        status: response.statusCode ?? 502,
-        payload: text ? JSON.parse(text) : null,
-      });
+      try {
+        let text = "";
+        for await (const chunk of response) text += String(chunk);
+        result.resolve({
+          status: response.statusCode ?? 502,
+          payload: text ? JSON.parse(text) : null,
+        });
+      } catch (failure) {
+        result.reject(failure);
+      }
     },
   );
   request.once("error", result.reject);
+  request.setTimeout(timeoutMs, () =>
+    request.destroy(new Error("Runtime request timed out.")),
+  );
   request.end(encoded);
   return result.promise;
 }
@@ -210,8 +209,7 @@ export async function registerPortal(
   const accounts = await openAccounts();
   const live = new Set<LiveRequest>();
   let authInFlight = 0;
-  let failedAuth = 0;
-  let authReset = Date.now() + 60_000;
+  const authFailures = new Map<string, { count: number; resetAt: number }>();
 
   await Promise.all(
     accounts.runtimeWorkspaces().map(async (workspace) => {
@@ -358,7 +356,7 @@ export async function registerPortal(
           .accountWorkspaces(accountId)
           .filter(({ id }) => id === workspaceId)
       : accounts.accountWorkspaces(accountId);
-    const archives = await skills.archives(accountId);
+    const archives = await skills.customArchives(accountId);
     for (const workspace of workspaces) {
       const registration = await runtimeCall(
         runtimeSocket,
@@ -457,6 +455,7 @@ export async function registerPortal(
           "POST",
           `/api/workspaces/${workspace.id}/global-tools-sync`,
           { tools: packages },
+          300_000,
         );
       }),
     );
@@ -490,14 +489,21 @@ export async function registerPortal(
   }
 
   async function login(
+    source: string,
     reply: FastifyReply,
     run: () => Promise<string | undefined>,
   ) {
-    if (Date.now() >= authReset) {
-      failedAuth = 0;
-      authReset = Date.now() + 60_000;
+    const now = Date.now();
+    let failures = authFailures.get(source);
+    if (failures === undefined || now >= failures.resetAt) {
+      failures = { count: 0, resetAt: now + 60_000 };
+      authFailures.set(source, failures);
+      if (authFailures.size > 1_024) {
+        for (const [key, entry] of authFailures)
+          if (now >= entry.resetAt) authFailures.delete(key);
+      }
     }
-    if (authInFlight >= 4 || failedAuth >= 30)
+    if (authInFlight >= 4 || failures.count >= 30)
       return responseError(
         reply,
         429,
@@ -507,9 +513,10 @@ export async function registerPortal(
     try {
       const bare = await run();
       if (!bare) {
-        failedAuth++;
+        failures.count++;
         return responseError(reply, 401, "Invalid credentials or invitation.");
       }
+      authFailures.delete(source);
       setCookie(reply, bare, sessionLifetime / 1000);
       return reply.code(204).send();
     } finally {
@@ -762,7 +769,7 @@ export async function registerPortal(
     const input = loginInput.safeParse(request.body);
     if (!input.success)
       return responseError(reply, 400, "Invalid sign-in details.");
-    return login(reply, () =>
+    return login(request.ip, reply, () =>
       accounts.signIn(input.data.username, input.data.password),
     );
   });
@@ -770,7 +777,7 @@ export async function registerPortal(
     const input = redeemInput.safeParse(request.body);
     if (!input.success)
       return responseError(reply, 400, "Invalid invitation or password.");
-    return login(reply, () =>
+    return login(request.ip, reply, () =>
       accounts.redeem(input.data.code, input.data.password),
     );
   });
@@ -862,10 +869,7 @@ export async function registerPortal(
       runtimeSocket,
       "POST",
       "/api/workspaces/register",
-      {
-        ...accounts.runtimeWorkspace(actor, workspace.id),
-        autoStop: workspace.autoStop,
-      },
+      accounts.runtimeWorkspace(actor, workspace.id),
     );
     if (registration.status !== 204)
       return responseError(
@@ -892,10 +896,7 @@ export async function registerPortal(
       runtimeSocket,
       "POST",
       "/api/workspaces/register",
-      {
-        ...accounts.runtimeWorkspace(actor, workspace.id),
-        autoStop: workspace.autoStop,
-      },
+      accounts.runtimeWorkspace(actor, workspace.id),
     );
     if (registration.status !== 204)
       return responseError(reply, 502, "Workspace VPN could not be applied.");
@@ -1007,191 +1008,11 @@ export async function registerPortal(
       runtimeSocket,
       "POST",
       "/api/workspaces/register",
-      {
-        ...accounts.runtimeWorkspace(actor, workspace.id),
-        autoStop: workspace.autoStop,
-      },
+      accounts.runtimeWorkspace(actor, workspace.id),
     );
     if (registration.status !== 204)
       return responseError(reply, 502, "Workspace ports could not be applied.");
     return reply.code(204).send();
-  });
-  app.get("/api/workspaces/:id/image", async (request, reply) => {
-    const actor = authenticate(request, reply);
-    if (!actor) return reply;
-    const params = workspaceParams.safeParse(request.params);
-    if (!params.success || !accounts.canAccess(actor, params.data.id))
-      return responseError(reply, 404, "Workspace not found.");
-    const source = accounts.workspaceImageSource(actor, params.data.id);
-    if (!source) return responseError(reply, 404, "Workspace not found.");
-    const diagnostic = await runtimeCall(
-      runtimeSocket,
-      "GET",
-      `/api/workspaces/${params.data.id}/diagnostic`,
-    );
-    const baseImageId =
-      diagnostic.status === 200 &&
-      diagnostic.payload &&
-      typeof diagnostic.payload === "object" &&
-      "baseImage" in diagnostic.payload &&
-      typeof diagnostic.payload.baseImage === "string"
-        ? diagnostic.payload.baseImage
-        : (process.env.WH_WORKSPACE_IMAGE ?? "");
-    const defaultDockerfile = defaultWorkspaceDockerfile(baseImageId);
-    return workspaceImageSettings.parse({
-      baseImageId,
-      defaultDockerfile,
-      dockerfile: source.dockerfile ?? defaultDockerfile,
-      contextName: source.contextName,
-      activeBuildId: source.activeBuildId,
-      history: source.history,
-    });
-  });
-  app.post("/api/workspaces/:id/image/build", async (request, reply) => {
-    const actor = authenticate(request, reply);
-    if (!actor) return reply;
-    const params = workspaceParams.safeParse(request.params);
-    const input = workspaceImageBuildInput.safeParse(request.body);
-    if (!params.success || !input.success)
-      return responseError(reply, 400, "Invalid workspace image build.");
-    if (!accounts.canAccess(actor, params.data.id))
-      return responseError(reply, 404, "Workspace not found.");
-    if (input.data.activate && (await workspaceBusy(params.data.id)))
-      return responseError(
-        reply,
-        409,
-        "Wait for active sessions before rebuilding the workspace.",
-      );
-    if (!(await requireRegisteredWorkspace(actor, params.data.id, reply)))
-      return reply;
-    const source = accounts.workspaceImageSource(actor, params.data.id);
-    if (!source) return responseError(reply, 404, "Workspace not found.");
-    const context =
-      input.data.contextZip === undefined
-        ? source.context
-        : input.data.contextZip === null
-          ? null
-          : Buffer.from(input.data.contextZip, "base64");
-    const contextName =
-      input.data.contextName === undefined
-        ? source.contextName
-        : input.data.contextName;
-    const built = await runtimeCall(
-      runtimeSocket,
-      "POST",
-      `/api/workspaces/${params.data.id}/image-build`,
-      {
-        dockerfile: input.data.dockerfile,
-        contextZip: context?.toString("base64") ?? null,
-        contextName,
-      },
-    );
-    if (built.status !== 200) {
-      const error =
-        built.payload &&
-        typeof built.payload === "object" &&
-        "error" in built.payload &&
-        typeof built.payload.error === "string"
-          ? built.payload.error
-          : "Workspace image build failed.";
-      return responseError(reply, built.status, error);
-    }
-    const result = workspaceImageBuildResult.parse(built.payload);
-    const buildId = accounts.recordWorkspaceImageBuild(actor, params.data.id, {
-      dockerfile: input.data.dockerfile,
-      context,
-      contextName,
-      imageId: result.imageId,
-      log: result.log,
-    });
-    if (!buildId) return responseError(reply, 404, "Workspace not found.");
-    if (input.data.activate) {
-      const activated = await runtimeCall(
-        runtimeSocket,
-        "POST",
-        `/api/workspaces/${params.data.id}/image-activate`,
-        { imageId: result.imageId },
-      );
-      if (activated.status !== 200) {
-        accounts.activateWorkspaceImageBuild(actor, params.data.id, null);
-        await registerWorkspace(actor, params.data.id);
-        return responseError(reply, 502, "The built image could not start.");
-      }
-      accounts.activateWorkspaceImageBuild(actor, params.data.id, buildId);
-    }
-    return { buildId, ...result };
-  });
-  app.post("/api/workspaces/:id/image/rollback", async (request, reply) => {
-    const actor = authenticate(request, reply);
-    if (!actor) return reply;
-    const params = workspaceParams.safeParse(request.params);
-    const input = workspaceImageRollbackInput.safeParse(request.body);
-    if (!params.success || !input.success)
-      return responseError(reply, 400, "Invalid workspace image rollback.");
-    const build = accounts.workspaceImageBuild(
-      actor,
-      params.data.id,
-      input.data.buildId,
-    );
-    if (!build) return responseError(reply, 404, "Workspace image not found.");
-    if (await workspaceBusy(params.data.id))
-      return responseError(
-        reply,
-        409,
-        "Wait for active sessions before rollback.",
-      );
-    const activated = await runtimeCall(
-      runtimeSocket,
-      "POST",
-      `/api/workspaces/${params.data.id}/image-activate`,
-      { imageId: build.imageId },
-    );
-    if (activated.status !== 200)
-      return responseError(reply, 502, "The selected image could not start.");
-    accounts.activateWorkspaceImageBuild(actor, params.data.id, build.id);
-    await registerWorkspace(actor, params.data.id);
-    return reply.code(204).send();
-  });
-  app.post("/api/workspaces/:id/image/reset", async (request, reply) => {
-    const actor = authenticate(request, reply);
-    if (!actor) return reply;
-    const params = workspaceParams.safeParse(request.params);
-    if (!params.success || !emptyBody.safeParse(request.body).success)
-      return responseError(reply, 400, "Invalid workspace image reset.");
-    if (!accounts.canAccess(actor, params.data.id))
-      return responseError(reply, 404, "Workspace not found.");
-    if (await workspaceBusy(params.data.id))
-      return responseError(
-        reply,
-        409,
-        "Wait for active sessions before reset.",
-      );
-    const activated = await runtimeCall(
-      runtimeSocket,
-      "POST",
-      `/api/workspaces/${params.data.id}/image-activate`,
-      { imageId: null },
-    );
-    if (activated.status !== 200)
-      return responseError(reply, 502, "The default image could not start.");
-    accounts.activateWorkspaceImageBuild(actor, params.data.id, null);
-    await registerWorkspace(actor, params.data.id);
-    return reply.code(204).send();
-  });
-  app.get("/api/workspaces/:id/image/build-status", async (request, reply) => {
-    const actor = authenticate(request, reply);
-    if (!actor) return reply;
-    const params = workspaceParams.safeParse(request.params);
-    if (!params.success || !accounts.canAccess(actor, params.data.id))
-      return responseError(reply, 404, "Workspace not found.");
-    const status = await runtimeCall(
-      runtimeSocket,
-      "GET",
-      `/api/workspaces/${params.data.id}/image-build`,
-    );
-    if (status.status !== 200)
-      return responseError(reply, 502, "Build status is unavailable.");
-    return workspaceImageBuildStatus.parse(status.payload);
   });
   app.post("/api/workspaces/:id/stop", async (request, reply) => {
     const actor = authenticate(request, reply);
@@ -1236,8 +1057,17 @@ export async function registerPortal(
     );
     if (result.status !== 204)
       return responseError(reply, 502, "Workspace could not be deleted.");
+    // Remove the SQLite row first so a concurrent portal load cannot recreate
+    // the model binding; the Postgres row is cleanup, not part of the delete.
     if (!accounts.deleteWorkspace(actor, params.data.id))
       return responseError(reply, 404, "Workspace not found.");
+    await models.forgetWorkspace(params.data.id).catch((failure: unknown) => {
+      console.error(
+        `[workspace:delete] model binding cleanup failed: ${
+          failure instanceof Error ? failure.message : String(failure)
+        }`,
+      );
+    });
     return reply.code(204).send();
   });
   app.post("/api/workspaces/:id/sessions", async (request, reply) => {
@@ -2028,7 +1858,7 @@ export async function registerPortal(
     try {
       const anthropic = input.data.apiFormat === "anthropic";
       const response = await fetch(
-        new URL(anthropic ? "v1/messages" : "v1/models", input.data.baseUrl),
+        providerUrl(input.data.baseUrl, anthropic ? "messages" : "models"),
         {
           method: anthropic ? "POST" : "GET",
           headers: {
@@ -2093,6 +1923,12 @@ export async function registerPortal(
       return responseError(reply, 400, "Invalid account model configuration.");
     try {
       const configured = await models.configure(actor.id, input.data);
+      if (!configured.credentialsActive)
+        return responseError(
+          reply,
+          403,
+          "Model access was revoked by an administrator.",
+        );
       accounts.audit(
         actor.username,
         "account.model.configure",
@@ -2161,14 +1997,48 @@ export async function registerPortal(
     );
     return reply.code(204).send();
   });
+  app.post("/api/admin/accounts/:id/restore-model", async (request, reply) => {
+    const actor = authenticate(request, reply, true);
+    if (!actor) return reply;
+    const input = accountParams.safeParse(request.params);
+    if (!input.success || !emptyBody.safeParse(request.body).success)
+      return responseError(reply, 400, "Invalid account request.");
+    if (!(await models.restore(input.data.id)))
+      return responseError(reply, 404, "Owner model access not found.");
+    accounts.audit(
+      actor.username,
+      "account.model.restore",
+      input.data.id,
+      "success",
+    );
+    return reply.code(204).send();
+  });
+  app.post("/api/admin/accounts/:id/enable", async (request, reply) => {
+    const actor = authenticate(request, reply, true);
+    if (!actor) return reply;
+    const input = accountParams.safeParse(request.params);
+    if (!input.success || !emptyBody.safeParse(request.body).success)
+      return responseError(reply, 400, "Invalid account request.");
+    if (accounts.enable(actor, input.data.id) === "not-found")
+      return responseError(reply, 404, "Owner account not found.");
+    await models.restore(input.data.id);
+    return reply.code(204).send();
+  });
   app.post("/api/admin/accounts/:id/disable", async (request, reply) => {
     const actor = authenticate(request, reply, true);
     if (!actor) return reply;
     const input = accountParams.safeParse(request.params);
     if (!input.success || !emptyBody.safeParse(request.body).success)
       return responseError(reply, 400, "Invalid account request.");
-    if (!accounts.disable(actor, input.data.id))
+    const disabled = accounts.disable(actor, input.data.id);
+    if (disabled === "not-found")
       return responseError(reply, 404, "Owner account not found.");
+    if (disabled === "last-owner")
+      return responseError(
+        reply,
+        409,
+        "The last active owner cannot be disabled.",
+      );
     await models.revoke(input.data.id);
     revoke((candidate) => candidate.id === input.data.id);
     return reply.code(204).send();

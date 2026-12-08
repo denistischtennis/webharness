@@ -10,7 +10,7 @@ import {
 } from "../src/shared/portal.ts";
 import { createPortalRuntime } from "./fixtures/portal-runtime.ts";
 
-const password = "";
+const password = "correct-horse-battery";
 
 test("VPN profiles support creation, assignment, toggling, and removal", {
   timeout: 20_000,
@@ -84,10 +84,10 @@ test("VPN profiles support creation, assignment, toggling, and removal", {
   );
   const guarded = portalState.parse(await (await call("portal", admin)).json());
   assert.ok(guarded.mode === "accounts");
-  // A workspace without a profile can never opt out of the kill switch.
+  // The kill switch is independent of a profile and can be turned off.
   assert.equal(
     guarded.workspaces.find(({ id }) => id === workspace.id)?.vpnEnabled,
-    true,
+    false,
   );
   assert.equal(
     (

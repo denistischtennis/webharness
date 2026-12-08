@@ -19,6 +19,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import Fastify from "fastify";
 import { z } from "zod";
 import { socketPath, stateDir } from "../shared/config.ts";
@@ -165,24 +166,36 @@ const preparedHarness = await runnerHarnessRegistry[harness]({
 });
 const workspaceKey = createHash("sha256").update(cwd).digest("hex");
 const sessions = new Map<string, HarnessSession>();
+const sessionPromises = new Map<string, Promise<HarnessSession>>();
 const terminals = new TerminalManager(cwd);
 
 const folderFileFor = (id: string) =>
   join(stateDir, `${workspaceKey}.${id}.folder`);
 
 async function sessionFor(id: string): Promise<HarnessSession> {
-  let session = sessions.get(id);
-  if (!session) {
+  const existing = sessions.get(id);
+  if (existing) return existing;
+  const inflight = sessionPromises.get(id);
+  if (inflight) return inflight;
+  const created = (async () => {
     const stateFile = join(stateDir, `${workspaceKey}.${id}.session`);
     const folder = await readFile(folderFileFor(id), "utf8").catch(() => "");
-    session = preparedHarness.createSession(
+    const session = preparedHarness.createSession(
       stateFile,
       folder ? join(cwd, folder) : cwd,
     );
-    sessions.set(id, session);
     void session.start();
-  }
-  return session;
+    return session;
+  })();
+  sessionPromises.set(id, created);
+  void created.then(
+    (session) => {
+      sessions.set(id, session);
+      sessionPromises.delete(id);
+    },
+    () => sessionPromises.delete(id),
+  );
+  return created;
 }
 
 const sessionParams = z.object({ sessionId: z.uuid() });
@@ -253,7 +266,10 @@ app.post("/api/terminals/:terminalId/close", async (request, reply) => {
 });
 
 app.post("/api/sessions/:sessionId/create", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const input = sessionCreateInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid session create request."));
@@ -282,7 +298,10 @@ app.post("/api/sessions/:sessionId/create", async (request, reply) => {
   return reply.code(201).send({ folder: input.data.folder });
 });
 app.get("/api/sessions/:sessionId/session", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const session = await sessionFor(sessionId);
   return reply.header("Cache-Control", "no-store").send(session.snapshot());
 });
@@ -302,7 +321,10 @@ app.get("/api/activity", async (_request, reply) =>
   ),
 );
 app.post("/api/sessions/:sessionId/history", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const input = nativeHistoryInput.safeParse(request.body ?? {});
   if (!input.success)
     return reply.code(400).send(sendError("Invalid history request."));
@@ -311,7 +333,10 @@ app.post("/api/sessions/:sessionId/history", async (request, reply) => {
   return reply.header("Cache-Control", "no-store").send(page);
 });
 app.get("/api/sessions/:sessionId/events", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const session = await sessionFor(sessionId);
   reply.hijack();
   const stream = reply.raw;
@@ -344,6 +369,8 @@ const taskCommands = {
   build: { label: "Build", argv: ["pnpm", "build"] },
 } as const;
 const taskRuns = new Map<string, TaskRunResult>();
+const taskTimeoutMs = 270_000;
+let taskRunning = false;
 
 app.get("/api/diagnostic", async () => {
   const mcp = defaults ? await testDefaultBundle(defaults, 2_000) : null;
@@ -367,13 +394,19 @@ app.get("/api/tasks", async () => {
       label: command.label,
       available,
     })),
-    latest: [...taskRuns.values()],
+    latest: [...taskRuns.values()].sort(
+      (left, right) => Date.parse(right.startedAt) - Date.parse(left.startedAt),
+    ),
   });
 });
 app.post("/api/tasks-run", async (request, reply) => {
   const input = taskRunInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Unknown task command."));
+  if (taskRunning)
+    return reply
+      .code(409)
+      .send(sendError("A task is already running in this workspace."));
   if ([...sessions.values()].some(({ busy }) => busy))
     return reply
       .code(409)
@@ -381,22 +414,61 @@ app.post("/api/tasks-run", async (request, reply) => {
   const command = taskCommands[input.data.command];
   const started = Date.now();
   const previous = taskRuns.get(input.data.command) ?? null;
-  const child = spawn("corepack", command.argv, {
-    cwd,
-    env: process.env,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  taskRunning = true;
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn("corepack", command.argv, {
+      cwd,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+  } catch (error) {
+    taskRunning = false;
+    throw error;
+  }
+  const stdoutDecoder = new StringDecoder("utf8");
+  const stderrDecoder = new StringDecoder("utf8");
   let output = "";
-  const append = (chunk: Buffer) => {
-    if (output.length < 96_000)
-      output += chunk.toString().slice(0, 96_000 - output.length);
+  const append = (text: string) => {
+    if (output.length < 96_000) output += text.slice(0, 96_000 - output.length);
   };
-  child.stdout.on("data", append);
-  child.stderr.on("data", append);
+  child.stdout?.on("data", (chunk: Buffer) =>
+    append(stdoutDecoder.write(chunk)),
+  );
+  child.stderr?.on("data", (chunk: Buffer) =>
+    append(stderrDecoder.write(chunk)),
+  );
   const closed = Promise.withResolvers<number | null>();
   child.once("close", closed.resolve);
   child.once("error", () => closed.resolve(null));
-  const exitCode = await closed.promise;
+  let timedOut = false;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }
+    // The bridge gives this route 300 s to produce headers; answer before
+    // that instead of leaving a hung command and a stuck guard behind.
+    closed.resolve(null);
+  }, taskTimeoutMs);
+  deadline.unref();
+  let exitCode: number | null;
+  try {
+    exitCode = await closed.promise;
+  } finally {
+    clearTimeout(deadline);
+    taskRunning = false;
+  }
+  if (!timedOut) {
+    append(stdoutDecoder.end());
+    append(stderrDecoder.end());
+  }
+  if (timedOut) output += "\nTask timed out after 4.5 minutes.\n";
   const number = (name: string) => {
     const match = new RegExp(`(?:^|\\s)${name}\\s+(\\d+)`, "im").exec(output);
     return match?.[1] ? Number(match[1]) : null;
@@ -596,30 +668,34 @@ app.get("/api/file-events", (_request, reply) => {
     "Cache-Control": "no-store",
     "X-Accel-Buffering": "no",
   });
-  stream.write(": connected\n\n");
+  const write = (frame: string) => {
+    if (stream.writableNeedDrain) stream.destroy();
+    else stream.write(frame);
+  };
+  write(": connected\n\n");
   const watcher = watch(cwd, { recursive: true }, (event, path) => {
     if (!path || path.split(/[\\/]/).includes(".git")) return;
-    if (stream.writableNeedDrain) stream.destroy();
-    else
-      stream.write(
-        `data: ${JSON.stringify({ event, path: path.replaceAll("\\", "/") })}\n\n`,
-      );
+    write(
+      `data: ${JSON.stringify({ event, path: path.replaceAll("\\", "/") })}\n\n`,
+    );
   });
   watcher.on("error", () => stream.destroy());
-  const heartbeat = setInterval(() => stream.write(": heartbeat\n\n"), 15_000);
+  const heartbeat = setInterval(() => write(": heartbeat\n\n"), 15_000);
   stream.once("close", () => {
     watcher.close();
     clearInterval(heartbeat);
   });
 });
 app.post("/api/sessions/:sessionId/prompt", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
-  const session = await sessionFor(sessionId);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
   const input = promptInput.safeParse(request.body);
   if (!input.success)
     return reply
       .code(400)
       .send(sendError("Enter a message of up to 32,768 characters."));
+  const session = await sessionFor(parsed.data.sessionId);
   switch (await session.prompt(input.data)) {
     case "accepted":
       return reply.code(202).send();
@@ -640,7 +716,10 @@ app.post("/api/sessions/:sessionId/prompt", async (request, reply) => {
   }
 });
 app.post("/api/sessions/:sessionId/steer", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const input = steerInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid steering message."));
@@ -658,7 +737,10 @@ app.post("/api/sessions/:sessionId/steer", async (request, reply) => {
   }
 });
 app.post("/api/sessions/:sessionId/cancel", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const session = await sessionFor(sessionId);
   const input = cancelInput.safeParse(request.body);
   if (!input.success)
@@ -668,7 +750,10 @@ app.post("/api/sessions/:sessionId/cancel", async (request, reply) => {
   return reply.code(204).send();
 });
 app.post("/api/sessions/:sessionId/subagent", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const input = subagentActionInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid subagent action."));
@@ -679,7 +764,10 @@ app.post("/api/sessions/:sessionId/subagent", async (request, reply) => {
   return reply.code(202).send();
 });
 app.post("/api/sessions/:sessionId/permission", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const session = await sessionFor(sessionId);
   const input = permissionInput.safeParse(request.body);
   if (!input.success)
@@ -695,7 +783,10 @@ app.post("/api/sessions/:sessionId/permission", async (request, reply) => {
   return reply.code(204).send();
 });
 app.post("/api/sessions/:sessionId/config", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const session = await sessionFor(sessionId);
   const input = sessionConfigInput.safeParse(request.body);
   if (!input.success)
@@ -707,12 +798,23 @@ app.post("/api/sessions/:sessionId/config", async (request, reply) => {
   return reply.code(204).send();
 });
 app.post("/api/sessions/:sessionId/reconnect", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
-  void (await sessionFor(sessionId)).start();
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
+  const session = await sessionFor(sessionId);
+  const started = await session.start();
+  if (!started && !session.ready && !session.starting)
+    return reply
+      .code(503)
+      .send(sendError("The session could not be reconnected."));
   return reply.code(202).send();
 });
 app.post("/api/sessions/:sessionId/stop", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   if (!z.object({}).strict().safeParse(request.body).success)
     return reply.code(400).send(sendError("Invalid session stop request."));
   const session = await sessionFor(sessionId);
@@ -723,7 +825,10 @@ app.post("/api/sessions/:sessionId/stop", async (request, reply) => {
   return reply.code(204).send();
 });
 app.post("/api/sessions/:sessionId/delete", async (request, reply) => {
-  const { sessionId } = sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
+  const { sessionId } = parsed.data;
   const input = deleteSessionInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid session delete request."));
@@ -809,14 +914,16 @@ app.post("/api/tree", async (request, reply) => {
       .slice(0, 1000)
       .map(async (entry) => {
         const path = relative(cwd, join(canonical, entry.name));
-        const details = await stat(join(canonical, entry.name));
+        const details = await stat(join(canonical, entry.name)).catch(
+          () => undefined,
+        );
         return {
           name: entry.name,
           path,
           kind: entry.isDirectory()
             ? ("directory" as const)
             : ("file" as const),
-          size: details.size,
+          size: details?.size ?? 0,
         };
       }),
   );
@@ -835,6 +942,14 @@ app.post("/api/mkdir", async (request, reply) => {
     return reply.code(400).send(sendError("Invalid workspace folder path."));
   const target = resolve(cwd, input.data.path);
   if (!target.startsWith(`${cwd}${sep}`))
+    return reply.code(403).send(sendError("Path is outside the workspace."));
+  let ancestor = dirname(target);
+  let parent = await realpath(ancestor).catch(() => null);
+  while (!parent && ancestor !== cwd) {
+    ancestor = dirname(ancestor);
+    parent = await realpath(ancestor).catch(() => null);
+  }
+  if (!parent || (parent !== cwd && !parent.startsWith(`${cwd}${sep}`)))
     return reply.code(403).send(sendError("Path is outside the workspace."));
   const existing = await lstat(target).catch(() => undefined);
   if (existing?.isSymbolicLink())
@@ -870,6 +985,12 @@ app.post(
         .send(sendError("A symlink already exists at that path."));
     if (existing?.isDirectory())
       return reply.code(409).send(sendError("A folder exists at that path."));
+    // A FIFO or device would make writeFile/open block forever; uploads may
+    // only create regular files or extend an existing regular file.
+    if (existing && !existing.isFile())
+      return reply
+        .code(409)
+        .send(sendError("A special file already exists at that path."));
     const bytes = Buffer.from(input.data.content, "base64");
     if (input.data.offset === undefined || input.data.offset === 0)
       await writeFile(target, bytes);
@@ -880,7 +1001,19 @@ app.post(
           .send(sendError("Upload offset does not match the file size."));
       const handle = await open(target, "r+");
       try {
-        await handle.write(bytes, 0, bytes.length, input.data.offset);
+        let written = 0;
+        while (written < bytes.length) {
+          const { bytesWritten } = await handle.write(
+            bytes,
+            written,
+            bytes.length - written,
+            input.data.offset + written,
+          );
+          if (bytesWritten === 0) throw new Error("Workspace upload stalled.");
+          written += bytesWritten;
+        }
+        if (input.data.eof === true)
+          await handle.truncate(input.data.offset + bytes.length);
       } finally {
         await handle.close();
       }
@@ -889,17 +1022,23 @@ app.post(
   },
 );
 app.post("/api/sessions/:sessionId/search-files", async (request, reply) => {
-  sessionParams.parse(request.params);
+  const parsed = sessionParams.safeParse(request.params);
+  if (!parsed.success)
+    return reply.code(400).send(sendError("Invalid session ID."));
   const input = workspaceFileSearchInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send(sendError("Invalid workspace file query."));
   const query = input.data.query.toLowerCase();
   const paths: string[] = [];
   const pending = [cwd];
-  while (pending.length && paths.length < 100) {
+  let visited = 0;
+  while (pending.length && paths.length < 100 && visited < 5_000) {
     const directory = pending.shift();
     if (!directory) break;
-    const entries = await readdir(directory, { withFileTypes: true });
+    visited += 1;
+    const entries = await readdir(directory, { withFileTypes: true }).catch(
+      () => [],
+    );
     entries.sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of entries) {
       if (entry.name === ".git" || entry.name === "node_modules") continue;
@@ -922,9 +1061,11 @@ app.post("/api/file", async (request, reply) => {
   const canonical = await realpath(target).catch(() => null);
   if (!canonical?.startsWith(`${cwd}${sep}`))
     return reply.code(403).send(sendError("Path is outside the workspace."));
-  const details = await stat(canonical);
+  const details = await stat(canonical, { bigint: true });
   if (!details.isFile())
     return reply.code(400).send(sendError("Path is not a file."));
+  const size = Number(details.size);
+  const revision = details.mtimeNs.toString();
   const presentation = filePresentation(input.data.path);
   const previewLimit =
     presentation.previewKind === "image" ||
@@ -934,15 +1075,16 @@ app.post("/api/file", async (request, reply) => {
       : presentation.previewKind === "audio"
         ? Number.POSITIVE_INFINITY
         : textPreviewMaxBytes;
-  if (presentation.previewKind !== "text" || details.size > previewLimit) {
+  if (presentation.previewKind !== "text" || size > previewLimit) {
     return fileContentResponse.parse({
       path: input.data.path,
       content: "",
       language: fileLanguage(input.data.path),
       mime: presentation.mime,
       previewKind: presentation.previewKind,
-      size: details.size,
-      truncated: Number.isFinite(previewLimit) && details.size > previewLimit,
+      revision,
+      size,
+      truncated: Number.isFinite(previewLimit) && size > previewLimit,
     });
   }
   const bytes = await readFile(canonical);
@@ -953,7 +1095,8 @@ app.post("/api/file", async (request, reply) => {
     language: fileLanguage(input.data.path),
     mime: presentation.mime,
     previewKind: binary ? "binary" : "text",
-    size: details.size,
+    revision,
+    size,
     truncated: false,
   });
 });
@@ -997,7 +1140,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     closing = true;
     for (const session of sessions.values()) session.close();
     terminals.closeAll();
-    void app.close();
+    void app.close().catch(() => undefined);
   });
 }
 console.log("Workspace runner listening on its private socket.");

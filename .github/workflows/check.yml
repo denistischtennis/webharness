@@ -42,26 +42,14 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
-  docker-runtime:
+  sandbox-runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Free disk space for the workspace image
-        run: |
-          sudo rm -rf \
-            /usr/local/lib/android \
-            /usr/share/dotnet \
-            /opt/ghc \
-            /usr/local/share/boost \
-            /usr/local/.ghcup \
-            /usr/share/swift
-          docker system prune --all --force --volumes
-          df -h /
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: corepack pnpm install --frozen-lockfile
-      - run: node --test tests/runtime-docker.test.ts
-        env:
-          WH_DOCKER_TEST: "1"
+      - name: Sandbox runtime tests
+        run: node --test tests/sbx.test.ts

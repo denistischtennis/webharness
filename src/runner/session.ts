@@ -27,6 +27,7 @@ import type {
   NativeHistoryInput,
   NativeHistoryResponse,
 } from "../shared/session-lifecycle.ts";
+import { promptRequestKey, rememberRequest } from "./attachment-key.ts";
 import type { HarnessSession, PromptAdmission } from "./harness-session.ts";
 import { deleteOmpSession, readOmpSessionPage } from "./native-session.ts";
 import { Projection } from "./projection.ts";
@@ -54,12 +55,6 @@ type SteeringResponse =
   | { outcome: "promptRequired"; queue: "steering" | "followUp" }
   | { outcome: "failed"; reason: string };
 
-function attachmentKey(input: PromptInput): string {
-  return JSON.stringify({
-    text: input.text,
-    files: input.files.map(({ name, mime, data }) => [name, mime, data]),
-  });
-}
 function configOptions(
   options: SessionConfigOption[] | null | undefined,
 ): SessionSnapshot["configOptions"] {
@@ -250,6 +245,14 @@ export class Session implements HarnessSession {
     return (
       this.#turnId !== null || this.#permissions.size > 0 || this.#starting
     );
+  }
+
+  get ready(): boolean {
+    return this.#ready;
+  }
+
+  get starting(): boolean {
+    return this.#starting;
   }
 
   async restart(): Promise<boolean> {
@@ -489,28 +492,49 @@ export class Session implements HarnessSession {
     this.#connection = null;
     this.#kill?.();
     this.#kill = null;
+    if (this.#turnStartedAt) {
+      this.#lastTurn = {
+        startedAt: new Date(this.#turnStartedAt).toISOString(),
+        durationMs: Date.now() - this.#turnStartedAt,
+        running: false,
+      };
+      this.#turnStartedAt = null;
+      this.#turnUsageStart = null;
+    }
     this.#notice = notice;
     this.#publish();
   }
 
   async prompt(input: PromptInput): Promise<PromptAdmission> {
-    const key = attachmentKey(input);
+    const key = promptRequestKey(input);
     const previous = this.#requests.get(input.id);
     if (previous !== undefined)
       return previous === key ? "accepted" : "conflict";
     if (!this.#ready || !this.#connection || !this.#sessionId)
       return "unavailable";
     if (this.#turnId) return "busy";
-    const paths = await materializeAttachments(
+    const generation = this.#generation;
+    const attachments = await materializeAttachments(
       join(this.#options.cwd, ".uploads"),
       input.files,
     );
-    this.#requests.set(input.id, key);
-    if (this.#requests.size > 256) {
-      const oldest = this.#requests.keys().next().value;
-      if (oldest) this.#requests.delete(oldest);
+    const paths = attachments.map(({ path }) => path);
+    if (
+      generation !== this.#generation ||
+      !this.#ready ||
+      !this.#connection ||
+      !this.#sessionId
+    ) {
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      return "unavailable";
     }
-    const generation = this.#generation;
+    if (this.#turnId) {
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      return "busy";
+    }
+    rememberRequest(this.#requests, input.id, key);
     this.#turnId = input.id;
     this.#armTurnStall(generation);
     this.#turnStartedAt = Date.now();
@@ -544,7 +568,7 @@ export class Session implements HarnessSession {
     return "accepted";
   }
   async steer(input: SteerInput) {
-    const key = attachmentKey(input);
+    const key = promptRequestKey(input);
     const previous = this.#requests.get(input.id);
     if (previous !== undefined)
       return previous === key ? "accepted" : "conflict";
@@ -556,10 +580,24 @@ export class Session implements HarnessSession {
       !this.#sessionId
     )
       return "unavailable";
-    const paths = await materializeAttachments(
+    const generation = this.#generation;
+    const turnId = this.#turnId;
+    const attachments = await materializeAttachments(
       join(this.#options.cwd, ".uploads"),
       input.files,
     );
+    const paths = attachments.map(({ path }) => path);
+    if (
+      generation !== this.#generation ||
+      turnId !== this.#turnId ||
+      !this.#ready ||
+      !this.#connection ||
+      !this.#sessionId
+    ) {
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      return "unavailable";
+    }
     const entry = this.#projection.recordUser(
       input.text,
       input.files.map(({ id, name, mime }) => ({ id, name, mime })),
@@ -579,6 +617,8 @@ export class Session implements HarnessSession {
         // The agent confirms that no turn is active. Drop the stale turn and
         // submit the same message as a normal prompt instead of losing it.
         this.#projection.rejectUser(entry);
+        for (const { path, created } of attachments)
+          if (created) void unlink(path).catch(() => undefined);
         const staleTurn = this.#turnId;
         if (staleTurn) this.#finish(this.#generation, null, staleTurn);
         else this.#publish();
@@ -588,13 +628,17 @@ export class Session implements HarnessSession {
       }
       if (response.outcome !== "injected") {
         this.#projection.rejectUser(entry);
+        for (const { path, created } of attachments)
+          if (created) void unlink(path).catch(() => undefined);
         this.#publish();
         return "unavailable";
       }
-      this.#requests.set(input.id, key);
+      rememberRequest(this.#requests, input.id, key);
       return "accepted";
     } catch {
       this.#projection.rejectUser(entry);
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
       this.#publish();
       return "unavailable";
     }
@@ -759,22 +803,32 @@ export class Session implements HarnessSession {
   }
 
   async deleteNative(removeNative: boolean): Promise<boolean> {
-    if (this.#turnId || this.#permissions.size || !this.#sessionId)
-      return false;
+    if (this.#turnId || this.#permissions.size) return false;
     const nativeSessionId = this.#sessionId;
-    if (removeNative && this.#deleteSupported && this.#connection) {
+    let deletedRemotely = false;
+    if (
+      removeNative &&
+      nativeSessionId !== null &&
+      this.#deleteSupported &&
+      this.#connection
+    ) {
       try {
         await this.#connection.agent.request("session/delete", {
           sessionId: nativeSessionId,
         });
+        deletedRemotely = true;
       } catch {
         return false;
       }
     }
     this.#disconnect(this.#generation, "The session was deleted.");
+    // A disconnected or older agent cannot delete through ACP; remove the
+    // native transcript directly so the chat never claims a deletion it did
+    // not perform. A never-started session has no transcript to remove.
     if (
       removeNative &&
-      !this.#deleteSupported &&
+      nativeSessionId !== null &&
+      !deletedRemotely &&
       (!this.#options.agentDir ||
         !(await deleteOmpSession(this.#options.agentDir, nativeSessionId)))
     ) {

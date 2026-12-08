@@ -48,7 +48,12 @@ type PendingFile = { path: string; request: number };
 const filePanelWidthStorageKey = "workspace-harness:file-panel-width";
 
 function readFilePanelWidth(): number {
-  const stored = Number(window.localStorage.getItem(filePanelWidthStorageKey));
+  let stored = Number.NaN;
+  try {
+    stored = Number(window.localStorage.getItem(filePanelWidthStorageKey));
+  } catch {
+    // Storage can be unavailable; fall through to the default width.
+  }
   return Number.isFinite(stored) && stored >= 300 && stored <= 900
     ? stored
     : 572;
@@ -263,31 +268,52 @@ function FileRow({
   onShowMenu: (event: ReactMouseEvent, directory: string) => void;
 }) {
   const directory = entry.path.replace(/\/[^/]*$/, "");
+  const [error, setError] = useState<string | null>(null);
+  const errorTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(errorTimer.current), []);
+  const showError = (message: string) => {
+    clearTimeout(errorTimer.current);
+    setError(message);
+    errorTimer.current = window.setTimeout(() => {
+      setError((current) => (current === message ? null : current));
+    }, 4_000);
+  };
   return (
-    <div
-      className={active ? "file-tree-item active" : "file-tree-item"}
-      onContextMenu={(event) => onShowMenu(event, directory)}
-    >
-      <button
-        type="button"
-        className="file-tree-row"
-        style={{ paddingLeft: 18 + depth * 14 }}
-        aria-current={active ? "true" : undefined}
-        onClick={() => onOpen(entry.path)}
-      >
-        <File size={13} />
-        <span>{entry.name}</span>
-      </button>
-      <button
-        type="button"
-        className="file-row-action"
-        aria-label={`Download ${entry.name}`}
-        title={`Download ${entry.name}`}
-        onClick={() => void downloadFile(base, entry.path)}
-      >
-        <Download size={13} />
-      </button>
-    </div>
+    <>
+      <div className={active ? "file-tree-item active" : "file-tree-item"}>
+        <button
+          type="button"
+          className="file-tree-row"
+          style={{ paddingLeft: 18 + depth * 14 }}
+          aria-current={active ? "true" : undefined}
+          onClick={() => onOpen(entry.path)}
+          onContextMenu={(event) => onShowMenu(event, directory)}
+        >
+          <File size={13} />
+          <span>{entry.name}</span>
+        </button>
+        <button
+          type="button"
+          className="file-row-action"
+          aria-label={`Download ${entry.name}`}
+          title={`Download ${entry.name}`}
+          onClick={() => {
+            clearTimeout(errorTimer.current);
+            setError(null);
+            void downloadFile(base, entry.path).catch((failure) =>
+              showError(
+                failure instanceof Error
+                  ? failure.message
+                  : "File download failed.",
+              ),
+            );
+          }}
+        >
+          <Download size={13} />
+        </button>
+      </div>
+      {error && <p className="file-tree-error">{error}</p>}
+    </>
   );
 }
 
@@ -297,8 +323,10 @@ async function downloadFile(base: string, path: string): Promise<void> {
   const link = document.createElement("a");
   link.href = url;
   link.download = path.split("/").at(-1) ?? "download";
+  document.body.append(link);
   link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function FileViewer({
@@ -314,7 +342,12 @@ function FileViewer({
 }) {
   const markdown = file.language === "markdown";
   const html = file.language === "html";
-  const hasPreview = markdown || html || file.previewKind !== "text";
+  const previewable =
+    file.previewKind === "image" ||
+    file.previewKind === "audio" ||
+    file.previewKind === "pdf" ||
+    file.previewKind === "docx";
+  const hasPreview = markdown || html || previewable;
   const [mode, setMode] = useState<ViewMode>(
     markdown && !reveal?.line ? "preview" : "source",
   );
@@ -325,28 +358,45 @@ function FileViewer({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
+  // The runner's nanosecond revision detects same-size content replacements
+  // without downloading every open binary preview on each polling cycle.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: path and revision define the preview version.
   useEffect(() => {
-    if (
-      mode !== "preview" ||
-      file.previewKind === "text" ||
-      objectUrl ||
-      docxHtml
-    )
-      return;
+    setPreviewError(null);
+    setDocxHtml(null);
+    setObjectUrl(null);
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, [file.path, file.revision]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision retries changed same-size files.
+  useEffect(() => {
+    if (mode !== "preview" || !previewable || objectUrl || docxHtml) return;
     let active = true;
     void fetchFileBlob(base, file.path, "inline").then(
       async (blob) => {
         if (!active) return;
-        if (file.previewKind === "docx") {
-          const result = await mammoth.convertToHtml({
-            arrayBuffer: await blob.arrayBuffer(),
-          });
-          if (active) setDocxHtml(result.value);
-          return;
+        try {
+          if (file.previewKind === "docx") {
+            const result = await mammoth.convertToHtml({
+              arrayBuffer: await blob.arrayBuffer(),
+            });
+            if (active) setDocxHtml(result.value);
+            return;
+          }
+          if (!active) return;
+          const url = URL.createObjectURL(blob);
+          objectUrlRef.current = url;
+          setObjectUrl(url);
+        } catch (failure) {
+          if (active)
+            setPreviewError(
+              failure instanceof Error
+                ? failure.message
+                : "Preview unavailable.",
+            );
         }
-        const url = URL.createObjectURL(blob);
-        objectUrlRef.current = url;
-        setObjectUrl(url);
       },
       (failure: unknown) => {
         if (active)
@@ -358,7 +408,15 @@ function FileViewer({
     return () => {
       active = false;
     };
-  }, [base, docxHtml, file.path, file.previewKind, mode, objectUrl]);
+  }, [
+    base,
+    docxHtml,
+    file.path,
+    file.previewKind,
+    file.revision,
+    mode,
+    objectUrl,
+  ]);
   useEffect(
     () => () => {
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
@@ -427,7 +485,15 @@ function FileViewer({
             type="button"
             className="file-viewer-icon-button"
             aria-label={`Download ${file.path}`}
-            onClick={() => void downloadFile(base, file.path)}
+            onClick={() =>
+              void downloadFile(base, file.path).catch((failure) =>
+                setPreviewError(
+                  failure instanceof Error
+                    ? failure.message
+                    : "File download failed.",
+                ),
+              )
+            }
           >
             <Download size={14} />
           </button>
@@ -521,7 +587,9 @@ function FileViewer({
           </SyntaxHighlighter>
         ) : (
           <div className="file-viewer-state">
-            This file has no source preview. Choose Preview or download it.
+            {file.previewKind === "binary"
+              ? "This binary file has no preview. Download it to open it."
+              : "This file has no source preview. Choose Preview or download it."}
           </div>
         )}
       </div>
@@ -545,11 +613,19 @@ export function WorkspaceFiles({
   onClose: () => void;
 }) {
   const [tabs, setTabs] = useState<FileTab[]>([]);
-  const tabsRef = useRef(tabs);
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const activeTabRef = useRef(activeTab);
+  useLayoutEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+  const tabsRef = useRef(tabs);
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const fileRequest = useRef(0);
+  const refreshRequest = useRef(0);
   const [pendingFile, setPendingFile] = useState<PendingFile | null>(null);
   const [activeReveal, setActiveReveal] =
     useState<WorkspaceFileLocation | null>(null);
@@ -561,8 +637,9 @@ export function WorkspaceFiles({
     y: number;
     directory: string;
   } | null>(null);
+  const [panelWidth, setPanelWidth] = useState(readFilePanelWidth);
   const panelStyle = {
-    "--file-panel-width": `${readFilePanelWidth()}px`,
+    "--file-panel-width": `${panelWidth}px`,
   } as CSSProperties;
   const startResize = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -582,13 +659,18 @@ export function WorkspaceFiles({
           Math.min(maximum, Math.max(300, startWidth + startX - next.clientX)),
         );
         panel.style.setProperty("--file-panel-width", `${width}px`);
+        setPanelWidth(width);
       };
       const stop = () => {
         panel.classList.remove("resizing");
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", stop);
         handle.removeEventListener("pointercancel", stop);
-        window.localStorage.setItem(filePanelWidthStorageKey, String(width));
+        try {
+          window.localStorage.setItem(filePanelWidthStorageKey, String(width));
+        } catch {
+          // Width persistence is best-effort.
+        }
       };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", stop);
@@ -596,7 +678,6 @@ export function WorkspaceFiles({
     },
     [],
   );
-  tabsRef.current = tabs;
   useEffect(() => {
     if (open) setActiveTab(initialTab);
   }, [initialTab, open]);
@@ -644,19 +725,21 @@ export function WorkspaceFiles({
   }, [open, reveal, openFile]);
   const refresh = useCallback(() => {
     setRefreshKey((value) => value + 1);
-    for (const tab of tabsRef.current) {
-      void readFile(tab.path).then(
-        (file) =>
+    const tab = activeTabRef.current;
+    if (tab === "explorer" || tab === "changes" || tab === "terminal") return;
+    const request = ++refreshRequest.current;
+    for (const { path } of tabsRef.current)
+      void readFile(path).then(
+        (file) => {
+          if (request !== refreshRequest.current) return;
           setTabs((current) =>
             current.map((candidate) =>
-              candidate.path === tab.path
-                ? { path: tab.path, file }
-                : candidate,
+              candidate.path === path ? { path, file } : candidate,
             ),
-          ),
+          );
+        },
         () => undefined,
       );
-    }
   }, [readFile]);
   const uploadFiles = useCallback(
     async (directory: string, files: File[]) => {
@@ -743,6 +826,7 @@ export function WorkspaceFiles({
   }, []);
 
   useEffect(() => {
+    if (!open) return;
     const events = new EventSource(`${base}/file-events`);
     let timer = 0;
     const scheduleRefresh = () => {
@@ -755,7 +839,7 @@ export function WorkspaceFiles({
       clearTimeout(timer);
       events.close();
     };
-  }, [base, refresh]);
+  }, [base, open, refresh]);
   useEffect(() => {
     if (!open) return;
     const interval = window.setInterval(refresh, 2_000);
@@ -913,7 +997,7 @@ export function WorkspaceFiles({
           <span>{workspace}</span>
         </div>
         {error && <p className="file-tree-error">{error}</p>}
-        <div className="file-tree" role="tree">
+        <div className="file-tree">
           <TreeDirectory
             base={base}
             path=""

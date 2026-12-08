@@ -22,6 +22,9 @@ import { createRuntime } from "./fixtures/runtime.ts";
 const agent = fileURLToPath(
   new URL("./fixtures/acp-agent.ts", import.meta.url),
 );
+const runnerEntry = fileURLToPath(
+  new URL("../src/runner/main.ts", import.meta.url),
+);
 
 function call(socketPath: string, path: string, body?: object) {
   const response = Promise.withResolvers<{ status: number; body: string }>();
@@ -54,7 +57,7 @@ test("runner keeps independent persisted sessions active in one workspace", asyn
   const root = await mkdtemp(join(tmpdir(), "wh-runner-sessions-"));
   const state = join(root, "state");
   const socket = join(state, "runner.sock");
-  const runner = spawn(process.execPath, ["src/runner/main.ts"], {
+  const runner = spawn(process.execPath, [runnerEntry], {
     env: {
       PATH: process.env.PATH,
       HOME: root,
@@ -194,7 +197,7 @@ test("runner registers session folders and creates workspace directories", async
   const socket = join(state, "runner.sock");
   await mkdir(join(root, "sub"));
   await mkdir(join(root, "other"));
-  const runner = spawn(process.execPath, ["src/runner/main.ts"], {
+  const runner = spawn(process.execPath, [runnerEntry], {
     env: {
       PATH: process.env.PATH,
       HOME: root,
@@ -262,7 +265,7 @@ test("runner uploads workspace files, overwriting regular files only", async (t)
   await mkdir(join(root, "sub"));
   await writeFile(join(root, "notes.txt"), "original\n");
   await symlink(join(root, "notes.txt"), join(root, "link.txt"));
-  const runner = spawn(process.execPath, ["src/runner/main.ts"], {
+  const runner = spawn(process.execPath, [runnerEntry], {
     env: {
       PATH: process.env.PATH,
       HOME: root,

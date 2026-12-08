@@ -25,10 +25,10 @@ export const defaultInterfacePreferences: InterfacePreferences = {
 };
 
 export function readInterfacePreferences(
-  storage: Pick<Storage, "getItem"> = window.localStorage,
+  storage?: Pick<Storage, "getItem">,
 ): InterfacePreferences {
   try {
-    const stored = storage.getItem(storageKey);
+    const stored = (storage ?? window.localStorage).getItem(storageKey);
     if (!stored) return defaultInterfacePreferences;
     return interfacePreferences.parse({
       ...defaultInterfacePreferences,
@@ -41,10 +41,15 @@ export function readInterfacePreferences(
 
 export function writeInterfacePreferences(
   value: InterfacePreferences,
-  storage: Pick<Storage, "setItem"> = window.localStorage,
-): void {
-  storage.setItem(
-    storageKey,
-    JSON.stringify(interfacePreferences.parse(value)),
-  );
+  storage?: Pick<Storage, "setItem">,
+): boolean {
+  try {
+    (storage ?? window.localStorage).setItem(
+      storageKey,
+      JSON.stringify(interfacePreferences.parse(value)),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }

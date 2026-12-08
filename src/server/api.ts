@@ -48,7 +48,7 @@ app.addHook("onRequest", async (request, reply) => {
   reply.header("X-Frame-Options", "DENY");
   reply.header(
     "Content-Security-Policy",
-    "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'",
+    "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; frame-src 'self' blob:; form-action 'self'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'",
   );
   reply.header(
     "Permissions-Policy",
@@ -96,6 +96,7 @@ if (accountsMode) {
     secretBox(credentialKey),
   );
   await models.migrate();
+  await models.resetReservations();
   await registerPortal(app, models, gateway);
 } else {
   const localSessionId = "00000000-0000-4000-8000-000000000001";
@@ -152,6 +153,7 @@ if (accountsMode) {
     "steer",
     "permission",
     "cancel",
+    "subagent",
     "reconnect",
     "config",
     "history",
@@ -171,6 +173,7 @@ if (accountsMode) {
     "download",
     "git-status",
     "git-diff",
+    "mkdir",
   ] as const)
     app.post(`/api/${route}`, (request, reply) =>
       forward(socketPath, `/api/${route}`, request, reply),

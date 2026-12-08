@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -34,10 +35,9 @@ import {
   terminalOpenInput,
   terminalResizeInput,
 } from "../shared/terminal.ts";
+import type { WorkspaceRuntime } from "./backend.ts";
 import { type BridgeRoute, routes } from "./bridge.ts";
-import { containerPaths, type RuntimeConfig } from "./config.ts";
-import { execStream } from "./docker.ts";
-import type { WorkspaceManager } from "./lifecycle.ts";
+import { containerPaths } from "./config.ts";
 
 export type ChatRoute = BridgeRoute;
 
@@ -76,6 +76,17 @@ const postSchemas = {
   "terminal-resize": terminalResizeInput,
   "terminal-close": terminalCloseInput,
 };
+const longActions: Partial<Record<ChatRoute, true>> = {
+  "custom-skill-install": true,
+  "custom-skill-remove": true,
+  "extensions-test": true,
+  "extensions-update": true,
+  "extensions-upgrade": true,
+  "extensions-rollback": true,
+  "global-mcps-sync": true,
+  "global-tools-sync": true,
+  "tasks-run": true,
+};
 const bridgeHead = z.object({
   status: z.number().int().min(200).max(599),
   streamed: z.boolean(),
@@ -85,8 +96,7 @@ const bridgeHead = z.object({
 });
 
 export async function handleChat(
-  config: RuntimeConfig,
-  manager: WorkspaceManager,
+  manager: WorkspaceRuntime,
   rawId: string,
   rawSessionId: string,
   route: ChatRoute,
@@ -163,21 +173,34 @@ export async function handleChat(
     await manager.start(rawId);
     await manager.waitUntilRunnerReady(rawId);
   }
-  const container = await manager.requireRunning(rawId);
+  const handle = await manager.requireRunning(rawId);
   const downstream = reply.raw;
   if (downstream.destroyed) return;
 
   const disconnect = manager.connect(rawId, passive ? "passive" : "active");
-  const child = execStream(config.dockerBin, container.Id, [
-    "node",
-    "--experimental-strip-types",
-    containerPaths.bridge,
-    method,
-    route,
-    rawId,
-    sessionId,
-    ...(terminalId ? [terminalId] : []),
-  ]);
+  let child: ChildProcess;
+  try {
+    child = manager.execStream(handle, [
+      "node",
+      "--experimental-strip-types",
+      containerPaths.bridge,
+      method,
+      route,
+      rawId,
+      sessionId,
+      ...(terminalId ? [terminalId] : []),
+    ]);
+  } catch (failure) {
+    disconnect();
+    console.error(
+      `[runtime:${route}] exec failed: ${
+        failure instanceof Error ? failure.message : String(failure)
+      }`,
+    );
+    return reply
+      .code(502)
+      .send({ error: "Could not open a workspace runner connection." });
+  }
   const { stdin, stdout, stderr } = child;
   if (!stdin || !stdout || !stderr) {
     child.kill();
@@ -200,20 +223,17 @@ export async function handleChat(
   downstream.once("close", stop);
   child.once("error", () => stdout.destroy());
   stdin.once("error", () => stdout.destroy());
-  const timeoutMs =
-    route === "custom-skill-install" || route === "global-tools-sync"
-      ? 120_000
-      : 15_000;
+  const timeoutMs = longActions[route] ? 300_000 : 15_000;
   const deadline = setTimeout(() => stdout.destroy(), timeoutMs);
-  stdin.write(`${input}\n`);
 
   let header = "";
   try {
+    stdin.write(`${input}\n`);
     for await (const chunk of stdout as AsyncIterable<Buffer>) {
       let payload = chunk;
       if (!downstream.headersSent) {
         const newline = chunk.indexOf(10);
-        if (header.length + (newline === -1 ? chunk.length : newline) > 512)
+        if (header.length + (newline === -1 ? chunk.length : newline) > 8_192)
           break;
         if (newline === -1) {
           header += chunk.toString("utf8");
@@ -230,13 +250,6 @@ export async function handleChat(
           !streamed
         )
           break;
-        if (
-          (route === "events" ||
-            route === "file-events" ||
-            route === "terminal-events") &&
-          streamed
-        )
-          clearTimeout(deadline);
         reply.hijack();
         downstream.writeHead(status, {
           "Content-Type":
@@ -248,6 +261,7 @@ export async function handleChat(
               ? "text/event-stream"
               : "application/json"),
           "Cache-Control": "no-store",
+          "Content-Security-Policy": "sandbox",
           ...(head.contentLength
             ? { "Content-Length": head.contentLength }
             : {}),
@@ -257,6 +271,10 @@ export async function handleChat(
           "X-Content-Type-Options": "nosniff",
         });
         downstream.flushHeaders();
+        // Once the runner has produced headers, the body streams until the
+        // client disconnects or the child exits; a fixed deadline here would
+        // truncate large downloads. The timer only bounds time-to-first-header.
+        clearTimeout(deadline);
         payload = chunk.subarray(newline + 1);
       }
       if (payload.length && !downstream.write(payload)) {
@@ -266,7 +284,12 @@ export async function handleChat(
     if (downstream.headersSent) downstream.end();
   } catch (failure) {
     const name = failure instanceof Error ? failure.name : typeof failure;
-    console.error(`[runtime:${route}] ${name}`);
+    const code = (failure as NodeJS.ErrnoException | null)?.code;
+    const benign =
+      code === "ERR_STREAM_DESTROYED" ||
+      code === "ERR_STREAM_WRITE_AFTER_END" ||
+      (name === "AbortError" && downstream.headersSent);
+    if (!benign) console.error(`[runtime:${route}] ${name}`);
     if (downstream.headersSent) downstream.destroy();
   } finally {
     clearTimeout(deadline);

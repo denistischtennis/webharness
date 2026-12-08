@@ -17,9 +17,17 @@ const gitEnvironment = {
   GIT_PAGER: "cat",
   GIT_TERMINAL_PROMPT: "0",
   GIT_LITERAL_PATHSPECS: "1",
+  GIT_OPTIONAL_LOCKS: "0",
 };
 
-type GitResult = { code: number | null; output: Buffer; truncated: boolean };
+const gitTimeoutMs = 10_000;
+
+type GitResult = {
+  code: number | null;
+  output: Buffer;
+  truncated: boolean;
+  timedOut: boolean;
+};
 
 function runGit(cwd: string, args: readonly string[]): Promise<GitResult> {
   const { promise, resolve, reject } = Promise.withResolvers<GitResult>();
@@ -43,6 +51,11 @@ function runGit(cwd: string, args: readonly string[]): Promise<GitResult> {
   const chunks: Buffer[] = [];
   let size = 0;
   let truncated = false;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGKILL");
+  }, gitTimeoutMs);
   child.stdout.on("data", (chunk: Buffer) => {
     if (size >= maxGitBytes) return;
     const remaining = maxGitBytes - size;
@@ -53,10 +66,14 @@ function runGit(cwd: string, args: readonly string[]): Promise<GitResult> {
       child.kill("SIGTERM");
     }
   });
-  child.once("error", reject);
-  child.once("close", (code) =>
-    resolve({ code, output: Buffer.concat(chunks), truncated }),
-  );
+  child.once("error", (error) => {
+    clearTimeout(timer);
+    reject(error);
+  });
+  child.once("close", (code) => {
+    clearTimeout(timer);
+    resolve({ code, output: Buffer.concat(chunks), truncated, timedOut });
+  });
   return promise;
 }
 
@@ -91,7 +108,14 @@ function statusChanges(output: string): GitChange[] {
       });
       continue;
     }
-    const fieldCount = record[0] === "1" ? 9 : record[0] === "2" ? 10 : 11;
+    // "1" records have 9 fields, "2" have 10, and unmerged "u" have 11
+    // (u XY sub m1 m2 m3 mW h1 h2 h3 before the path).
+    const fieldCounts: Record<string, number | undefined> = {
+      "1": 9,
+      "2": 10,
+      u: 11,
+    };
+    const fieldCount = fieldCounts[record[0] ?? ""] ?? 9;
     const fields = record.split(" ", fieldCount);
     const xy = fields[1] ?? "..";
     const path = record
@@ -129,6 +153,7 @@ export async function readGitStatus(cwd: string): Promise<GitStatusResponse> {
     "-z",
     "--untracked-files=all",
   ]);
+  if (result.timedOut) throw new Error("Git status timed out.");
   if (result.code === 128)
     return gitStatusResponse.parse({
       repository: false,
@@ -139,10 +164,11 @@ export async function readGitStatus(cwd: string): Promise<GitStatusResponse> {
     });
   if (result.code !== 0 && !result.truncated)
     throw new Error("Git status failed.");
-  const records = result.output.toString("utf8").split("\0");
+  const output = result.output.toString("utf8");
+  const records = output.split("\0");
   const head = records.find((record) => record.startsWith("# branch.oid "));
   const branch = records.find((record) => record.startsWith("# branch.head "));
-  const changes = statusChanges(result.output.toString("utf8"));
+  const changes = statusChanges(output);
   const truncated = result.truncated || changes.length > maxChanges;
   return gitStatusResponse.parse({
     repository: true,
@@ -191,6 +217,7 @@ export async function readGitDiff(
           "--",
           input.path,
         ]);
+  if (result.timedOut) throw new Error("Git diff timed out.");
   if (
     result.code !== 0 &&
     !result.truncated &&

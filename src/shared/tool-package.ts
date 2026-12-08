@@ -2,6 +2,7 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import JSZip from "jszip";
 import { type ToolPackageMetadata, toolPackageMetadata } from "./tool.ts";
+import { readZipEntry } from "./zip-entry.ts";
 
 const mib = 1024 * 1024;
 export const toolArchiveAbsoluteMaxBytes = 2 * 1024 * mib;
@@ -73,7 +74,7 @@ export async function inspectToolArchive(
       `Tool ZIP must be between 1 byte and ${Math.floor(maxBytes / mib)} MiB.`,
     );
   const archive = await JSZip.loadAsync(bytes, {
-    checkCRC32: true,
+    checkCRC32: false,
     createFolders: false,
   });
   const entries = Object.values(archive.files).filter((entry) => !entry.dir);
@@ -86,6 +87,8 @@ export async function inspectToolArchive(
       ? `${paths[0]?.split("/")[0]}/`
       : "";
   const relativePaths = paths.map((path) => path.slice(prefix.length));
+  if (new Set(relativePaths).size !== relativePaths.length)
+    throw new Error("Tool ZIP contains duplicate paths.");
   const manifestIndex = relativePaths.indexOf("tool.json");
   if (manifestIndex < 0)
     throw new Error("Tool ZIP must contain one root tool.json.");
@@ -95,10 +98,14 @@ export async function inspectToolArchive(
     const entry = entries[index];
     const path = relativePaths[index];
     if (!entry || !path) throw new Error("Tool ZIP is invalid.");
-    const data = await entry.async("nodebuffer");
+    const data = await readZipEntry(
+      entry,
+      Math.min(maxFileBytes, maxExpandedBytes - total),
+      maxExpandedBytes - total,
+      "Tool ZIP expands beyond the 2 GiB limit.",
+      "Tool ZIP expands beyond the 2 GiB limit.",
+    );
     total += data.byteLength;
-    if (data.byteLength > maxFileBytes || total > maxExpandedBytes)
-      throw new Error("Tool ZIP expands beyond the 2 GiB limit.");
     files.push({ path, data });
   }
   const manifest = files[manifestIndex];
@@ -121,29 +128,6 @@ async function sourceFiles(root: string, current = root): Promise<string[]> {
       result.push(relative(root, path).split(sep).join("/"));
   }
   return result;
-}
-
-export async function inspectToolDirectory(
-  root: string,
-  allowGeneratedCommands = false,
-): Promise<ToolPackageMetadata> {
-  const paths = await sourceFiles(root);
-  if (!paths.length || paths.length > maxFiles)
-    throw new Error("Preloaded Tool has an invalid file count.");
-  let total = 0;
-  for (const path of paths) {
-    const details = await lstat(join(root, ...path.split("/")));
-    total += details.size;
-    if (details.size > maxFileBytes || total > maxExpandedBytes)
-      throw new Error("Preloaded Tool exceeds package limits.");
-  }
-  if (!paths.includes("tool.json"))
-    throw new Error("Preloaded Tool must contain root tool.json.");
-  const metadata = toolPackageMetadata.parse(
-    JSON.parse(await readFile(join(root, "tool.json"), "utf8")),
-  );
-  if (!allowGeneratedCommands) validateEntries(metadata, new Set(paths));
-  return metadata;
 }
 
 export async function archiveToolDirectory(root: string): Promise<Buffer> {

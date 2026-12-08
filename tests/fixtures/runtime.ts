@@ -9,6 +9,13 @@ import { fileURLToPath } from "node:url";
 import { sessionSnapshot } from "../../src/shared/session.ts";
 import { testProvider } from "./provider.ts";
 
+const runnerEntry = fileURLToPath(
+  new URL("../../src/runner/main.ts", import.meta.url),
+);
+const apiEntry = fileURLToPath(
+  new URL("../../src/server/api.ts", import.meta.url),
+);
+
 async function stop(child: ChildProcess | undefined) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null)
     return;
@@ -129,8 +136,8 @@ export async function createRuntime(
     await rm(root, { recursive: true, force: true });
   };
   try {
-    runner = await launch("src/runner/main.ts", "private socket.");
-    api = await launch("src/server/api.ts", "Workspace API listening");
+    runner = await launch(runnerEntry, "private socket.");
+    api = await launch(apiEntry, "Workspace API listening");
     await ready();
   } catch (error) {
     await close();
@@ -145,12 +152,12 @@ export async function createRuntime(
     async restartApi() {
       await stop(api);
       output = "";
-      api = await launch("src/server/api.ts", "Workspace API listening");
+      api = await launch(apiEntry, "Workspace API listening");
     },
     async restartRunner() {
       await stop(runner);
       output = "";
-      runner = await launch("src/runner/main.ts", "private socket.");
+      runner = await launch(runnerEntry, "private socket.");
       await ready();
     },
     action(method: string, body: object, origin = url) {

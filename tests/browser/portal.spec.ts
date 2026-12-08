@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import JSZip from "jszip";
 import { createPortalRuntime } from "../fixtures/portal-runtime.ts";
 
-const password = "";
+const password = "correct-horse-battery";
 const ownerUsername = "owner";
 
 async function redeem(page: Page, code: string) {
@@ -194,47 +194,6 @@ test("deleting the last session creates a fresh replacement", async ({
       workspace.getByRole("link", { name: "Session 1", exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
-  } finally {
-    await runtime.close();
-  }
-});
-
-test("workspace image editor builds, activates, and resets an image", async ({
-  page,
-}) => {
-  const runtime = await createPortalRuntime();
-  try {
-    await page.goto(runtime.url);
-    await redeem(page, runtime.invitation);
-    await page.getByLabel("Workspace name").fill("Image workspace");
-    await page.getByRole("button", { name: "New workspace" }).click();
-    await page.goto(`${runtime.url}/`);
-    const card = page
-      .getByRole("listitem")
-      .filter({ hasText: "Image workspace" });
-    await card.getByRole("button", { name: "Image" }).click();
-    const dialog = page.getByRole("dialog", { name: "Image workspace image" });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByLabel("Dockerfile")).toContainText(
-      /^FROM sha256:/,
-    );
-    await dialog
-      .getByLabel("Dockerfile")
-      .fill(
-        `FROM sha256:${"0".repeat(64)}\n\nUSER root\nRUN true\nUSER node\n`,
-      );
-    await dialog.getByRole("button", { name: "Build only" }).click();
-    await expect(
-      dialog.getByText("Image built and added to history."),
-    ).toBeVisible();
-    await expect(
-      dialog.getByRole("button", { name: "Activate" }),
-    ).toBeVisible();
-    await dialog.getByRole("button", { name: "Activate" }).click();
-    await expect(dialog.getByText("Selected image activated.")).toBeVisible();
-    await expect(dialog.getByText("Active")).toBeVisible();
-    await dialog.getByRole("button", { name: "Reset to default" }).click();
-    await expect(dialog.getByText("Default image restored.")).toBeVisible();
   } finally {
     await runtime.close();
   }
@@ -572,10 +531,14 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
     await expect(
       page.getByRole("listitem").getByText("OpenAI Codex", { exact: true }),
     ).toBeVisible();
-    const codexAutoStop = page
+    const codexCard = page
       .getByRole("listitem")
-      .filter({ hasText: "Codex project" })
-      .getByRole("checkbox", { name: "Auto-stop when idle" });
+      .filter({ hasText: "Codex project" });
+    await codexCard.getByRole("button", { name: "Settings" }).click();
+    const codexSettings = page.getByRole("dialog", { name: "Codex project" });
+    const codexAutoStop = codexSettings.getByRole("checkbox", {
+      name: "Auto-stop when idle",
+    });
     await expect(codexAutoStop).toBeChecked();
     await codexAutoStop.uncheck();
     await expect(codexAutoStop).not.toBeChecked();
@@ -588,6 +551,8 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         ),
       )
       .toBe(true);
+    await codexSettings.getByRole("button", { name: "Close settings" }).click();
+    await expect(codexSettings).toHaveCount(0);
     await page.getByLabel("Harness").selectOption("claude");
     await page.getByLabel("Workspace name").fill("Claude project");
     await page.getByRole("button", { name: "New workspace" }).click();
@@ -603,14 +568,23 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
     await stoppedPrompt.fill("");
     await page.getByRole("button", { name: "All workspaces" }).click();
     await expect(
-      page
-        .getByRole("listitem")
-        .filter({ hasText: "Codex project" })
-        .getByRole("checkbox", { name: "Auto-stop when idle" }),
-    ).not.toBeChecked();
-    await expect(
       page.getByRole("listitem").getByText("Claude Code", { exact: true }),
     ).toBeVisible();
+    const reopenedCodex = page
+      .getByRole("listitem")
+      .filter({ hasText: "Codex project" });
+    await reopenedCodex.getByRole("button", { name: "Settings" }).click();
+    const reopenedSettings = page.getByRole("dialog", {
+      name: "Codex project",
+    });
+    await expect(
+      reopenedSettings.getByRole("checkbox", {
+        name: "Auto-stop when idle",
+      }),
+    ).not.toBeChecked();
+    await reopenedSettings
+      .getByRole("button", { name: "Close settings" })
+      .click();
     await page.getByLabel("Harness").selectOption("omp");
     await page.getByLabel("Workspace name").fill("Admin project");
     await page.getByRole("button", { name: "New workspace" }).click();
@@ -644,7 +618,10 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         .filter({ hasText: "Admin project" })
         .getByText("Oh My Pi", { exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Workspaces" })
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
     await expect(
       page.getByRole("heading", { name: "Interface & Behavior" }),
     ).toBeVisible();
@@ -697,7 +674,10 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
     await owner.goto(runtime.url);
     await redeem(owner, (await invitation.textContent()) ?? "");
     await owner.getByRole("button", { name: "Open navigation" }).click();
-    await owner.getByRole("button", { name: "Settings", exact: true }).click();
+    await owner
+      .getByRole("navigation", { name: "Workspaces" })
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
     const mobileSettingsPage = owner.locator(".settings-page");
     const mobileSettingsBody = mobileSettingsPage.locator(".settings-body");
     await expect
@@ -892,10 +872,14 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       owner.getByRole("list", { name: "Files to send" }),
     ).toContainText("draft.txt");
     const firstSessionUrl = owner.url();
-    owner.once("dialog", (dialog) => dialog.accept("Parallel review"));
     await owner
       .getByRole("button", { name: "New Session", exact: true })
       .click();
+    const newSession = owner.getByRole("dialog", { name: "New session" });
+    await newSession
+      .getByLabel("Name", { exact: true })
+      .fill("Parallel review");
+    await newSession.getByRole("button", { name: "Create session" }).click();
     await expect(owner).not.toHaveURL(firstSessionUrl);
     await expect(prompt).toHaveValue("");
     await prompt.fill("Draft for the parallel session");
@@ -1014,7 +998,10 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       .click();
     await expect(extensions).toContainText("Connection test passed");
     await owner.getByRole("button", { name: "Open navigation" }).click();
-    await owner.getByRole("button", { name: "Settings", exact: true }).click();
+    await owner
+      .getByRole("navigation", { name: "Workspaces" })
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
     await owner.getByRole("button", { name: "Global Integrations" }).click();
     await expect(
       owner.getByRole("heading", { name: "Global Skills, MCPs & Tools" }),
@@ -1063,6 +1050,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         request.url().endsWith("/api/account/skills/remove") &&
         request.method() === "POST",
     );
+    owner.once("dialog", (dialog) => dialog.accept());
     await globalSkillsPanel
       .getByRole("button", { name: "Remove uploaded" })
       .click();
@@ -1132,6 +1120,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         request.url().endsWith("/api/account/mcps/remove") &&
         request.method() === "POST",
     );
+    owner.once("dialog", (dialog) => dialog.accept());
     await globalMcpsPanel
       .getByRole("button", { name: "Remove Uploaded MCP" })
       .click();
@@ -1179,6 +1168,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         request.url().endsWith("/api/account/tools/remove") &&
         request.method() === "POST",
     );
+    owner.once("dialog", (dialog) => dialog.accept());
     await globalToolsPanel
       .getByRole("button", { name: "Remove Custom Tool" })
       .click();
@@ -1440,16 +1430,43 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
 
     await page.getByRole("button", { name: "Accounts", exact: true }).click();
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    // The last active owner is protected from disablement. Add a second
+    // owner through the admin API so the UI guard is exercised on a
+    // disposable account instead of the only workspace owner.
+    const backupInvite = await page.evaluate(async () => {
+      const response = await fetch("/api/admin/invites", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: "backup-owner" }),
+      });
+      return {
+        status: response.status,
+        body: (await response.json()) as { code?: string },
+      };
+    });
+    expect(backupInvite.status).toBe(201);
+    const backupCode = backupInvite.body.code ?? "";
+    const backupContext = await browser.newContext();
+    const backupPage = await backupContext.newPage();
+    await backupPage.goto(runtime.url);
+    await redeem(backupPage, backupCode);
+    await backupContext.close();
+    page.once("dialog", (dialog) => dialog.accept());
     await page
       .getByRole("row")
       .filter({ hasText: ownerUsername })
       .getByRole("button", { name: "Disable", exact: true })
       .click();
+    // Sessions are revoked server-side; a fresh portal read observes the
+    // disabled account and returns to the sign-in surface.
+    await owner.reload();
     await expect(owner.getByRole("tab", { name: "Sign in" })).toBeVisible();
     await expect(owner.getByText(runtime.privateText)).toHaveCount(0);
     await page.getByRole("button", { name: "All workspaces" }).click();
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(page.getByRole("main").getByText(ownerUsername)).toBeVisible();
+    await expect(
+      page.getByRole("main").getByText(ownerUsername, { exact: true }),
+    ).toBeVisible();
   } finally {
     await mobile.close();
     await runtime.close();

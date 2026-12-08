@@ -89,7 +89,8 @@ test("migrates legacy per-workspace VPN configs into shared profiles", () => {
     INSERT INTO workspaces (id, owner_id, name, vpn_enabled, vpn_config, vpn_auth) VALUES
       ('w1', 'a1', 'alpha', 1, 'client' || char(10) || 'remote se-1.example.net 443 udp' || char(10), 'user1' || char(10) || 'secret'),
       ('w2', 'a1', 'beta', 1, 'client' || char(10) || 'remote se-1.example.net 443 udp' || char(10), 'user1' || char(10) || 'secret'),
-      ('w3', 'a1', 'gamma', 0, 'client' || char(10) || 'remote ch-2.example.net 1194 udp' || char(10), 'user2' || char(10) || 'pw');
+      ('w3', 'a1', 'gamma', 0, 'client' || char(10) || 'remote ch-2.example.net 1194 udp' || char(10), 'user2' || char(10) || 'pw'),
+      ('w4', 'a1', 'delta', 0, NULL, NULL);
   `);
 
   const accounts = new Accounts(db);
@@ -126,6 +127,22 @@ test("migrates legacy per-workspace VPN configs into shared profiles", () => {
       { id: "w1", vpnId: se.id },
       { id: "w2", vpnId: se.id },
       { id: "w3", vpnId: ch.id },
+      { id: "w4", vpnId: null },
+    ],
+  );
+  assert.deepEqual(
+    [
+      ...db
+        .prepare(
+          "SELECT id, vpn_enabled AS enabled FROM workspaces ORDER BY id",
+        )
+        .all(),
+    ].map((row) => ({ ...row })),
+    [
+      { id: "w1", enabled: 1 },
+      { id: "w2", enabled: 1 },
+      { id: "w3", enabled: 0 },
+      { id: "w4", enabled: 0 },
     ],
   );
   accounts.close();

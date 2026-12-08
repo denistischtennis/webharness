@@ -7,7 +7,7 @@ RUN apt-get update \
    rsync strace sudo unzip vim-tiny wget zip \
    imagemagick libreoffice-calc libreoffice-impress libreoffice-writer \
    make pandoc poppler-utils python3 python3-defusedxml python3-lxml python3-openpyxl \
-   python3-pandas python3-pip python3-pypdf python3-reportlab qpdf tesseract-ocr zip g++ \
+   python3-pandas python3-pip python3-pypdf python3-reportlab qpdf tesseract-ocr g++ \
  && rm -rf /var/lib/apt/lists/* \
  && npm install --global \
     bun@1.4.5 \

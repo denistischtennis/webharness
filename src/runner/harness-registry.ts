@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import {
   type HarnessId,
@@ -118,7 +118,54 @@ const prepareOmp: PrepareHarness = async (context) => {
   };
 };
 
+function list(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+/** Native `codex login` state; the CLI owns both credential and model config. */
+async function nativeCodexHome(
+  context: RunnerHarnessContext,
+): Promise<{ home: string; model: string; models: string[] }> {
+  const home = resolve(
+    context.environment.WH_CODEX_HOME ??
+      context.environment.CODEX_HOME ??
+      join(context.environment.HOME ?? "/home/node", ".codex"),
+  );
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  let configured = context.environment.WH_CODEX_MODEL ?? "";
+  if (!configured) {
+    const config = await readFile(join(home, "config.toml"), "utf8").catch(
+      () => "",
+    );
+    configured = /^\s*model\s*=\s*"([^"]+)"/m.exec(config)?.[1] ?? "";
+  }
+  const models = list(context.environment.WH_CODEX_MODELS);
+  if (configured && !models.includes(configured)) models.unshift(configured);
+  return { home, model: configured, models };
+}
+
 const prepareCodex: PrepareHarness = async (context) => {
+  if (!context.gatewayUrl && !context.gatewayKey) {
+    const native = await nativeCodexHome(context);
+    return {
+      id: "codex",
+      version: sharedHarnessRegistry.codex.version,
+      createSession: (stateFile, sessionCwd) =>
+        new CodexSession({
+          cwd: sessionCwd ?? context.cwd,
+          command: context.environment.WH_CODEX_BIN || "codex",
+          stateFile,
+          codexHome: native.home,
+          model: native.model,
+          models: native.models,
+          environment: context.environment,
+        }),
+      readSettings: async () => ({ groups: [] }),
+    };
+  }
   const { url, key } = gateway("codex", context);
   const prepared = await prepareCodexHome(context.stateDir, url, key);
   return {
@@ -139,6 +186,39 @@ const prepareCodex: PrepareHarness = async (context) => {
 };
 
 const prepareClaude: PrepareHarness = async (context) => {
+  if (!context.gatewayUrl && !context.gatewayKey) {
+    const configDir = resolve(
+      context.environment.WH_CLAUDE_CONFIG_DIR ??
+        context.environment.CLAUDE_CONFIG_DIR ??
+        join(context.environment.HOME ?? "/home/node", ".claude"),
+    );
+    await mkdir(configDir, { recursive: true, mode: 0o700 });
+    // ClaudeSession.history()/deleteNative() resolve the transcript root from
+    // process.env, so mirror the gateway path's global assignment here too.
+    process.env.CLAUDE_CONFIG_DIR = configDir;
+    const model =
+      context.environment.WH_CLAUDE_MODEL ??
+      context.environment.ANTHROPIC_MODEL ??
+      "";
+    const models = list(context.environment.WH_CLAUDE_MODELS);
+    if (model && !models.includes(model)) models.unshift(model);
+    return {
+      id: "claude",
+      version: sharedHarnessRegistry.claude.version,
+      createSession: (stateFile, sessionCwd) =>
+        new ClaudeSession({
+          cwd: sessionCwd ?? context.cwd,
+          stateFile,
+          configDir,
+          executable: context.environment.WH_CLAUDE_BIN,
+          model,
+          models,
+          environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+          mcpServers: context.mcpServers,
+        }),
+      readSettings: async () => ({ groups: [] }),
+    };
+  }
   const { url, key } = gateway("claude", context);
   const prepared = await prepareClaudeEnvironment(context.stateDir, url, key);
   return {

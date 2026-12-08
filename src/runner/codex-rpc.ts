@@ -76,6 +76,9 @@ export class CodexRpc {
         error instanceof Error ? error : new Error("Codex app-server failed."),
       ),
     );
+    child.stdin.on("error", () =>
+      this.close(new Error("Codex app-server stdin failed.")),
+    );
     child.once("exit", () => this.close(new Error("Codex app-server exited.")));
   }
 

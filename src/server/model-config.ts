@@ -8,7 +8,16 @@ import {
   modelTokenLimit,
   type ProviderCatalog,
   providerCatalog,
+  reasoningEffort,
 } from "../shared/portal.ts";
+
+/** Resolve a provider endpoint while preserving any API prefix in baseUrl. */
+export function providerUrl(baseUrl: string, path: string): URL {
+  const url = new URL(baseUrl);
+  const base = url.pathname.replace(/\/+$/, "");
+  url.pathname = `${base.endsWith("/v1") ? base : `${base}/v1`}/${path}`;
+  return url;
+}
 
 const providerModel = z
   .object({
@@ -16,14 +25,22 @@ const providerModel = z
     name: z.string().min(1).max(200),
     upstream: z.string().min(1).max(200),
     reasoning: z.boolean().default(false),
-    efforts: z.array(z.string()).default([]),
+    efforts: z.array(reasoningEffort).max(16).default([]),
     imageInput: z.boolean().default(false),
     contextWindow: modelTokenLimit.optional(),
     maxOutputTokens: modelTokenLimit.optional(),
     inputUsdPerMillion: z.number().finite().min(0),
     outputUsdPerMillion: z.number().finite().min(0),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (new Set(value.efforts).size !== value.efforts.length)
+      context.addIssue({
+        code: "custom",
+        path: ["efforts"],
+        message: "Duplicate effort level",
+      });
+  });
 const provider = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9-]{0,99}$/),
@@ -38,8 +55,6 @@ const gatewayConfig = z
   .object({ providers: z.array(provider).min(1) })
   .strict();
 export type GatewayConfig = z.infer<typeof gatewayConfig>;
-export type ProviderConfig = GatewayConfig["providers"][number];
-export type ProviderModel = ProviderConfig["models"][number];
 
 export async function readGatewayConfig(
   env: NodeJS.ProcessEnv,
@@ -117,19 +132,6 @@ export interface ResolvedProvider {
   baseUrl: string;
   auth: "api_key" | "oauth" | "none";
   apiFormat: "openai" | "anthropic";
-}
-
-export interface ResolvedModel {
-  id: string;
-  name: string;
-  upstream: string;
-  reasoning: boolean;
-  efforts: string[];
-  imageInput: boolean;
-  contextWindow?: number;
-  maxOutputTokens?: number;
-  inputUsdPerMillion: number;
-  outputUsdPerMillion: number;
 }
 
 export interface CustomProviderDefinition extends ResolvedProvider {

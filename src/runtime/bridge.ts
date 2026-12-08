@@ -158,6 +158,7 @@ export async function runBridge(socketPath: string) {
       response.statusCode === 200 &&
       response.headers["content-type"]?.split(";", 1)[0] ===
         "text/event-stream";
+    process.stdout.on("error", () => undefined);
     process.stdout.write(
       `${JSON.stringify({
         status: response.statusCode,

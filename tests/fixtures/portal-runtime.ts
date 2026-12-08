@@ -5,6 +5,7 @@ import { createServer, request, type ServerResponse } from "node:http";
 import { type AddressInfo, createServer as probePort } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { workspaceRegistrationInput } from "../../src/shared/runtime.ts";
 import {
   type SessionEntry,
   sessionSnapshot,
@@ -157,7 +158,7 @@ export async function createPortalRuntime(options?: {
         category: "Skills",
       },
     ],
-    usage: { used: 1_000, size: 2_000, cost: 0.125 },
+    usage: { used: 1_000, size: 131_072, cost: 0.125 },
     turn: {
       startedAt: "2026-01-01T00:00:00.000Z",
       durationMs: 2_500,
@@ -216,33 +217,22 @@ export async function createPortalRuntime(options?: {
         /^\/api\/workspaces\/([\w-]+)(?:\/sessions\/([\w-]+))?(?:\/(.+))?$/,
       ) ?? [];
     if (path === "/api/workspaces/register" && req.method === "POST") {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(requestBody);
+      } catch {
+        return res.writeHead(400).end();
+      }
+      const registration = workspaceRegistrationInput.safeParse(payload);
+      if (!registration.success) return res.writeHead(400).end();
       forwarded.push(`registration:${requestBody}`);
-      const registration = JSON.parse(requestBody) as { id?: unknown };
       if (provisioningDelayMs) {
         const { promise, resolve } = Promise.withResolvers<void>();
         setTimeout(resolve, provisioningDelayMs);
         await promise;
       }
-      if (typeof registration.id === "string")
-        registeredWorkspaces.add(registration.id);
+      registeredWorkspaces.add(registration.data.id);
       return res.writeHead(204).end();
-    }
-    if (action === "image-build" && req.method === "POST") {
-      res.setHeader("Content-Type", "application/json");
-      return res.end(
-        JSON.stringify({
-          imageId: `sha256:${"1".repeat(64)}`,
-          log: "fixture image built",
-        }),
-      );
-    }
-    if (action === "image-build" && req.method === "GET") {
-      res.setHeader("Content-Type", "application/json");
-      return res.end(JSON.stringify({ status: "idle", log: "" }));
-    }
-    if (action === "image-activate" && req.method === "POST") {
-      res.setHeader("Content-Type", "application/json");
-      return res.end(JSON.stringify({ status: "running" }));
     }
     if (!sessionId && action === "stop" && req.method === "POST") {
       if (id)
@@ -486,6 +476,7 @@ export async function createPortalRuntime(options?: {
             language: "text",
             mime: "image/png",
             previewKind: "image",
+            revision: "1",
             size: 70,
             truncated: false,
           }),
@@ -501,6 +492,7 @@ export async function createPortalRuntime(options?: {
           language: "markdown",
           mime: "text/plain; charset=utf-8",
           previewKind: "text",
+          revision: "1",
           size: 588,
           truncated: false,
         }),

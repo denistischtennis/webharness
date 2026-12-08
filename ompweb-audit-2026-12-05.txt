@@ -1,0 +1,463 @@
+OMPWEB READ-ONLY AUDIT
+Date: 2026-12-05
+Scope: /root/webharness (HEAD ec11835 plus uncommitted src/web/chat.tsx and tests/accounts-migration.test.ts)
+Mode: read-only; no repository files modified, no services restarted, no builds run.
+Verification environment: Node 20.19.2 on the audit host (repo requires >=24); targeted reproductions were run in /tmp. Async rejection and exit behavior are the same on both versions.
+
+OVERVIEW
+--------
+P0: none.
+P1: 6 findings (duplicate agent spawn, wedged prompt, runner-killing Codex read,
+    quadratic transcript merge, incorrect streamed billing, irreversible account disable).
+P2: 12 findings.
+P3: additional hardening, UX, accessibility, and edge-case findings listed below.
+
+Areas covered: src/server/{accounts,portal,api,gateway,models,forward,secrets}.ts,
+src/runtime/{lifecycle,docker,main,workspace-image}.ts, src/runner/{main,session,
+native-session,codex-session,claude-session,projection,codex-projection,terminals}.ts,
+src/shared/{portal,session,runtime,workspace-image,files}.ts,
+src/web/{chat,portal,files,transcript,process,app,vpns-page,workspaces-page}.tsx,
+plus the relevant tests, Fastify behavior in node_modules, and targeted runtime checks.
+
+
+==============================================================================
+P1 - FIX NOW
+==============================================================================
+
+1. Runner first-open race creates duplicate agents and native sessions
+   Where: src/runner/main.ts:173-186
+   Evidence: sessionFor() calls sessions.get(id), then awaits readFile(folderFileFor(id))
+   before sessions.set(id, session) and void session.start(). Concurrent first requests
+   all pass the empty-map check and each construct/start a Session; only one lands in the
+   map. Verified: the web's first-open pair (GET /events + POST /history) produced two
+   live acp-agent children and one .session file; four simultaneous GET /session calls
+   produced four agents per round (20 -> 24 by round five). Duplicate agents survive
+   SIGTERM because they are unreachable from the sessions map. The persisted state file
+   can belong to a session object that is not the mapped one.
+   Impact: every chat first open after a runner/container start can double a full omp
+   agent process; extra mount requests multiply it. CPU/RAM leak and orphan native
+   sessions for the container lifetime, plus transcript/state divergence risk.
+   Fix: single-flight session creation per id before any await.
+
+2. OMP prompt dereferences #connection after an await; chat becomes permanently wedged
+   Where: src/runner/session.ts:465-488
+   Evidence: ready/connection/sessionId are checked at 465, then
+   await materializeAttachments(...) at 468. #turnId and #turnStartedAt are assigned at
+   478-479, and this.#connection.agent is dereferenced at 488 without re-checking.
+   A disconnect during materialization throws after the turn is marked running.
+   Verified deterministically by holding attachment materialization open and killing the
+   agent: prompt -> 500 "Cannot read properties of null (reading 'agent')", snapshot
+   status "running" with non-null turnId, POST /stop -> 204 but still running,
+   POST /delete -> 409 "The active session could not be stopped.", state file retained.
+   Impact: one agent crash at the moment a user sends an attachment makes that chat
+   unusable (busy, unsteerable, undeletable) until the runner restarts.
+   Fix: re-check connection after the await, clear the turn on failure, and surface a
+   retryable error.
+
+3. Codex start() reads the state file outside its try; one bad file kills the runner
+   Where: src/runner/codex-session.ts:184-193; fire-and-forget call at
+   src/runner/main.ts:183 (and reconnect at :711).
+   Evidence: readFile at 184-190 rethrows every non-ENOENT error before the try at 193.
+   start() is invoked with void, and src/ installs no unhandledRejection or
+   uncaughtException handler. Verified by pointing the state path at a directory:
+   start() rejects with EISDIR; a bare void Promise.reject exits 1 under the same Node
+   policy. #starting remains true, so the session also reports busy forever.
+   Impact: one unreadable/corrupt state entry takes down the whole runner, not just one
+   chat; every workspace session dies.
+   Fix: catch all state-read failures inside start(); treat them as a recoverable notice.
+
+4. mergeTranscript is O(n^2)-O(n^3) with full JSON.stringify and runs on every SSE frame
+   Where: src/web/transcript.ts:3-7,40-53; call site src/web/chat.tsx:2028-2031;
+   SSE cadence src/runner/session.ts:240-248 (40 ms).
+   Evidence: identity() serializes the entire tool input for every comparison; the
+   overlap search tries every (size,start) pair and calls live.slice(0,size).every(...).
+   The memo depends on [history, snapshot.entries]; every frame is a freshly parsed
+   object, so it recomputes each frame. Measured on a byte-exact JS transcription with
+   200 history + 150 live entries:
+     no overlap, 300 B tool inputs: 16.4 ms, 28,126 JSON.stringify calls
+     no overlap, 8 KB:             127.7 ms, 77.4 MB serialized
+     no overlap, 64 KB:            930.0 ms, 612.8 MB serialized
+     repeated identical 8 KB, k=40: 12,852 ms, 951,690 calls
+     realistic exact overlap:      0.8-8.8 ms
+   This is the steady state once the live window slides past the mount-time history.
+   Impact: 25 frames/s cannot keep up; typing, scrolling, and clicking freeze for
+   seconds during long sessions.
+   Fix: match by stable ids/sequence, not content serialization; bound the overlap scan.
+
+5. Streamed gateway requests are billed a flat $0.25 and usage tokens are discarded
+   Where: src/server/gateway.ts:131-135,204-213; non-stream comparison :217-256.
+   Evidence: for any priced model, reservationUsd is 0.25. On body.stream === true &&
+   response.ok, the reservation is passed as both reserved and actual to settle; no
+   usage is parsed; the call is fire-and-forget (void). Non-stream requests recompute
+   from usage, but a 200 response without a usage object sets actual = 0. All shipped
+   harnesses stream by default. The streaming test uses a zero-priced model, so it
+   cannot detect this.
+   Impact: every streamed paid turn costs exactly $0.25 regardless of token count.
+   Budgets cut users off far too early or allow expensive generations far too cheaply,
+   and usage_events has null token counts. Budget enforcement is not a cost control for
+   the normal path.
+   Fix: parse stream usage (or reconcile when the stream ends) and await/catch settlement.
+
+6. "Disable" account is one unconfirmed click, including the acting owner's own row,
+   with no enable/restore path
+   Where: src/web/portal.tsx:3690-3705 (no confirm), :3859-3868 (button shown for every
+   active owner, including the signed-in account); src/server/accounts.ts:491-503
+   (sets disabled=1, deletes all sessions, no self/last-owner guard);
+   src/server/portal.ts:2164-2174 (route); no enableAccount/disabled=0 route exists.
+   Impact: a misclick permanently locks the sole owner out until direct DB surgery.
+   Workspaces remain, but nobody can sign in to administer them. Even with other
+   owners, the action is destructive and undiscoverable.
+   Fix: confirmation naming the account, self/last-owner guard, and an admin enable path.
+
+
+==============================================================================
+P2 - NEXT
+==============================================================================
+
+7. Image-build zip bomb OOMs the runtime
+   Where: src/runtime/workspace-image.ts:44-58 (inflate at 52, check at 54-57),
+   cap at :10 (64 MiB), input limit 8 MiB base64 (~6 MiB zip) in
+   src/shared/workspace-image.ts:8-11.
+   Evidence: each entry is fully materialized with await entry.async("nodebuffer")
+   before expanded is compared to the cap. Measured against the repo's jszip@3.10.2:
+   a 130,581-byte zip inflated to 134,217,728 bytes in 277 ms (+246 MB RSS, ratio
+   ~1028). Extrapolated to the 6 MiB request cap: ~6.0 GiB per build. The imageBuilds
+   guard is per workspace, so N workspaces can inflate concurrently in one runtime.
+   The 2,000-file limit does not help.
+   Impact: authenticated owner can OOM the runtime and possibly the host OOM killer
+   selects Postgres/API; or multi-GB RSS and hung builds.
+   Fix: check declared sizes first, then stream with a hard output cap.
+
+8. Aborted/truncated non-stream provider bodies leak the reservation permanently
+   Where: src/server/gateway.ts:216 (await response.arrayBuffer() outside the fetch
+   try/catch at :143-186); reservation accounting at src/server/models.ts:613-650.
+   Evidence: Fastify aborts request.signal on socket close, so the body read rejects;
+   if the provider truncates, likewise. The handler rejects before models.settle.
+   reserved_usd is only decremented by settle, and admission counts spend+reserved.
+   There is also no body-read timeout; the 30 s timer is cleared once headers arrive.
+   Impact: each aborted non-stream request permanently consumes its $0.25 reservation
+   with no usage event. Repeated aborts produce 402 for a user who has spent nothing.
+   Fix: try/finally settle or refund on every abort/error path.
+
+9. Two unhandled rejections can kill the API or the runtime
+   Where A: src/server/portal.ts:167-191. The 'response' listener is an async callback
+   with an unbounded for-await and JSON.parse, no try/catch. Only pre-response request
+   errors reject the result. A runtime restart/truncation after headers rejects
+   unhandled; the awaiting route also never settles. Verified in /tmp: partial body then
+   destroy produces an UNHANDLED_REJECTION ECONNRESET; default policy exits 1.
+   Where B: src/runtime/lifecycle.ts:210,254-272. void this.sweepIdle() has no catch;
+   sweepIdle awaits this.stop(id), which calls Docker lookups/stops that can reject.
+   No unhandledRejection handler exists in src/runtime/main.ts. Verified static + policy.
+   Impact: one Docker hiccup at idle shutdown kills the runtime (all chat goes 503);
+   one truncated runtime RPC kills the API (all SSE streams and portal die) until a
+   supervisor restarts it.
+   Fix: catch inside both callbacks; never fire-and-forget without a rejection handler.
+
+10. Image-build activation TOCTOU kills an active turn
+    Where: src/server/portal.ts:1059 (busy check before the build), :1108-1114
+    (activation after the build reuses the stale result); src/runtime/lifecycle.ts:
+    768-784 (removeExisting stops/removes the container unconditionally).
+    Evidence: the busy check happens before a build that can take minutes. Starting a
+    chat during the build is allowed; activation then removes the running container.
+    Sibling rollback/reset re-check busy immediately before activation, but still race
+    between check and runtime call. The volume survives, but the active turn is killed.
+    Impact: a user or admin rebuilding a workspace can kill another owner's live session
+    and drop its stream.
+    Fix: re-check busy atomically inside activateImage.
+
+11. Subagent list is unbounded and breaks the public schemas; live chat freezes
+    Where: src/runner/projection.ts:96,187 (Map grows by distinct id, splice all values);
+    src/runner/codex-projection.ts:168-219 (same over receiverThreadIds);
+    limits src/shared/session.ts:195,389 (z.array(...).max(100)).
+    Evidence: runtime test with 101 progress agents -> /api/sessions/:id/session returns
+    101 subagents; /api/activity returns 500 "expected array to have <=100 items"
+    (src/runner/main.ts:289-302). The web rejects every such frame
+    (src/web/chat.tsx:1537-1575 -> setConnected(false)). Because setSubmitted(null) runs
+    only on a valid frame, the composer stays locked in submitted/Stop.
+    Impact: after a long task-spawning session crosses 100 agents, no further live
+    updates arrive and the composer is stuck until runner restart or a fresh chat. The
+    portal activity view marks the workspace's sessions stopped.
+    Fix: cap/prune completed agents in both projections.
+
+12. Long sessions silently lose the middle of the transcript
+    Where: src/web/chat.tsx:130 (historyLimit=200), :1591-1617 (history fetched once at
+    mount), :1888-1891 (loadOlder only pages backward);
+    src/runner/projection.ts:16,75-81 (MAX_ENTRIES=150, shift()).
+    Evidence: merge output is mount-time history ++ current live suffix. Entries created
+    after mount that age out of the 150-entry live window are in neither source; the
+    clipped flag is not exposed. No forward refresh exists. A long agent session
+    (~30 turns with tool calls) reaches this.
+    Impact: the middle of the conversation disappears until a full reload; users cannot
+    see or copy intervening messages.
+    Fix: forward-extend history or keep a server-side cursor for the live gap.
+
+13. User-message overlap matches only the first line and prefers the old text
+    Where: src/web/transcript.ts:22-29 (userText = first line), :9-19 (preferLive keeps
+    history.text, copies live files/clientId), :54-58.
+    Evidence: history [user("Fix the bug\nin parser.ts"), assistant("done")] + live
+    [user("Fix the bug\nin lexer.ts")] outputs only the parser.ts text; the new message
+    is absent and may show the new attachments on the old bubble. Reachable after a
+    runner restart/auto-stop resume because Projection.reset() clears entries with no
+    hydration (src/runner/projection.ts:39-46), so the first new message is live[0].
+    Tool identity has a related defect: content only (kind,title,name,input), no id or
+    status; repeated identical tool calls can overlay an older record and duplicate the
+    assistant reply (verified in an executed transcription).
+    Fix: use ids/sequence alignment; never dedupe user text by first line.
+
+14. Custom-provider ID is editable and retargets Delete/Save
+    Where: src/web/portal.tsx:1851 (delete uses customDraft.id), :2250-2257 (Provider ID
+    is editable), :2339 (key={model.id} on the model fieldset), :2360-2368 (Model ID
+    onChange); server upsert src/server/models.ts:436-445, delete :473-489.
+    Evidence: editing provider A's ID to B and clicking Delete deletes B (models +
+    connection) with only the generic confirm. Saving upserts B, overwriting its config
+    and credential, and leaves A behind. Model ID entry remounts the fieldset on every
+    keystroke, so focus/caret is lost and the field cannot be typed normally. The e2e
+    test uses one fill() event, so it misses this.
+    Impact: destructive cross-provider edits; confusing duplicate providers; broken
+    keyboard entry.
+    Fix: make provider/model ids immutable after creation or track the original id.
+
+15. Admin "revoke model access" is self-reversible by the owner
+    Where: src/server/models.ts:286-307 (configure unconditionally writes
+    credentials_active = true), :555-561 (revoke only flips false); owner route
+    src/server/portal.ts:2088-2102.
+    Evidence: revoke-model only changes account_models.credentials_active. The normal
+    owner-facing POST /api/account/model has no admin guard and no revoked-state check;
+    its upsert restores true. Only full account disable is sticky.
+    Impact: an admin revoking a compromised/abusive account's model access can watch the
+    owner re-enable it with one authenticated request and keep spending the host's
+    provider credentials up to the budget.
+    Fix: reject configure() while revoked or require an admin reset.
+
+16. Large attachment payloads are retained indefinitely
+    Where: src/runner/session.ts:55-60 (attachmentKey embeds full file.data), :148,
+    :461-475. Claude/Codex have the same key pattern (claude-session.ts:648-653,
+    codex-session.ts:776-781). Web: src/web/chat.tsx:83,1999-2024.
+    Evidence: promptFileInput.data allows 2.8 MB base64 per file and four files per
+    request; the 256-entry cap bounds count, not bytes. A long image-heavy session can
+    retain hundreds of MB (worst case multiple GB). The web sentAttachments map retains
+    every sent file for the component lifetime and is cleared only on failure.
+    Impact: runner/browser memory growth proportional to chat length; eventual OOM.
+    Fix: hash/omit payloads from keys; drop sent copies after acceptance.
+
+17. Native session deletion can lie or be impossible
+    Where: src/runner/session.ts:723-744. If #deleteSupported is true but #connection is
+    null, neither ACP session/delete nor the deleteOmpSession fallback runs; the state
+    file is unlinked and true is returned. Verified: forced disconnect, POST /delete
+    {native:true} -> 204, agent log has no session/delete, state file gone, native
+    transcript left behind. A never-started session (#sessionId null) can never be
+    deleted: stop succeeds, delete returns 409 forever. Claude
+    src/runner/claude-session.ts:417-431 turns a native-delete failure into 500 and
+    keeps the chat; retries repeat.
+    Impact: account sessions disappear while sensitive native transcripts accumulate;
+    broken workspaces accumulate chats the user cannot remove.
+    Fix: fall back to filesystem deletion whenever ACP is unavailable; allow deleting
+    unstarted records.
+
+18. An admin-attached VPN profile exposes its private config to the workspace owner
+    Where: src/server/accounts.ts:885-903 (vpns() includes profiles attached to the
+    actor's workspaces and selects config, auth); src/shared/portal.ts:389-400.
+    Evidence: when an admin attaches an admin-owned VPN to a member's workspace, the
+    member's GET /api/vpns returns that profile including the OpenVPN private key and
+    username/password. The member cannot edit/remove it (ownership-checked), but can
+    read the secrets. Tests assert the member sees the profile id, not the secrets.
+    Impact: cross-account credential disclosure; the member can use the same VPN
+    endpoint/key. Exposure is read-only and requires an admin attach.
+    Fix: redact config/auth for non-owners; return id/name/gateway only.
+
+
+==============================================================================
+P3 - HARDENING, UX, EDGE CASES
+==============================================================================
+
+AUTH / ACCOUNTS
+- Global login limiter enables denial of service: module-level failedAuth and
+  authInFlight are shared by all clients; 30 failures in 60 s (or 4 concurrent) returns
+  429 to everyone including the admin. No per-IP/per-username accounting. Any
+  LAN/VPN-reachable device can keep legitimate sign-ins blocked.
+  src/server/portal.ts:212-214,496-505.
+- Empty passwords are accepted: passwordInput is z.string().max(256) with no min, and
+  the sign-in/redeem forms have no required/minLength. An invited user can create a
+  blank credential; anyone who knows the username can take over that account and its
+  workspaces. src/shared/portal.ts:127; src/server/portal.ts:761-776; portal.tsx:236-277.
+- Username migration is non-atomic: ALTER TABLE ... RENAME COLUMN is followed by
+  per-row UPDATEs outside a transaction for accounts, invitations, and audit. A crash
+  between DDL and updates leaves email values in username; usernameInput rejects '@',
+  so /api/portal 500s and all logins fail. src/server/accounts.ts:96-155.
+- Deleted workspaces keep valid model-gateway credentials: workspace deletion removes
+  only the SQLite row; model_workspaces/workspace_spend/usage_events are never deleted,
+  and authenticate() joins only model_workspaces. A key copied out of a workspace stays
+  valid and can keep spending the account budget. src/server/accounts.ts:1121-1130;
+  src/server/models.ts:538-600.
+- Local mode lacks POST /api/subagent: the client emits it for subagent steer/cancel
+  (src/web/chat.tsx:2483), but the local route list has no subagent; Fastify 404s and
+  the UI reports "The request was rejected." src/server/api.ts:150-158.
+- Cookie lacks Secure and all origin checks require http://, so a TLS reverse proxy is
+  not supported without code changes; cookies can traverse plaintext on a LAN.
+  src/server/portal.ts:462-470; src/server/api.ts:34-69.
+- Account budget input uses defaultValue={entry.budgetUsd}; after Save the table text
+  updates but the input keeps the old value until remount. Minor.
+  src/web/portal.tsx:3846-3852.
+
+PROVIDERS / GATEWAY
+- Custom-provider base path is dropped on real requests but preserved by the test:
+  gateway uses new URL(`/v1/${route}`, baseUrl), replacing the whole path; the test uses
+  a relative "v1/models". For https://openrouter.ai/api/v1, Test hits /api/v1/models
+  while chat hits /v1/chat/completions. src/server/gateway.ts:149;
+  src/server/portal.ts:2031. The test route also fetches an arbitrary owner-supplied
+  http(s) URL (10 s timeout, follows redirects, returns {ok,status}), a blind
+  SSRF/status oracle for the API host.
+- Port mappings accept 65536-99999 (regex [1-9][0-9]{0,4}) and conflicts are left to
+  Docker; failures appear later as a generic 502 at start.
+  src/shared/portal.ts:330-336; src/server/accounts.ts:840-853.
+- Docker failures are opaque: stderr is discarded (docker.ts:69), the error message is
+  the full argv + exit code, and the API returns "The container engine command failed."
+  The argv embeds WH_MODEL_GATEWAY_KEY, a latent credential leak if the message is ever
+  logged. src/runtime/docker.ts:12-27,69; src/runtime/main.ts:106-109.
+- Provisioning has no retry: a thrown step marks failed; an API exit leaves
+  provisioning forever. Nothing re-runs on restart and there is no repair endpoint; the
+  only UI recovery is delete (destroying the volume). src/server/portal.ts:788-833;
+  src/server/accounts.ts:613-668.
+- No timeouts on runtime RPCs or Docker commands: a wedged daemon blocks the per-
+  workspace lock and every lifecycle call indefinitely. src/server/portal.ts:167-196;
+  src/runtime/docker.ts:37-88.
+- Unbounded retention: audit rows, usage rows (deleted only explicitly), image-build
+  history with up to 128 KB logs (never pruned; UI reads 20), failed imageBuilds entries
+  (not removed on workspace delete), and built images (only removed on workspace delete).
+  Backup/query/disk growth without bound.
+
+WEB / UX / ACCESSIBILITY
+- SSE failures are never surfaced: onerror only sets connected=false and retries;
+  a persistent 404/500/misproxy leaves "Connecting" forever, with actions disabled and
+  no diagnostic. src/web/chat.tsx:1578-1584,2105-2115.
+- History bootstrap gives up silently after 20 s (40 x 500 ms); stored history stays
+  invisible and "Load earlier messages" remains unavailable until reload.
+  src/web/chat.tsx:1594-1631.
+- "Latest"/new-message affordance never appears when scrolling up in an idle session:
+  rendering depends on atBottom.current (a ref); onScroll only mutates the ref and calls
+  setNewMessages(0), a no-op when already 0. It appears only after another render.
+  src/web/chat.tsx:2312-2326,2374-2396.
+- Slash-command menu swallows Enter/Tab for any /word draft when the harness exposes no
+  commands; arrow keys compute (current +/- 1) % 0 = NaN. The message cannot be sent by
+  keyboard. src/web/chat.tsx:2698-2720,2130-2147.
+- Task accessibility: activeTasks = status !== "completed" includes failed/pending, the
+  list is aria-label "Running tasks", and status is differentiated only by dot color;
+  screen readers get no status. src/web/chat.tsx:608,676-682; styles.css:1768-1786.
+- File tabs/tree ARIA is incomplete: role=tablist/tab with no aria-controls, no roving
+  tabindex/arrow keys, panels not role=tabpanel; role=tree wraps plain buttons with no
+  treeitem/aria-level/arrow navigation. src/web/files.tsx:781-815,916,945-950.
+- NewSessionDialog declares aria-modal=true but has no initial focus, focus trap,
+  Escape handler, or inert background. src/web/portal.tsx:487-494.
+- Files 2 s polling re-reads every open tab and re-lists expanded directories; image/
+  PDF/DOCX previews never refresh because objectUrl/docxHtml short-circuit the effect.
+  Binary files show a Preview toggle that does nothing and then instruct the user to
+  choose Preview. Download failures are silent and object URLs leak.
+  src/web/files.tsx:155-177,294-301,328-334,430-434,481-500,645-663,754-763.
+- DOCX conversion failures are unhandled: mammoth rejection is only handled for the
+  fetch promise, so docxHtml/previewError stay null and the UI silently falls through.
+  src/web/files.tsx:328-359.
+- Custom-provider Delete is hidden for a saved provider whose id is literally "custom"
+  (draft.id !== "custom" conflates new/saved) and shown for a new unsaved provider where
+  it 404s. Also editing a saved id and saving upserts a new row, leaving the original
+  and its API key behind. src/web/portal.tsx:2515,1540-1555.
+
+RUNNER / FILESYSTEM
+- Native OMP search ignores tool arguments: history filter uses title + text, while
+  Claude/Codex include input. Commands/flags visible in a tool call are not found after
+  reload. src/runner/native-session.ts:290-296.
+- Stored history drops attachment metadata: native user entries are built from text
+  blocks only; the web renders chips only from entry.files and only preserves them
+  while the live entry overlaps. After reload, attachment-only prompts render blank with
+  no chips. src/runner/native-session.ts:164-176; src/web/chat.tsx:1152-1160.
+- /api/tree fails the whole listing on one dangling symlink: Promise.all stats every
+  entry with no per-entry catch. src/runner/main.ts:794-800.
+- /api/mkdir only checks the final lexical path, then mkdir(recursive); a symlinked
+  parent escapes cwd, unlike /api/upload which realpaths the parent.
+  src/runner/main.ts:832-850.
+- Terminal records persist after exit: the <=4 cap counts only exit === null; exited
+  records with up to 256 KB chunks stay until explicit close, which the web does not
+  send on shell exit. src/runner/terminals.ts:22-30.
+- materializeAttachments retries forever on a persistent write error: the loop has no
+  hop limit or backoff and treats every write failure as a lost race. ENOSPC/EROFS/
+  EDQUOT means the prompt/steer request never resolves and the user message is never
+  recorded. src/shared/files.ts:39-60.
+- Concurrent prompts both pass the busy check and overwrite #turnId: the check is
+  before the materialization await, and #turnId is assigned unconditionally after it.
+  Two tabs can make a rejected second prompt clear the live turn, auto-cancel its
+  permissions, and drop its usage. src/runner/session.ts:465-490 (same shape in
+  claude-session.ts:206-297 and codex-session.ts:265-320).
+- Never-started session is undeletable: #sessionId null makes deleteNative return false;
+  a failed start leaves a chat that stop accepts but delete 409s forever.
+  src/runner/session.ts:724; src/runner/main.ts:741-746.
+- Codex #commandPending has no timeout: /compact and /review set it; only turn/started
+  and turn/completed clear it; stop returns false while it is set. An app-server that
+  never emits the terminal notification wedges the session.
+  src/runner/codex-session.ts:330-380,424-426,590,677.
+- Codex turn/completed is not correlated with the focused turn: the filter applies only
+  when params.turnId exists, and a stale completion can clear a newer turn.
+  src/runner/codex-session.ts:590-600,645-677.
+- deleteOmpSession parent removal races new sessions: readdir(parent) then
+  rm(parent, recursive) can delete a session file created between the calls.
+  src/runner/native-session.ts:314-320.
+- Reconnect always returns 202 even when start() returns false; prompt route calls
+  sessionFor before body parsing, so malformed prompts still spawn an agent; disconnect
+  leaves configOptions/commands/usage/requests stale until reconnect.
+  src/runner/main.ts:615-620,709-712; src/runner/session.ts:444-462.
+- Claude #finishTurn does not settle pending permissions, so status can remain
+  awaiting_permission after the turn ends until Stop; Codex #tasks is never cleared on
+  turn start/disconnect; /compact and /review do not recordUser; Codex hides non-UUID
+  turn ids, making cancel impossible for those turns.
+  src/runner/claude-session.ts:520-550; src/runner/codex-session.ts:136,330-380,610-632.
+
+
+==============================================================================
+CHECKED AND FOUND CLEAN
+==============================================================================
+
+- Session tokens: 32-byte random base64url, SHA-256 at rest, strict 43-char gate, one
+  cookie, fresh token per sign-in, 12 h server expiry, HttpOnly/SameSite=Strict/Path=/api,
+  live SSE destroyed on sign-out and disable. No fixation or token reuse found.
+- CSRF/host: Host allowlist unless wildcard, Origin must equal http://<host>,
+  Sec-Fetch-Site restricted, POST JSON-only, PUT zip-only, no state-changing GETs.
+- Authorization/IDOR: portal routes authenticate; workspace routes use canAccess +
+  activeSession + requireRegisteredWorkspace; image source/build-activate re-check
+  ownership; admin routes use authenticate(..., true); VPN attach/update/delete are
+  ownership-checked; route params are UUID-validated. No path traversal found.
+- Password/crypto: scrypt N=32768/maxmem 64 MB, 32-byte keys, timingSafeEqual, fake salt
+  for unknown users; provider credentials AES-256-GCM sealed; model keys HMAC-bound to
+  workspace id and compared in constant time.
+- SQLite transactions: BEGIN IMMEDIATE wrapper; redeem re-lookup inside transaction;
+  budget admission uses SELECT ... FOR UPDATE; Docker lifecycle serialized per workspace.
+- Build context path safety: absolute paths, NUL, .., and empty segments rejected;
+  JSZip writes regular files only; temp roots 0700, files 0600, cleanup in finally.
+  The only issue is the inflation cap ordering (P2 #7).
+- Proxy hygiene: no incoming cookies/authorization forwarded to the runtime; no-store,
+  CSP sandbox, nosniff; SSE and client abort handled.
+- Auth/session surfaces, model gateway allowlist/API-format matching, Anthropic header
+  whitelist, and response-header secret propagation were reviewed and are clean aside
+  from the findings above.
+- Transcript rendering: process folding, stable process keys, preferences parsing,
+  draft lifecycle, session switching, permission options, context control, model/effort
+  resolution, attachment validation, Markdown/XSS-safe previews, and CSS focus/reduced-
+  motion behavior were reviewed; no additional bugs found beyond the listed ones.
+
+
+==============================================================================
+METHOD / LIMITATIONS
+==============================================================================
+
+- Read-only audit. No repository files were modified, no services restarted, no
+  production data touched.
+- Candidate findings were validated by reading the exact source paths and, where safe,
+  by targeted reproductions in /tmp: fake ACP agents and state dirs for runner races,
+  a real jszip inflate measurement, a byte-exact mergeTranscript transcription, and a
+  partial-response socket repro for unhandled rejections.
+- The audit host runs Node 20.19.2 while package.json requires >=24. Timing numbers are
+  from the transcription, not a project build; process-exit and promise semantics for
+  the reproduced cases are identical.
+- Findings labeled "inferred" in the detailed notes are static-analysis conclusions
+  where a deterministic end-to-end repro was not run (for example, a hung Docker daemon
+  or a provider that ignores cancellation). All P1s were verified.
+- No fixes were applied. This file is the complete consolidated audit; the three
+  underlying domain reports (web, runner/session, accounts/runtime/VPN) are reflected
+  above.

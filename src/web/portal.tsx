@@ -229,7 +229,7 @@ function AuthPanel({ onSuccess }: { onSuccess: () => void }) {
               required
               maxLength={64}
               autoComplete="username"
-              pattern="[A-Za-z0-9][A-Za-z0-9._-]*"
+              pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"
               value={username}
               onChange={(event) => setUsername(event.currentTarget.value)}
             />
@@ -379,7 +379,11 @@ function readStringSet(key: string): Set<string> {
 }
 
 function persistStringSet(key: string, value: Set<string>): void {
-  window.localStorage.setItem(key, JSON.stringify([...value]));
+  try {
+    window.localStorage.setItem(key, JSON.stringify([...value]));
+  } catch {
+    // Collapsed navigation is best-effort; storage can be unavailable.
+  }
 }
 
 function readCollapsedWorkspaces(): Set<string> {
@@ -592,7 +596,7 @@ function NewSessionDialog({
               <input
                 id="new-folder-name"
                 type="text"
-                pattern="[A-Za-z0-9._-]{1,64}"
+                pattern="[A-Za-z0-9._\-]{1,64}"
                 value={newFolderName}
                 onChange={(event) =>
                   setNewFolderName(event.currentTarget.value)
@@ -767,7 +771,11 @@ function AccountHome({
     sourceSessionId: string,
     entry: Extract<SessionEntry, { kind: "user" }>,
   ) {
-    const suggested = `Fork of ${workspace.sessions.find(({ id }) => id === sourceSessionId)?.name ?? "session"}`;
+    const suggested =
+      `Fork of ${workspace.sessions.find(({ id }) => id === sourceSessionId)?.name ?? "session"}`.slice(
+        0,
+        80,
+      );
     const name = window.prompt("Session name", suggested)?.trim();
     if (!name) return;
     try {
@@ -1209,6 +1217,10 @@ function AccountHome({
                   id: workspace.id,
                   sessionId: session.id,
                 });
+              else
+                setError(
+                  "This workspace has no active session. Create a new session first.",
+                );
             }}
             onRefresh={onRefresh}
           />
@@ -1407,6 +1419,7 @@ function SettingsPage({
   const [customDraft, setCustomDraft] = useState<CustomProviderInput | null>(
     null,
   );
+  const [customEditing, setCustomEditing] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
   useEffect(() => {
     setTab(initialTab);
@@ -1550,6 +1563,7 @@ function SettingsPage({
       apiKey: "",
       models: [],
     });
+    setCustomEditing(false);
     setSelectedProvider(null);
     setTestResult(null);
   }
@@ -1579,6 +1593,7 @@ function SettingsPage({
           }),
         ),
     });
+    setCustomEditing(true);
     setSelectedProvider(null);
     setTestResult(null);
   }
@@ -1599,6 +1614,7 @@ function SettingsPage({
     setError(null);
     try {
       await request("POST", "/account/custom-providers", customDraft);
+      setCustomEditing(false);
       setCustomDraft(null);
       await onRefresh();
     } catch (failure) {
@@ -1649,6 +1665,7 @@ function SettingsPage({
         {},
       );
       setCustomDraft(null);
+      setCustomEditing(false);
       setSelectedProvider(null);
       await onRefresh();
     } catch (failure) {
@@ -1841,13 +1858,17 @@ function SettingsPage({
           ) : customDraft ? (
             <CustomProviderEditor
               draft={customDraft}
+              editing={customEditing}
               busy={busy}
               testResult={testResult}
               onChange={setCustomDraft}
               onModelChange={updateCustomModel}
               onSave={saveCustomProvider}
               onTest={() => void testCustomProvider()}
-              onCancel={() => setCustomDraft(null)}
+              onCancel={() => {
+                setCustomEditing(false);
+                setCustomDraft(null);
+              }}
               onDelete={() => void deleteCustomProvider(customDraft.id)}
             />
           ) : selected ? (
@@ -2156,7 +2177,7 @@ function EffortLevelsEditor({
           Add effort levels
           <input
             value={draft}
-            pattern="[a-z][a-z0-9_-]*(?:[\\s,]+[a-z][a-z0-9_-]*)*"
+            pattern="[a-z][a-z0-9_\-]*(?:[\s,]+[a-z][a-z0-9_\-]*)*"
             maxLength={527}
             placeholder="low, medium, high"
             onChange={(event) => setDraft(event.currentTarget.value)}
@@ -2182,6 +2203,7 @@ function EffortLevelsEditor({
 
 function CustomProviderEditor({
   draft,
+  editing,
   busy,
   testResult,
   onChange,
@@ -2192,6 +2214,7 @@ function CustomProviderEditor({
   onDelete,
 }: {
   draft: CustomProviderInput;
+  editing: boolean;
   busy: boolean;
   testResult: string | null;
   onChange: (draft: CustomProviderInput) => void;
@@ -2251,8 +2274,9 @@ function CustomProviderEditor({
               Provider ID
               <input
                 required
-                pattern="[a-z][a-z0-9-]{0,99}"
+                pattern="[a-z][a-z0-9\-]{0,99}"
                 value={draft.id}
+                readOnly={editing}
                 onChange={(event) => set("id", event.currentTarget.value)}
               />
             </label>
@@ -2336,7 +2360,8 @@ function CustomProviderEditor({
           {draft.models.map((model, index) => (
             <fieldset
               className="provider-detail-card custom-model-card"
-              key={model.id}
+              // biome-ignore lint/suspicious/noArrayIndexKey: positional fields; keying by the editable model id remounts the form on every keystroke.
+              key={index}
             >
               <legend>Model {index + 1}</legend>
               <button
@@ -2643,8 +2668,12 @@ function useManagedExtensions(workspaceId: string) {
   const [upgrade, setUpgrade] = useState<z.infer<
     typeof managedExtensionUpgrade
   > | null>(null);
+  const workspaceRef = useRef(workspaceId);
+  workspaceRef.current = workspaceId;
+  const actionToken = useRef(0);
   const load = useCallback(
     async (signal?: AbortSignal) => {
+      const requestWorkspace = workspaceId;
       const response = await fetch(
         `/api/workspaces/${workspaceId}/extensions`,
         {
@@ -2653,6 +2682,7 @@ function useManagedExtensions(workspaceId: string) {
       );
       if (response.status === 404) return;
       const parsed = managedExtensions.safeParse(await response.json());
+      if (requestWorkspace !== workspaceRef.current) return;
       if (!response.ok || !parsed.success)
         throw new Error("Managed extensions could not be loaded.");
       setCatalog(parsed.data);
@@ -2667,8 +2697,10 @@ function useManagedExtensions(workspaceId: string) {
     [workspaceId],
   );
   useEffect(() => {
+    actionToken.current += 1;
     const abort = new AbortController();
     setNotice(null);
+    setBusy(false);
     setCatalog(null);
     setUpgrade(null);
     void load(abort.signal).catch((failure) => {
@@ -2686,13 +2718,20 @@ function useManagedExtensions(workspaceId: string) {
       setUpgrade(null);
       return;
     }
+    const requestWorkspace = workspaceId;
     const abort = new AbortController();
     void fetch(`/api/workspaces/${workspaceId}/extensions-upgrade-preview`, {
       signal: abort.signal,
     })
       .then(async (response) => {
-        if (response.ok)
-          setUpgrade(managedExtensionUpgrade.parse(await response.json()));
+        if (response.ok) {
+          const parsed = managedExtensionUpgrade.parse(await response.json());
+          if (
+            !abort.signal.aborted &&
+            requestWorkspace === workspaceRef.current
+          )
+            setUpgrade(parsed);
+        }
       })
       .catch((failure) => {
         if (!abort.signal.aborted)
@@ -2712,6 +2751,8 @@ function useManagedExtensions(workspaceId: string) {
       | "custom-skill-remove",
     body: unknown,
   ) {
+    const requestWorkspace = workspaceId;
+    const ticket = ++actionToken.current;
     setBusy(true);
     setNotice(null);
     try {
@@ -2721,6 +2762,7 @@ function useManagedExtensions(workspaceId: string) {
         body: JSON.stringify(body),
       });
       const payload = await response.json().catch(() => null);
+      if (requestWorkspace !== workspaceRef.current) return;
       if (!response.ok)
         throw new Error(payload?.error ?? "Managed extension action failed.");
       if (action === "extensions-test") {
@@ -2754,13 +2796,14 @@ function useManagedExtensions(workspaceId: string) {
             : "Workspace extensions updated. New sessions use this selection.",
       );
     } catch (failure) {
-      setNotice(
-        failure instanceof Error
-          ? failure.message
-          : "Managed extension action failed.",
-      );
+      if (requestWorkspace === workspaceRef.current)
+        setNotice(
+          failure instanceof Error
+            ? failure.message
+            : "Managed extension action failed.",
+        );
     } finally {
-      setBusy(false);
+      if (ticket === actionToken.current) setBusy(false);
     }
   }
   function post(
@@ -2775,6 +2818,8 @@ function useManagedExtensions(workspaceId: string) {
   async function postUpgrade(
     action: "extensions-upgrade" | "extensions-rollback",
   ) {
+    const requestWorkspace = workspaceId;
+    const ticket = ++actionToken.current;
     setBusy(true);
     setNotice(null);
     try {
@@ -2784,21 +2829,26 @@ function useManagedExtensions(workspaceId: string) {
         body: "{}",
       });
       const payload = await response.json().catch(() => null);
+      if (requestWorkspace !== workspaceRef.current) return;
       if (!response.ok)
         throw new Error(payload?.error ?? "Bundle operation failed.");
       setUpgrade(managedExtensionUpgrade.parse(payload));
       await load();
+      if (requestWorkspace !== workspaceRef.current) return;
       setNotice(
         action === "extensions-upgrade"
           ? "Bundle upgraded after backup and MCP probe."
           : "Bundle rollback completed.",
       );
     } catch (failure) {
-      setNotice(
-        failure instanceof Error ? failure.message : "Bundle operation failed.",
-      );
+      if (requestWorkspace === workspaceRef.current)
+        setNotice(
+          failure instanceof Error
+            ? failure.message
+            : "Bundle operation failed.",
+        );
     } finally {
-      setBusy(false);
+      if (ticket === actionToken.current) setBusy(false);
     }
   }
   return {
@@ -2940,6 +2990,7 @@ function GlobalSkillsEditor() {
     }
   }
   async function install(file: File) {
+    if (busy) return;
     if (
       !file.name.toLowerCase().endsWith(".zip") ||
       file.size > 6 * 1024 * 1024
@@ -3020,13 +3071,18 @@ function GlobalSkillsEditor() {
               className="icon-button"
               aria-label={`Remove ${item.name}`}
               disabled={busy}
-              onClick={() =>
-                void mutate(
-                  "/api/account/skills/remove",
-                  { name: item.name },
-                  "Global Skill removed from every workspace.",
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Remove ${item.name} from every workspace? This cannot be undone.`,
+                  )
                 )
-              }
+                  void mutate(
+                    "/api/account/skills/remove",
+                    { name: item.name },
+                    "Global Skill removed from every workspace.",
+                  );
+              }}
             >
               <Trash2 size={14} />
             </button>
@@ -3176,6 +3232,7 @@ function GlobalMcpsEditor() {
     return () => abort.abort();
   }, []);
   async function install(file: File) {
+    if (busy) return;
     if (
       !file.name.toLowerCase().endsWith(".zip") ||
       file.size > 6 * 1024 * 1024
@@ -3357,7 +3414,14 @@ function GlobalMcpsEditor() {
               className="icon-button"
               aria-label={`Remove ${item.name}`}
               disabled={busy}
-              onClick={() => void remove(item.id)}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Remove ${item.name} from every workspace? This cannot be undone.`,
+                  )
+                )
+                  void remove(item.id);
+              }}
             >
               <Trash2 size={14} />
             </button>
@@ -3414,6 +3478,7 @@ function GlobalToolsEditor() {
     return () => abort.abort();
   }, []);
   async function install(file: File) {
+    if (busy) return;
     if (
       !file.name.toLowerCase().endsWith(".zip") ||
       file.size > 2 * 1024 * 1024 * 1024
@@ -3435,12 +3500,20 @@ function GlobalToolsEditor() {
         };
         request.onerror = () => reject(new Error("Global Tool upload failed."));
         request.onload = () => {
-          const result = JSON.parse(request.responseText || "null");
-          if (request.status < 200 || request.status >= 300)
+          try {
+            const result = JSON.parse(request.responseText || "null");
+            if (request.status < 200 || request.status >= 300)
+              reject(
+                new Error(result?.error ?? "Global Tool installation failed."),
+              );
+            else resolve(result);
+          } catch (failure) {
             reject(
-              new Error(result?.error ?? "Global Tool installation failed."),
+              failure instanceof Error
+                ? failure
+                : new Error("Global Tool installation failed."),
             );
-          else resolve(result);
+          }
         };
         request.send(file);
       });
@@ -3578,13 +3651,18 @@ function GlobalToolsEditor() {
               className="icon-button"
               aria-label={`Remove ${item.name}`}
               disabled={busy}
-              onClick={() =>
-                void action(
-                  "/api/account/tools/remove",
-                  { id: item.id },
-                  "Global Tool removed from every workspace.",
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Remove ${item.name} from every workspace? This cannot be undone.`,
+                  )
                 )
-              }
+                  void action(
+                    "/api/account/tools/remove",
+                    { id: item.id },
+                    "Global Tool removed from every workspace.",
+                  );
+              }}
             >
               <Trash2 size={14} />
             </button>
@@ -3687,12 +3765,54 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     }
   }
 
-  async function disable(id: string) {
+  async function disable(entry: { id: string; username: string }) {
+    if (busy) return;
+    if (
+      !window.confirm(
+        `Disable ${entry.username}? Their sessions end immediately and they cannot sign in until an administrator restores the account.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError(null);
+    try {
+      await request("POST", `/admin/accounts/${entry.id}/disable`, {});
+      await load();
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "The request could not be sent.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enable(entry: { id: string; username: string }) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      await request("POST", `/admin/accounts/${id}/disable`, {});
+      await request("POST", `/admin/accounts/${entry.id}/enable`, {});
+      await load();
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "The request could not be sent.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreModelAccess(id: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await request("POST", `/admin/accounts/${id}/restore-model`, {});
       await load();
     } catch (failure) {
       setError(
@@ -3769,7 +3889,7 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
               type="text"
               required
               maxLength={64}
-              pattern="[A-Za-z0-9][A-Za-z0-9._-]*"
+              pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"
               value={username}
               onChange={(event) => setUsername(event.currentTarget.value)}
             />
@@ -3826,11 +3946,25 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
                   <td>
                     {entry.disabled
                       ? "Disabled"
-                      : entry.role === "owner" && !entry.credentialsActive
-                        ? "Revoked"
-                        : "Active"}
+                      : entry.role === "owner" && entry.model === null
+                        ? "No model"
+                        : entry.role === "owner" && !entry.credentialsActive
+                          ? "Revoked"
+                          : "Active"}
                   </td>
                   <td>
+                    {entry.role === "owner" && entry.disabled && (
+                      <div className="account-actions">
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void enable(entry)}
+                        >
+                          Enable
+                        </button>
+                      </div>
+                    )}
                     {entry.role === "owner" && !entry.disabled && (
                       <div className="account-actions">
                         <form
@@ -3860,11 +3994,21 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
                             {modelBusy === entry.id ? "Saving…" : "Save budget"}
                           </button>
                         </form>
+                        {entry.model && entry.credentialsActive === false && (
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy}
+                            onClick={() => void restoreModelAccess(entry.id)}
+                          >
+                            Restore model access
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="secondary"
                           disabled={busy}
-                          onClick={() => void disable(entry.id)}
+                          onClick={() => void disable(entry)}
                         >
                           Disable
                         </button>

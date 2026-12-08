@@ -1,8 +1,7 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 export const textPreviewMaxBytes = 256 * 1024;
-export const imagePreviewMaxBytes = 10 * 1024 * 1024;
 export const documentPreviewMaxBytes = 10 * 1024 * 1024;
 
 /** `file://` URI for an absolute path, percent-encoding each segment. */
@@ -10,48 +9,74 @@ export function fileUri(path: string): string {
   return `file://${path.split("/").map(encodeURIComponent).join("/")}`;
 }
 
+export interface MaterializedAttachment {
+  readonly path: string;
+  /** False when an identical file already existed and was reused. */
+  readonly created: boolean;
+}
+
 /**
- * Write attachments into `dir`, returning one path per input file in order.
+ * Write attachments into `dir`, returning one entry per input file in order.
  * Names are sanitized, identical content reuses the existing file and name
  * collisions gain a `-N` suffix so repeated uploads never clobber each other.
+ * `created` lets callers clean up only the files they own when a prompt loses
+ * a race against another prompt carrying the same attachment.
  */
 export async function materializeAttachments(
   dir: string,
   files: readonly { name: string; mime?: string; data: string }[],
-): Promise<string[]> {
+): Promise<MaterializedAttachment[]> {
   await mkdir(dir, { recursive: true });
   const resolveOne = async (file: {
     name: string;
     mime?: string;
     data: string;
-  }): Promise<string> => {
-    const raw = basename(file.name).replace(/[\\/:*?"<>|]/g, "_") || "file";
+  }): Promise<MaterializedAttachment> => {
+    const sanitized =
+      [...basename(file.name)]
+        .map((char) =>
+          char.charCodeAt(0) < 32 || /[\\/:*?"<>|]/.test(char) ? "_" : char,
+        )
+        .join("") || "file";
+    const raw = /^\.+$/.test(sanitized) ? "file" : sanitized;
     const dot = raw.lastIndexOf(".");
     const stem = dot > 0 ? raw.slice(0, dot) : raw;
     const ext = dot > 0 ? raw.slice(dot) : "";
     const content = Buffer.from(file.data, "base64");
-    for (let attempt = 0; ; attempt += 1) {
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
       const candidate = join(
         dir,
         attempt === 0 ? raw : `${stem}-${attempt}${ext}`,
       );
-      const existing = await readFile(candidate).catch(() => undefined);
+      const details = await lstat(candidate).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        },
+      );
+      if (details && (!details.isFile() || details.size !== content.length))
+        continue;
+      const existing = details
+        ? await readFile(candidate).catch(() => undefined)
+        : undefined;
       if (existing === undefined) {
         // A racing writer may win first; the next iteration then compares.
-        const won = await writeFile(candidate, content, {
+        const failure = await writeFile(candidate, content, {
           flag: "wx",
           mode: 0o600,
         }).then(
-          () => true,
-          () => false,
+          () => undefined,
+          (error: NodeJS.ErrnoException) => error,
         );
-        if (won) return candidate;
+        if (failure === undefined) return { path: candidate, created: true };
+        if (failure.code !== "EEXIST") throw failure;
         continue;
       }
-      if (existing.equals(content)) return candidate;
+      if (existing.equals(content)) return { path: candidate, created: false };
     }
+    throw new Error(`Could not store attachment ${raw}.`);
   };
-  const paths: string[] = [];
+  const paths: MaterializedAttachment[] = [];
   for (const file of files) paths.push(await resolveOne(file));
   return paths;
 }

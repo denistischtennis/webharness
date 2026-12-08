@@ -41,6 +41,7 @@ import {
   type FormEvent,
   type ReactNode,
   startTransition,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -70,12 +71,17 @@ import {
   readInterfacePreferences,
 } from "./preferences.ts";
 import { transcriptRows } from "./process.ts";
-import { mergeTranscript } from "./transcript.ts";
+import { mergeTranscript, pendingTranscriptEntries } from "./transcript.ts";
 import { browserUuid } from "./uuid.ts";
 
 const maxFileBytes = 2 * 1024 * 1024;
 const maxFiles = 4;
 type Attachment = { id: string; file: PromptFileInput };
+type SubmittedPrompt = {
+  id: string;
+  text: string;
+  files: PromptFileInput[];
+};
 type ComposerDraft = {
   text: string;
   attachments: Attachment[];
@@ -126,6 +132,23 @@ function createDraft(storageKey?: string): DraftStore {
 
 export type ConversationDrafts = Map<string, DraftStore>;
 const notificationStorageKey = "wh.notifications";
+
+function notificationPreference(): string | null {
+  try {
+    return window.localStorage.getItem(notificationStorageKey);
+  } catch {
+    return null;
+  }
+}
+
+function persistNotificationPreference(value: string | null): void {
+  try {
+    if (value === null) window.localStorage.removeItem(notificationStorageKey);
+    else window.localStorage.setItem(notificationStorageKey, value);
+  } catch {
+    // The preference only affects this browser; storage is best-effort.
+  }
+}
 const historyLimit = 200;
 const draftStorageKey = (base: string) => `wh.draft.v1:${base}`;
 export function createConversationDraft(base: string, text = ""): DraftStore {
@@ -145,8 +168,10 @@ function downloadText(name: string, type: string, text: string): void {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
+  document.body.append(link);
   link.click();
-  URL.revokeObjectURL(url);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function ContextControl({
@@ -170,7 +195,9 @@ function ContextControl({
   const sessionTokens = rows.reduce((sum, turn) => sum + (turn.tokens ?? 0), 0);
   const sessionDuration = rows.reduce((sum, turn) => sum + turn.durationMs, 0);
   const configuredContextWindow = modelCapacity?.contextWindow;
-  const contextWindow = configuredContextWindow ?? snapshot.usage?.size;
+  // The agent-reported window is authoritative; the model catalog can lag
+  // behind a model switch.
+  const contextWindow = snapshot.usage?.size ?? configuredContextWindow;
   const contextPercent =
     snapshot.usage && contextWindow
       ? (snapshot.usage.used / contextWindow) * 100
@@ -1454,6 +1481,7 @@ export function Conversation({
 }: ConversationProps) {
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [contextExpanded, setContextExpanded] = useState(true);
   const [draftStore] = useState(
     () => drafts?.get(base) ?? createDraft(draftStorageKey(base)),
@@ -1469,7 +1497,7 @@ export function Conversation({
   );
   const [pending, setPending] = useState(false);
   const [compacting, setCompacting] = useState(false);
-  const [submitted, setSubmitted] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState<SubmittedPrompt | null>(null);
   const [commandIndex, setCommandIndex] = useState(0);
   const [menuIndex, setMenuIndex] = useState(0);
   const [fileMatches, setFileMatches] = useState<string[]>([]);
@@ -1486,6 +1514,7 @@ export function Conversation({
   const [steerQueue, setSteerQueue] = useState(preferences.activeRunDelivery);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const [showLatest, setShowLatest] = useState(false);
   const sending = useRef(false);
   const closedRef = useRef(onStreamClosed);
   const notificationEnabledRef = useRef(false);
@@ -1493,6 +1522,7 @@ export function Conversation({
   const [historyBusy, setHistoryBusy] = useState(false);
   const [olderCursor, setOlderCursor] = useState<number | null>(null);
   const olderRequest = useRef<AbortController | null>(null);
+  const forwardCursor = useRef<number | null>(null);
   const scrollAnchor = useRef<{ top: number; height: number } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -1509,7 +1539,7 @@ export function Conversation({
       harness.capabilities.includes("notifications") &&
       "Notification" in window &&
       Notification.permission === "granted" &&
-      window.localStorage.getItem(notificationStorageKey) === "enabled",
+      notificationPreference() === "enabled",
   );
   useLayoutEffect(() => {
     drafts?.set(base, draftStore);
@@ -1525,8 +1555,10 @@ export function Conversation({
     sending.current = false;
     previousSnapshot.current = null;
     setConnected(false);
+    setStreamError(null);
     let events: EventSource;
     let retry = 0;
+    let failures = 0;
     function open() {
       events = new EventSource(`${base}/events`);
       events.onmessage = (event) => {
@@ -1567,16 +1599,48 @@ export function Conversation({
           }
           startTransition(() => setSnapshot(data.data));
           setConnected(true);
-          setSubmitted(null);
+          setStreamError(null);
+          failures = 0;
+          setSubmitted((current) => {
+            if (!current) return null;
+            const entries = data.data.entries;
+            if (
+              entries.some(
+                (entry) =>
+                  entry.kind === "user" &&
+                  (entry.id === current.id || entry.clientId === current.id),
+              )
+            )
+              return null;
+            // A runner restart replays the native transcript without client
+            // ids. Recognise the replayed prompt so the composer is not stuck
+            // busy forever once no turn is live.
+            if (
+              data.data.turnId ||
+              data.data.status === "running" ||
+              data.data.status === "awaiting_permission"
+            )
+              return current;
+            const last = entries.findLast(
+              (entry): entry is Extract<SessionEntry, { kind: "user" }> =>
+                entry.kind === "user",
+            );
+            return last?.text === current.text ? null : current;
+          });
         } catch {
           setConnected(false);
         }
       };
       events.onerror = () => {
         setConnected(false);
+        setStreamError("Live updates interrupted. Reconnecting…");
         if (events.readyState !== EventSource.CLOSED) return;
         closedRef.current?.();
-        retry = window.setTimeout(open, 1000);
+        retry = window.setTimeout(
+          open,
+          Math.min(15_000, 1_000 * 2 ** failures),
+        );
+        failures += 1;
       };
     }
     open();
@@ -1587,6 +1651,11 @@ export function Conversation({
   }, [base, workspace]);
   useEffect(() => {
     const abort = new AbortController();
+    // A new base is a different session: clear the old cursor before the
+    // forward-pagination effect below can request from it. Resetting here, in
+    // the effect that reloads history, also discards a stale write from a
+    // previous session's request that resolved before this effect ran.
+    forwardCursor.current = null;
     setHistoryBusy(true);
     let retry: number | undefined;
     let attempts = 0;
@@ -1612,6 +1681,7 @@ export function Conversation({
           }
           setHistory(page.entries);
           setOlderCursor(page.nextCursor);
+          forwardCursor.current = page.total;
         })
         .catch((failure: unknown) => {
           if (!abort.signal.aborted)
@@ -1633,6 +1703,43 @@ export function Conversation({
       searchRequest.current?.abort();
     };
   }, [base]);
+  const turnRunning = Boolean(snapshot?.turn?.running);
+  useEffect(() => {
+    const start = forwardCursor.current;
+    if (turnRunning || start === null) return;
+    const abort = new AbortController();
+    void (async () => {
+      let cursor = start;
+      try {
+        for (;;) {
+          const page = await fetchHistory(
+            base,
+            { direction: "forward", cursor, limit: historyLimit },
+            abort.signal,
+          );
+          if (!page || abort.signal.aborted || !page.entries.length) return;
+          const next = page.nextCursor ?? cursor + page.entries.length;
+          if (next <= cursor) return;
+          cursor = next;
+          forwardCursor.current = cursor;
+          setHistory((current) => {
+            const ids = new Set(current.map(({ id }) => id));
+            return [
+              ...current,
+              ...page.entries.filter(({ id }) => !ids.has(id)),
+            ];
+          });
+          // One response can only cover a bounded slice; keep paging until
+          // the reconnect gap is closed instead of leaving a silent hole.
+          if (page.nextCursor === null || page.entries.length < historyLimit)
+            return;
+        }
+      } catch {
+        // The cursor stays put; the next turn state change retries.
+      }
+    })();
+    return () => abort.abort();
+  }, [base, turnRunning]);
   useEffect(() => {
     const match = /(?:^|\s)@([^\s@]*)$/.exec(draft);
     if (!match?.[1]) {
@@ -1680,30 +1787,36 @@ export function Conversation({
     }
   }, [history, results, snapshot]);
 
-  async function copyMessage(entry: SessionEntry, kind: "markdown" | "plain") {
-    try {
-      await navigator.clipboard.writeText(
-        kind === "plain" ? plainMarkdown(entry.text) : entry.text,
-      );
-      setCopiedId(entry.id);
-      setCopyKind(kind);
-      window.setTimeout(() => {
-        setCopiedId((current) => (current === entry.id ? null : current));
-        setCopyKind(null);
-      }, 1_600);
-    } catch {
-      setError("The message could not be copied.");
-    }
-  }
+  const copyMessage = useCallback(
+    async (entry: SessionEntry, kind: "markdown" | "plain") => {
+      try {
+        await navigator.clipboard.writeText(
+          kind === "plain" ? plainMarkdown(entry.text) : entry.text,
+        );
+        setCopiedId(entry.id);
+        setCopyKind(kind);
+        window.setTimeout(() => {
+          setCopiedId((current) => (current === entry.id ? null : current));
+          setCopyKind(null);
+        }, 1_600);
+      } catch {
+        setError("The message could not be copied.");
+      }
+    },
+    [],
+  );
 
-  function reuseMessage(entry: Extract<SessionEntry, { kind: "user" }>) {
-    draftStore.update((current) => ({ ...current, text: entry.text }));
-    window.setTimeout(() => promptRef.current?.focus(), 0);
-  }
+  const reuseMessage = useCallback(
+    (entry: Extract<SessionEntry, { kind: "user" }>) => {
+      draftStore.update((current) => ({ ...current, text: entry.text }));
+      window.setTimeout(() => promptRef.current?.focus(), 0);
+    },
+    [draftStore],
+  );
 
   async function toggleNotifications() {
     if (notificationsEnabled) {
-      window.localStorage.removeItem(notificationStorageKey);
+      persistNotificationPreference(null);
       setNotificationsEnabled(false);
       return;
     }
@@ -1713,11 +1826,11 @@ export function Conversation({
     }
     const permission = await Notification.requestPermission();
     if (permission !== "granted") {
-      window.localStorage.removeItem(notificationStorageKey);
+      persistNotificationPreference(null);
       setError("Notification permission was not granted.");
       return;
     }
-    window.localStorage.setItem(notificationStorageKey, "enabled");
+    persistNotificationPreference("enabled");
     setNotificationsEnabled(true);
     setError(null);
   }
@@ -1959,12 +2072,13 @@ export function Conversation({
     if (snapshot?.status !== "ready" || compacting) return false;
     if (!snapshot.commands.some(({ name }) => name === "compact")) return false;
     setCompacting(true);
+    const id = browserUuid();
+    const body = { id, text: "/compact", files: [] };
+    setSubmitted(body);
     try {
-      return await action("prompt", {
-        id: browserUuid(),
-        text: "/compact",
-        files: [],
-      });
+      const accepted = await action("prompt", body);
+      if (!accepted) setSubmitted(null);
+      return accepted;
     } finally {
       setCompacting(false);
     }
@@ -1989,12 +2103,13 @@ export function Conversation({
     const selected = attachments;
     const files = selected.map(({ file }) => file);
     atBottom.current = true;
+    setShowLatest(false);
     draftStore.update((current) => {
       const next = new Map(current.sentAttachments);
       next.set(id, files);
       return { ...current, sentAttachments: next };
     });
-    setSubmitted(id);
+    setSubmitted({ id, text, files });
     const path = canSteer ? "steer" : "prompt";
     const body = canSteer
       ? { id, text, files, queue: steerQueue }
@@ -2016,32 +2131,91 @@ export function Conversation({
       setSubmitted(null);
     }
   }
+  const merged = useMemo(
+    () => mergeTranscript(history, snapshot?.entries ?? []),
+    [history, snapshot?.entries],
+  );
   const promptHistory = useMemo(
     () =>
-      mergeTranscript(history, snapshot?.entries ?? [])
+      merged
         .filter(
           (entry): entry is Extract<SessionEntry, { kind: "user" }> =>
             entry.kind === "user" && Boolean(entry.text),
         )
         .map(({ text }) => text),
-    [history, snapshot?.entries],
+    [merged],
   );
 
   const visible = useMemo(
-    () => results?.entries ?? mergeTranscript(history, snapshot?.entries ?? []),
-    [history, results?.entries, snapshot?.entries],
+    () => results?.entries ?? pendingTranscriptEntries(merged, submitted),
+    [results?.entries, merged, submitted],
   );
   const rows = useMemo(
     () => transcriptRows(visible, snapshot?.status === "running", preferences),
     [visible, snapshot?.status, preferences],
   );
+  // Keep the transcript element identity stable while the draft changes.
+  // Otherwise every keystroke re-renders all Markdown in a long session.
+  const transcript = useMemo(
+    () => (
+      <div className="messages">
+        {rows.map((row) =>
+          row.kind === "process" ? (
+            <ProcessView
+              key={row.id}
+              id={row.id}
+              entries={row.entries}
+              agentName={harness.agentName}
+              initialOpen={row.open}
+              preferences={preferences}
+              copiedId={copiedId}
+              copyKind={copyKind}
+              onCopy={(candidate, kind) => void copyMessage(candidate, kind)}
+              onReuse={reuseMessage}
+              onFork={onForkMessage}
+              onRevealFile={onRevealFile}
+              attachmentPayloads={sentAttachments}
+            />
+          ) : (
+            <TranscriptEntryView
+              key={row.entry.id}
+              entry={row.entry}
+              agentName={harness.agentName}
+              preferences={preferences}
+              copiedId={copiedId}
+              copyKind={copyKind}
+              onCopy={(candidate, kind) => void copyMessage(candidate, kind)}
+              onReuse={reuseMessage}
+              onFork={onForkMessage}
+              onRevealFile={onRevealFile}
+              attachmentPayloads={sentAttachments}
+            />
+          ),
+        )}
+      </div>
+    ),
+    [
+      rows,
+      harness.agentName,
+      preferences,
+      copiedId,
+      copyKind,
+      sentAttachments,
+      onForkMessage,
+      onRevealFile,
+      copyMessage,
+      reuseMessage,
+    ],
+  );
   const permission = snapshot?.permission;
   const label =
     connected && snapshot
       ? labels[snapshot.status]
-      : startOnSend
-        ? "Stopped · starts on send"
-        : "Connecting";
+      : streamError
+        ? "Disconnected · retrying"
+        : startOnSend
+          ? "Stopped · starts on send"
+          : "Connecting";
   const busy = Boolean(snapshot?.turnId || submitted);
   const canSteer = Boolean(
     snapshot?.turnId && snapshot.capabilities.steer && !snapshot.permission,
@@ -2171,6 +2345,7 @@ export function Conversation({
             className="session-status"
             role="status"
             data-state={connected ? snapshot?.status : "offline"}
+            title={streamError ?? undefined}
           >
             <span className="dot" />
             {label}
@@ -2231,6 +2406,7 @@ export function Conversation({
                   setQuery(event.target.value);
                   if (results) {
                     atBottom.current = true;
+                    setShowLatest(false);
                     setResults(null);
                   }
                 }}
@@ -2254,6 +2430,7 @@ export function Conversation({
                     viewport.clientHeight -
                     viewport.scrollTop <
                   72;
+                setShowLatest(!atBottom.current);
                 if (atBottom.current) setNewMessages(0);
                 if (
                   !atBottom.current &&
@@ -2292,45 +2469,7 @@ export function Conversation({
                   </h2>
                 </div>
               )}
-              <div className="messages">
-                {rows.map((row) =>
-                  row.kind === "process" ? (
-                    <ProcessView
-                      key={row.id}
-                      id={row.id}
-                      entries={row.entries}
-                      agentName={harness.agentName}
-                      initialOpen={row.open}
-                      preferences={preferences}
-                      copiedId={copiedId}
-                      copyKind={copyKind}
-                      onCopy={(candidate, kind) =>
-                        void copyMessage(candidate, kind)
-                      }
-                      onReuse={reuseMessage}
-                      onFork={onForkMessage}
-                      onRevealFile={onRevealFile}
-                      attachmentPayloads={sentAttachments}
-                    />
-                  ) : (
-                    <TranscriptEntryView
-                      key={row.entry.id}
-                      entry={row.entry}
-                      agentName={harness.agentName}
-                      preferences={preferences}
-                      copiedId={copiedId}
-                      copyKind={copyKind}
-                      onCopy={(candidate, kind) =>
-                        void copyMessage(candidate, kind)
-                      }
-                      onReuse={reuseMessage}
-                      onFork={onForkMessage}
-                      onRevealFile={onRevealFile}
-                      attachmentPayloads={sentAttachments}
-                    />
-                  ),
-                )}
-              </div>
+              {transcript}
               {results && results.nextCursor !== null && (
                 <div className="history-pagination">
                   <button
@@ -2344,7 +2483,7 @@ export function Conversation({
                 </div>
               )}
             </div>
-            {!atBottom.current && (
+            {showLatest && (
               <button
                 type="button"
                 className="scroll-latest"
@@ -2357,6 +2496,7 @@ export function Conversation({
                     behavior: "smooth",
                   });
                   atBottom.current = true;
+                  setShowLatest(false);
                   setNewMessages(0);
                 }}
               >
@@ -2682,7 +2822,10 @@ export function Conversation({
                           );
                           return;
                         }
-                        if (event.key === "Enter" || event.key === "Tab") {
+                        if (
+                          (event.key === "Enter" || event.key === "Tab") &&
+                          matchingCommands.length > 0
+                        ) {
                           event.preventDefault();
                           const command = matchingCommands[commandIndex];
                           if (command)

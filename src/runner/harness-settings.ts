@@ -187,14 +187,31 @@ function runOmp(
   });
   const chunks: Buffer[] = [];
   let size = 0;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGKILL");
+  }, 10_000);
   child.stdout.on("data", (chunk: Buffer) => {
     size += chunk.length;
     if (size > 512 * 1024) child.kill("SIGKILL");
     else chunks.push(chunk);
   });
+  child.once("error", (error) => {
+    clearTimeout(timer);
+    reject(error);
+  });
   child.once("close", (code) => {
+    clearTimeout(timer);
     if (code === 0) resolve(Buffer.concat(chunks).toString("utf8"));
-    else reject(new Error("OMP settings command failed."));
+    else
+      reject(
+        new Error(
+          timedOut
+            ? "OMP settings command timed out."
+            : "OMP settings command failed.",
+        ),
+      );
   });
   return promise;
 }

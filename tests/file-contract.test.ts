@@ -4,7 +4,6 @@ import {
   documentPreviewMaxBytes,
   fileLanguage,
   filePresentation,
-  imagePreviewMaxBytes,
   textPreviewMaxBytes,
 } from "../src/shared/files.ts";
 import {
@@ -18,7 +17,6 @@ import {
 
 test("file previews use webharness limits and presentation metadata", () => {
   assert.equal(textPreviewMaxBytes, 256 * 1024);
-  assert.equal(imagePreviewMaxBytes, 10 * 1024 * 1024);
   assert.equal(documentPreviewMaxBytes, 10 * 1024 * 1024);
   assert.deepEqual(filePresentation("docs/logo.png"), {
     mime: "image/png",
@@ -47,6 +45,7 @@ test("file contracts reject traversal and describe bounded previews", () => {
       language: "markdown",
       mime: "text/plain; charset=utf-8",
       previewKind: "text",
+      revision: "1",
       size: 9,
       truncated: false,
     }),
@@ -56,6 +55,7 @@ test("file contracts reject traversal and describe bounded previews", () => {
       language: "markdown",
       mime: "text/plain; charset=utf-8",
       previewKind: "text",
+      revision: "1",
       size: 9,
       truncated: false,
     },

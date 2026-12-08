@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   readdir,
@@ -24,6 +25,7 @@ type StoredSkill = SkillMetadata & { preloaded: boolean };
 export class GlobalSkills {
   readonly #root: string;
   readonly #source: string;
+  readonly #ensures = new Map<string, Promise<void>>();
 
   constructor(
     root = join(stateDir, "global-skills"),
@@ -35,6 +37,19 @@ export class GlobalSkills {
   }
 
   async ensure(accountId: string): Promise<void> {
+    const existing = this.#ensures.get(accountId);
+    if (existing) return existing;
+    const running = this.#ensure(accountId);
+    this.#ensures.set(accountId, running);
+    try {
+      await running;
+    } finally {
+      if (this.#ensures.get(accountId) === running)
+        this.#ensures.delete(accountId);
+    }
+  }
+
+  async #ensure(accountId: string): Promise<void> {
     const root = join(this.#root, accountId);
     await mkdir(root, { recursive: true, mode: 0o700 });
     const marker = join(root, ".preloaded-v1");
@@ -71,6 +86,17 @@ export class GlobalSkills {
     );
   }
 
+  async customArchives(accountId: string): Promise<string[]> {
+    const items = (await this.list(accountId)).filter(
+      ({ preloaded }) => !preloaded,
+    );
+    return Promise.all(
+      items.map((item) =>
+        readFile(join(this.#root, accountId, `${item.name}.zip`), "base64"),
+      ),
+    );
+  }
+
   async download(accountId: string, name: string): Promise<Buffer | undefined> {
     const item = (await this.list(accountId)).find(
       (candidate) => candidate.name === name,
@@ -80,6 +106,7 @@ export class GlobalSkills {
   }
 
   async install(accountId: string, archive: string): Promise<StoredSkill> {
+    await this.ensure(accountId);
     return this.#store(accountId, archive, false, true);
   }
 
@@ -103,23 +130,38 @@ export class GlobalSkills {
     const { metadata } = await inspectSkillArchive(archive);
     const root = join(this.#root, accountId);
     await mkdir(root, { recursive: true, mode: 0o700 });
+    if (replace) {
+      const existing = await readFile(
+        join(root, `${metadata.name}.json`),
+        "utf8",
+      ).catch(() => "");
+      if (existing) {
+        const record = storedSkill.safeParse(JSON.parse(existing));
+        if (record.success && record.data.preloaded)
+          throw new Error("Custom Skill name conflicts with a bundled Skill.");
+      }
+    }
     const target = join(root, `${metadata.name}.zip`);
-    if (!replace && (await readFile(target).catch(() => null)))
-      return { ...metadata, preloaded };
     const record = { ...metadata, preloaded };
-    await writeFile(`${target}.pending`, Buffer.from(archive, "base64"), {
+    if (!replace && (await readFile(target).catch(() => null))) {
+      const metadataFile = join(root, `${metadata.name}.json`);
+      if (!(await readFile(metadataFile, "utf8").catch(() => "")))
+        await writeFile(metadataFile, `${JSON.stringify(record)}\n`, {
+          mode: 0o600,
+        });
+      return record;
+    }
+    const pending = `${target}.${randomUUID()}.pending`;
+    const metadataFile = join(root, `${metadata.name}.json`);
+    const metadataPending = `${metadataFile}.${randomUUID()}.pending`;
+    await writeFile(pending, Buffer.from(archive, "base64"), {
       mode: 0o600,
     });
-    await writeFile(
-      join(root, `${metadata.name}.json.pending`),
-      `${JSON.stringify(record)}\n`,
-      { mode: 0o600 },
-    );
-    await rename(`${target}.pending`, target);
-    await rename(
-      join(root, `${metadata.name}.json.pending`),
-      join(root, `${metadata.name}.json`),
-    );
+    await writeFile(metadataPending, `${JSON.stringify(record)}\n`, {
+      mode: 0o600,
+    });
+    await rename(pending, target);
+    await rename(metadataPending, metadataFile);
     return record;
   }
 }

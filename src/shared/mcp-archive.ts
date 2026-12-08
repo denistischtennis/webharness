@@ -3,6 +3,7 @@ import { join, relative, sep } from "node:path";
 import JSZip from "jszip";
 import { z } from "zod";
 import { harnessId } from "./harness.ts";
+import { readZipEntry } from "./zip-entry.ts";
 
 const packageId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 const relativeEntry = z
@@ -52,7 +53,7 @@ export async function inspectMcpArchive(
   encodedArchive: string,
 ): Promise<McpArchive> {
   const archive = await JSZip.loadAsync(Buffer.from(encodedArchive, "base64"), {
-    checkCRC32: true,
+    checkCRC32: false,
     createFolders: false,
   });
   const entries = Object.values(archive.files).filter((entry) => !entry.dir);
@@ -65,6 +66,8 @@ export async function inspectMcpArchive(
       ? `${paths[0]?.split("/")[0]}/`
       : "";
   const relativePaths = paths.map((path) => path.slice(prefix.length));
+  if (new Set(relativePaths).size !== relativePaths.length)
+    throw new Error("MCP ZIP contains duplicate paths.");
   const manifestIndex = relativePaths.indexOf("mcp.json");
   if (manifestIndex < 0)
     throw new Error("MCP ZIP must contain one root mcp.json.");
@@ -74,10 +77,14 @@ export async function inspectMcpArchive(
     const entry = entries[index];
     const path = relativePaths[index];
     if (!entry || !path) throw new Error("MCP ZIP is invalid.");
-    const data = await entry.async("nodebuffer");
+    const data = await readZipEntry(
+      entry,
+      maxFileBytes,
+      maxExpandedBytes - total,
+      "MCP ZIP file exceeds the 4 MiB limit.",
+      "MCP ZIP expands beyond the 16 MiB limit.",
+    );
     total += data.byteLength;
-    if (data.byteLength > maxFileBytes || total > maxExpandedBytes)
-      throw new Error("MCP ZIP expands beyond the 16 MiB limit.");
     files.push({ path, data });
   }
   const manifest = files[manifestIndex];

@@ -48,7 +48,7 @@ export function App() {
   useEffect(() => {
     if (!portal) return;
     const enabled = portal.mode === "local" || portal.account !== null;
-    void (enabled ? enablePwa() : disablePwa());
+    void (enabled ? enablePwa() : disablePwa()).catch(() => undefined);
   }, [portal]);
 
   if (failure)

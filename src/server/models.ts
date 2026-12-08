@@ -177,6 +177,17 @@ export class ModelAccounts {
     );
   }
 
+  /**
+   * Reservations only live for the duration of an in-process gateway request.
+   * A crash or hard restart leaves them behind and permanently consumes
+   * budget, so clear them when the single gateway process starts.
+   */
+  async resetReservations(): Promise<void> {
+    await this.#db.query(
+      "UPDATE account_models SET reserved_usd = 0 WHERE reserved_usd <> 0",
+    );
+  }
+
   async close(): Promise<void> {
     await this.#db.close();
   }
@@ -299,7 +310,13 @@ export class ModelAccounts {
       `INSERT INTO account_models (account_id, model, credentials_active)
        VALUES ($1, $2, true)
        ON CONFLICT (account_id) DO UPDATE
-       SET model = EXCLUDED.model, credentials_active = true
+       SET model = EXCLUDED.model,
+           credentials_active = CASE
+             WHEN account_models.credentials_active = false
+              AND account_models.model IS NOT NULL
+             THEN false
+             ELSE true
+           END
        RETURNING model, budget_usd, spend_usd, credentials_active`,
       [accountId, input.model],
     );
@@ -552,9 +569,29 @@ export class ModelAccounts {
     );
   }
 
+  async forgetWorkspace(workspaceId: string): Promise<void> {
+    await this.#db.query(
+      "DELETE FROM model_workspaces WHERE workspace_id = $1",
+      [workspaceId],
+    );
+    await this.#db.query(
+      "DELETE FROM workspace_spend WHERE workspace_id = $1",
+      [workspaceId],
+    );
+  }
+
   async revoke(accountId: string): Promise<boolean> {
     const result = await this.#db.query(
       "UPDATE account_models SET credentials_active = false WHERE account_id = $1",
+      [accountId],
+    );
+    return result.affectedRows > 0;
+  }
+
+  /** Undo an administrator model revocation without changing the model. */
+  async restore(accountId: string): Promise<boolean> {
+    const result = await this.#db.query(
+      "UPDATE account_models SET credentials_active = true WHERE account_id = $1 AND model IS NOT NULL",
       [accountId],
     );
     return result.affectedRows > 0;

@@ -24,6 +24,7 @@ import {
   type NativeHistoryInput,
   type NativeHistoryResponse,
 } from "../shared/session-lifecycle.ts";
+import { promptRequestKey, rememberRequest } from "./attachment-key.ts";
 import {
   type ClaudeNative,
   type ClaudeQuery,
@@ -103,6 +104,14 @@ export class ClaudeSession implements HarnessSession {
     );
   }
 
+  get ready(): boolean {
+    return this.#ready;
+  }
+
+  get starting(): boolean {
+    return this.#starting;
+  }
+
   snapshot(): SessionSnapshot {
     return {
       workspace: basename(this.#options.cwd) || this.#options.cwd,
@@ -170,11 +179,33 @@ export class ClaudeSession implements HarnessSession {
         },
       );
       if (saved.trim()) {
-        const state = JSON.parse(saved) as SavedState;
-        this.#sessionId = state.sessionId;
-        if (this.#options.models.includes(state.model))
-          this.#model = state.model;
-        await this.#hydrate();
+        let state: SavedState | undefined;
+        try {
+          const parsed = JSON.parse(saved) as unknown;
+          if (
+            !parsed ||
+            typeof parsed !== "object" ||
+            typeof (parsed as SavedState).sessionId !== "string" ||
+            typeof (parsed as SavedState).model !== "string"
+          )
+            throw new Error("Invalid saved Claude state.");
+          state = parsed as SavedState;
+        } catch {
+          // A corrupt state file used to wedge the chat forever; quarantine
+          // it and start a fresh native session instead.
+          await rename(
+            this.#options.stateFile,
+            `${this.#options.stateFile}.corrupt`,
+          ).catch(() => undefined);
+          this.#notice =
+            "The stored Claude Code session was corrupt and has been reset.";
+        }
+        if (state) {
+          this.#sessionId = state.sessionId;
+          if (this.#options.models.includes(state.model))
+            this.#model = state.model;
+          await this.#hydrate();
+        }
       }
       this.#ready = true;
       return true;
@@ -198,17 +229,28 @@ export class ClaudeSession implements HarnessSession {
   }
 
   async prompt(input: PromptInput): Promise<PromptAdmission> {
-    const key = requestKey(input);
+    const key = promptRequestKey(input);
     const previous = this.#requests.get(input.id);
     if (previous !== undefined)
       return previous === key ? "accepted" : "conflict";
     if (!this.#ready) return "unavailable";
     if (this.busy) return "busy";
-    const paths = await materializeAttachments(
+    const attachments = await materializeAttachments(
       join(this.#options.cwd, ".uploads"),
       input.files,
     );
-    this.#projection.recordUser(
+    const paths = attachments.map(({ path }) => path);
+    if (!this.#ready) {
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      return "unavailable";
+    }
+    if (this.busy) {
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      return "busy";
+    }
+    const entry = this.#projection.recordUser(
       input.text,
       input.files.map(({ id, name, mime }) => ({ id, name, mime })),
       input.id,
@@ -289,12 +331,23 @@ export class ClaudeSession implements HarnessSession {
       resume: this.#sessionId ?? undefined,
       settingSources: ["user", "project", "local"],
     };
-    const current = this.#native.query(prompt, options);
+    let current: ClaudeQuery;
+    try {
+      current = this.#native.query(prompt, options);
+    } catch (failure) {
+      logAdapterFailure("claude.prompt", failure);
+      this.#projection.rejectUser(entry);
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      this.#notice = "Claude Code could not start the turn.";
+      this.#publish();
+      return "unavailable";
+    }
     this.#query = current;
     this.#turnId = turnId;
     this.#turnStartedAt = Date.now();
     this.#lastTurn = null;
-    this.#requests.set(input.id, key);
+    rememberRequest(this.#requests, input.id, key);
     this.#publish();
     void this.#consume(current, turnId).catch((error) => {
       if (this.#query !== current) return;
@@ -439,6 +492,7 @@ export class ClaudeSession implements HarnessSession {
     this.#query = null;
     this.#ready = false;
     this.#turnId = null;
+    this.#turnStartedAt = null;
     this.#notice = "The runner stopped.";
     this.#publish();
   }
@@ -474,7 +528,12 @@ export class ClaudeSession implements HarnessSession {
           content_block?: { id?: string; type?: string };
           delta?: { type?: string; text?: string; thinking?: string };
         };
-        if (event.type === "content_block_start" && event.index !== undefined) {
+        if (event.type === "message_start") {
+          streamed.clear();
+        } else if (
+          event.type === "content_block_start" &&
+          event.index !== undefined
+        ) {
           const kind =
             event.content_block?.type === "thinking" ? "thinking" : "assistant";
           streamed.set(event.index, {
@@ -526,6 +585,12 @@ export class ClaudeSession implements HarnessSession {
     } | null,
   ): void {
     if (this.#turnId !== turnId) return;
+    for (const pending of this.#permissions.values())
+      pending.resolve({
+        behavior: "deny",
+        message: "The turn ended.",
+      });
+    this.#permissions.clear();
     const startedAt = this.#turnStartedAt ?? Date.now();
     const durationMs = Date.now() - startedAt;
     this.#lastTurn = {
@@ -643,13 +708,6 @@ function printable(value: unknown): string {
   } catch {
     return String(value);
   }
-}
-
-function requestKey(input: PromptInput): string {
-  return JSON.stringify({
-    text: input.text,
-    files: input.files.map(({ name, mime, data }) => [name, mime, data]),
-  });
 }
 
 function entryText(entry: SessionSnapshot["entries"][number]): string {

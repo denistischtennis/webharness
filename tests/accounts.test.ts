@@ -15,7 +15,7 @@ import { sessionSnapshot } from "../src/shared/session.ts";
 import { nativeHistoryResponse } from "../src/shared/session-lifecycle.ts";
 import { createPortalRuntime } from "./fixtures/portal-runtime.ts";
 
-const password = "";
+const password = "correct-horse-battery";
 
 test("invited accounts cannot access other workspaces; revocation closes live streams", {
   timeout: 20_000,
@@ -195,7 +195,9 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     ),
   );
   assert.ok(creationRegistration >= 0);
-  assert.ok(creationSkillSync > creationRegistration);
+  // Preloaded Skills are bundled into the image; a fresh account has no custom
+  // archives, so provisioning must not try to install one.
+  assert.equal(creationSkillSync, -1);
   assert.equal(
     (await call(`workspaces/${second.workspace}/delete`, first.cookie, {}))
       .status,
@@ -245,58 +247,6 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     afterAutoStop.workspaces.find(({ id }) => id === createdWorkspace.id)
       ?.autoStop,
     false,
-  );
-  const imageSettings = await call(
-    `workspaces/${createdWorkspace.id}/image`,
-    first.cookie,
-  );
-  assert.equal(imageSettings.status, 200);
-  const initialImage = (await imageSettings.json()) as {
-    defaultDockerfile: string;
-    activeBuildId: string | null;
-    history: unknown[];
-  };
-  assert.match(initialImage.defaultDockerfile, /^FROM sha256:[0-9a-f]{64}/);
-  assert.equal(initialImage.activeBuildId, null);
-  assert.deepEqual(initialImage.history, []);
-  const builtImage = await call(
-    `workspaces/${createdWorkspace.id}/image/build`,
-    first.cookie,
-    {
-      dockerfile: `${initialImage.defaultDockerfile}\nRUN true\n`,
-      activate: false,
-    },
-  );
-  assert.equal(builtImage.status, 200);
-  const built = (await builtImage.json()) as { buildId: string };
-  const afterBuild = (await (
-    await call(`workspaces/${createdWorkspace.id}/image`, first.cookie)
-  ).json()) as { activeBuildId: string | null; history: { id: string }[] };
-  assert.equal(afterBuild.activeBuildId, null);
-  assert.equal(afterBuild.history[0]?.id, built.buildId);
-  assert.equal(
-    (
-      await call(
-        `workspaces/${createdWorkspace.id}/image/rollback`,
-        first.cookie,
-        { buildId: built.buildId },
-      )
-    ).status,
-    204,
-  );
-  const afterActivate = (await (
-    await call(`workspaces/${createdWorkspace.id}/image`, first.cookie)
-  ).json()) as { activeBuildId: string | null };
-  assert.equal(afterActivate.activeBuildId, built.buildId);
-  assert.equal(
-    (
-      await call(
-        `workspaces/${createdWorkspace.id}/image/reset`,
-        first.cookie,
-        {},
-      )
-    ).status,
-    204,
   );
   assert.equal(
     (
@@ -704,6 +654,23 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     (await call("login", undefined, { username: "first", password })).status,
     401,
   );
+  assert.equal(
+    (await call(`admin/accounts/${first.owner}/enable`, admin, {})).status,
+    204,
+  );
+  const enabledCookie = await credentials("login", {
+    username: "first",
+    password,
+  });
+  const enabledState = portalState.parse(
+    await (await call("portal", enabledCookie)).json(),
+  );
+  assert.ok(enabledState.mode === "accounts");
+  assert.equal(enabledState.account?.username, "first");
+  assert.equal(
+    (await call(`admin/accounts/${first.owner}/enable`, admin, {})).status,
+    204,
+  );
   const originalSession = first.session;
   const deletedLastSession = await call(
     `workspaces/${first.workspace}/sessions/${originalSession}/delete`,
@@ -729,6 +696,7 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     "workspace.prompt",
     "workspace.read",
     "account.disable",
+    "account.enable",
     "account.budget.configure",
     "account.model.revoke",
   ]) {
@@ -765,5 +733,35 @@ test("invited accounts cannot access other workspaces; revocation closes live st
         entry.action === "workspace.create" &&
         entry.outcome === "success",
     ),
+  );
+  const activeReplacement = repairedWorkspace?.sessions[0]?.id;
+  assert.ok(activeReplacement);
+  assert.equal(
+    (
+      await call(
+        `workspaces/${first.workspace}/sessions/${activeReplacement}/archive`,
+        admin,
+        {},
+      )
+    ).status,
+    200,
+  );
+  const afterArchive = portalState.parse(
+    await (await call("portal?schema=2", admin)).json(),
+  );
+  assert.ok(afterArchive.mode === "accounts");
+  const archivedWorkspace = afterArchive.workspaces.find(
+    ({ id }) => id === first.workspace,
+  );
+  assert.equal(archivedWorkspace?.sessions.length, 2);
+  assert.equal(
+    archivedWorkspace?.sessions.filter(({ archivedAt }) => archivedAt === null)
+      .length,
+    1,
+  );
+  assert.notEqual(
+    archivedWorkspace?.sessions.find(({ archivedAt }) => archivedAt === null)
+      ?.id,
+    activeReplacement,
   );
 });

@@ -2,6 +2,7 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import JSZip from "jszip";
 import { z } from "zod";
+import { readZipEntry } from "./zip-entry.ts";
 
 const skillName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 export const skillMetadata = z.object({
@@ -50,7 +51,7 @@ export async function inspectSkillArchive(
   encodedArchive: string,
 ): Promise<SkillArchive> {
   const archive = await JSZip.loadAsync(Buffer.from(encodedArchive, "base64"), {
-    checkCRC32: true,
+    checkCRC32: false,
     createFolders: false,
   });
   const entries = Object.values(archive.files).filter((entry) => !entry.dir);
@@ -63,6 +64,8 @@ export async function inspectSkillArchive(
       ? `${paths[0]?.split("/")[0]}/`
       : "";
   const relativePaths = paths.map((path) => path.slice(prefix.length));
+  if (new Set(relativePaths).size !== relativePaths.length)
+    throw new Error("Skill ZIP contains duplicate paths.");
   const skillIndex = relativePaths.indexOf("SKILL.md");
   if (skillIndex < 0)
     throw new Error("Skill ZIP must contain one root SKILL.md.");
@@ -72,10 +75,14 @@ export async function inspectSkillArchive(
     const entry = entries[index];
     const path = relativePaths[index];
     if (!entry || !path) throw new Error("Skill ZIP is invalid.");
-    const data = await entry.async("nodebuffer");
+    const data = await readZipEntry(
+      entry,
+      maxFileBytes,
+      maxExpandedBytes - total,
+      "Skill ZIP file exceeds the 4 MiB limit.",
+      "Skill ZIP expands beyond the 16 MiB limit.",
+    );
     total += data.byteLength;
-    if (data.byteLength > maxFileBytes || total > maxExpandedBytes)
-      throw new Error("Skill ZIP expands beyond the 16 MiB limit.");
     files.push({ path, data });
   }
   const skill = files[skillIndex];

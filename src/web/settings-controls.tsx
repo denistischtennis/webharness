@@ -159,7 +159,10 @@ function SettingControl({
         step={setting.step}
         disabled={disabled}
         aria-label={setting.label}
-        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
+        onChange={(event) => {
+          const value = event.currentTarget.valueAsNumber;
+          if (Number.isFinite(value)) onChange(value);
+        }}
       />
     );
   const labels = new Map(

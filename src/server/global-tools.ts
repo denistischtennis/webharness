@@ -143,9 +143,14 @@ export class GlobalTools {
     await this.ensure(accountId);
     const packages = await this.#packages(accountId);
     const selectedFile = join(this.#root, accountId, "enabled.json");
-    const stored = await readFile(selectedFile, "utf8").catch(() => "");
+    const stored = await readFile(selectedFile, "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      },
+    );
     const enabled = stored
-      ? new Set(JSON.parse(stored) as string[])
+      ? new Set(z.array(z.string()).parse(JSON.parse(stored)))
       : new Set(packages.map(({ metadata }) => metadata.id));
     if (!stored) await this.write(accountId, [...enabled]);
     return {
@@ -266,15 +271,31 @@ export class GlobalTools {
     await chmod(root, 0o755);
     const archiveTarget = join(root, `${metadata.id}.zip`);
     const metadataTarget = join(root, `${metadata.id}.json`);
-    if (!replace && (await readFile(archiveTarget).catch(() => null))) return;
-    await writeFile(`${archiveTarget}.pending`, archive, { mode: 0o600 });
+    if (!replace && (await readFile(archiveTarget).catch(() => null))) {
+      // A crash between the two renames leaves the archive without its
+      // metadata; rewrite the missing record instead of hiding the package.
+      if (!(await readFile(metadataTarget).catch(() => null))) {
+        await writeFile(
+          metadataTarget,
+          `${JSON.stringify({ metadata, preloaded })}\n`,
+          { mode: 0o600 },
+        );
+        await chmod(metadataTarget, 0o644);
+      }
+      return;
+    }
+    const archivePending = `${archiveTarget}.${randomUUID()}.pending`;
+    const metadataPending = `${metadataTarget}.${randomUUID()}.pending`;
+    await writeFile(archivePending, archive, { mode: 0o600 });
     await writeFile(
-      `${metadataTarget}.pending`,
+      metadataPending,
       `${JSON.stringify({ metadata, preloaded })}\n`,
-      { mode: 0o600 },
+      {
+        mode: 0o600,
+      },
     );
-    await rename(`${archiveTarget}.pending`, archiveTarget);
-    await rename(`${metadataTarget}.pending`, metadataTarget);
+    await rename(archivePending, archiveTarget);
+    await rename(metadataPending, metadataTarget);
     await Promise.all([
       chmod(archiveTarget, 0o644),
       chmod(metadataTarget, 0o644),

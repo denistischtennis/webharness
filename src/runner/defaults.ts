@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   cp,
   mkdir,
@@ -10,8 +11,7 @@ import {
 } from "node:fs/promises";
 import { request } from "node:http";
 import { request as secureRequest } from "node:https";
-import { basename, dirname, join } from "node:path";
-import JSZip from "jszip";
+import { basename, dirname, join, sep } from "node:path";
 import { z } from "zod";
 import { inspectMcpArchive } from "../shared/mcp-archive.ts";
 import {
@@ -19,35 +19,72 @@ import {
   type ManagedExtensionsTest,
   managedExtension,
 } from "../shared/session.ts";
+import { inspectSkillArchive } from "../shared/skill-archive.ts";
 
 const mcpEntry = z.object({ name: z.string().min(1).max(200) }).passthrough();
 const mcpEntries = z.array(mcpEntry);
+type McpEntry = z.infer<typeof mcpEntries>[number];
+const isMcpServer = (entry: McpEntry) =>
+  ("url" in entry && typeof entry.url === "string") ||
+  ("command" in entry && typeof entry.command === "string");
 
 async function writeEnabledMcp(
+  root: string,
   destination: string,
   enabled: ReadonlySet<string>,
+  generated: McpEntry[],
 ): Promise<string> {
   const entries = mcpEntries.parse(
     JSON.parse(await readFile(join(destination, "mcp.json"), "utf8")),
   );
-  const target = join(destination, "enabled-mcp.json");
+  const target = join(root, "effective-mcp.json");
+  const pending = `${target}.${randomUUID()}.pending`;
   await writeFile(
-    target,
+    pending,
     `${JSON.stringify(
-      entries.filter(({ name }) => enabled.has(`mcp:${name}`)),
+      [
+        ...entries.filter(
+          (entry) => isMcpServer(entry) && enabled.has(`mcp:${entry.name}`),
+        ),
+        ...generated,
+      ],
       null,
       2,
     )}\n`,
     { mode: 0o600 },
   );
+  await rename(pending, target);
   return target;
 }
+async function partitionMcpConfig(
+  file: string,
+  home: string,
+): Promise<{ bundled: McpEntry[]; generated: McpEntry[] }> {
+  let raw = "[]";
+  try {
+    raw = await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const generatedRoot = `${join(home, ".workspace-harness", "global-mcps")}${sep}`;
+  const bundled: McpEntry[] = [];
+  const generated: McpEntry[] = [];
+  for (const entry of mcpEntries.parse(JSON.parse(raw))) {
+    if (!isMcpServer(entry)) continue;
+    const command = "command" in entry ? entry.command : undefined;
+    if (typeof command === "string" && command.startsWith(generatedRoot))
+      generated.push(entry);
+    else bundled.push(entry);
+  }
+  return { bundled, generated };
+}
+
 export async function configureGlobalMcps(
   bundle: DefaultBundle,
   archives: string[],
 ): Promise<void> {
   const root = join(bundle.home, ".workspace-harness", "global-mcps");
-  const pending = `${root}.pending`;
+  const pending = `${root}.${randomUUID()}.pending`;
   await rm(pending, { recursive: true, force: true });
   await mkdir(pending, { recursive: true, mode: 0o700 });
   const parsed = [];
@@ -74,15 +111,15 @@ export async function configureGlobalMcps(
     throw error;
   }
   const bundleRoot = join(bundle.home, ".workspace-harness", "defaults");
-  const bundled = mcpEntries.parse(
-    JSON.parse(await readFile(bundle.mcpFile, "utf8")),
-  );
+  const { bundled } = await partitionMcpConfig(bundle.mcpFile, bundle.home);
   bundle.mcpFile = join(bundleRoot, "effective-mcp.json");
+  const pendingConfig = `${bundle.mcpFile}.${randomUUID()}.pending`;
   await writeFile(
-    bundle.mcpFile,
+    pendingConfig,
     `${JSON.stringify([...bundled, ...parsed], null, 2)}\n`,
     { mode: 0o600 },
   );
+  await rename(pendingConfig, bundle.mcpFile);
 }
 const manifest = z
   .object({
@@ -180,22 +217,6 @@ async function installCustomSkills(home: string): Promise<void> {
   }
 }
 
-function skillFrontmatter(content: string) {
-  if (!content.startsWith("---\n"))
-    throw new Error("SKILL.md needs YAML frontmatter.");
-  const end = content.indexOf("\n---\n", 4);
-  if (end < 0) throw new Error("SKILL.md frontmatter is incomplete.");
-  const values = new Map<string, string>();
-  for (const line of content.slice(4, end).split("\n")) {
-    const match = /^([a-z]+):\s*["']?(.*?)["']?\s*$/.exec(line);
-    if (match?.[1] && match[2] !== undefined) values.set(match[1], match[2]);
-  }
-  return customSkillMetadata.parse({
-    name: values.get("name"),
-    description: values.get("description"),
-  });
-}
-
 const skillTargets = (home: string) => [
   join(home, ".omp", "agent", "skills"),
   join(home, ".workspace-harness", "gateway-agent", "skills"),
@@ -218,36 +239,7 @@ export async function installCustomSkill(
   bundle: DefaultBundle,
   encodedArchive: string,
 ): Promise<ManagedExtensions> {
-  const archive = await JSZip.loadAsync(Buffer.from(encodedArchive, "base64"), {
-    checkCRC32: true,
-    createFolders: false,
-  });
-  const files = Object.values(archive.files).filter((entry) => !entry.dir);
-  if (!files.length || files.length > 200)
-    throw new Error("Skill ZIP must contain between 1 and 200 files.");
-  let total = 0;
-  const paths = files.map((entry) => {
-    const path = entry.name.replaceAll("\\", "/");
-    if (
-      path.startsWith("/") ||
-      path.includes("\0") ||
-      path.split("/").some((part) => !part || part === "." || part === "..")
-    )
-      throw new Error("Skill ZIP contains an unsafe path.");
-    return path;
-  });
-  const roots = new Set(paths.map((path) => path.split("/")[0]));
-  const prefix =
-    roots.size === 1 && paths.every((path) => path.includes("/"))
-      ? `${paths[0]?.split("/")[0]}/`
-      : "";
-  const relative = paths.map((path) => path.slice(prefix.length));
-  const skillIndex = relative.indexOf("SKILL.md");
-  if (skillIndex < 0)
-    throw new Error("Skill ZIP must contain one root SKILL.md.");
-  const skillFile = files[skillIndex];
-  if (!skillFile) throw new Error("Skill ZIP is invalid.");
-  const metadata = skillFrontmatter(await skillFile.async("string"));
+  const { metadata, files } = await inspectSkillArchive(encodedArchive);
   if (bundle.extensions.items.some(({ id }) => id === `skill:${metadata.name}`))
     throw new Error("Custom Skill name conflicts with a bundled Skill.");
   const root = customSkillsRoot(bundle.home);
@@ -256,17 +248,10 @@ export async function installCustomSkill(
   await rm(pending, { recursive: true, force: true });
   await mkdir(join(pending, "content"), { recursive: true, mode: 0o700 });
   try {
-    for (let index = 0; index < files.length; index++) {
-      const file = files[index];
-      const path = relative[index];
-      if (!file || !path) throw new Error("Skill ZIP is invalid.");
-      const data = await file.async("nodebuffer");
-      total += data.byteLength;
-      if (data.byteLength > 4 * 1024 * 1024 || total > 16 * 1024 * 1024)
-        throw new Error("Skill ZIP expands beyond the 16 MiB limit.");
-      const target = join(pending, "content", ...path.split("/"));
+    for (const file of files) {
+      const target = join(pending, "content", ...file.path.split("/"));
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-      await writeFile(target, data, { mode: 0o600 });
+      await writeFile(target, file.data, { mode: 0o600 });
     }
     await writeFile(
       join(pending, "metadata.json"),
@@ -339,31 +324,34 @@ export async function prepareDefaultBundle(
     await rm(pending, { recursive: true, force: true });
     await mkdir(dirname(pending), { recursive: true, mode: 0o700 });
     await cp(source, pending, { recursive: true, errorOnExist: true });
+    // A crash after copying but before pinning leaves the destination behind;
+    // reseeding must replace it instead of failing with ENOTEMPTY.
+    await rm(destination, { recursive: true, force: true });
     await rename(pending, destination);
     const marker = `${pinned}.pending`;
     await writeFile(marker, `${JSON.stringify(selected)}\n`, {
       mode: 0o600,
-      flag: "wx",
     });
     await rename(marker, pinned);
   }
   const skills = join(destination, "skills");
   const enabledFile = join(root, "enabled.json");
   const configured = await readFile(enabledFile, "utf8").catch(() => "");
-  const allItems = [
-    ...selected.skills.map((item) => ({ ...item, kind: "skill" as const })),
-    ...selected.mcp.map((item) => ({ ...item, kind: "mcp" as const })),
-  ];
+  const allItems = await extensionItemsFor(destination, selected);
   const enabled = configured
     ? new Set(z.array(z.string()).parse(JSON.parse(configured)))
     : new Set(allItems.map(({ id }) => id));
   await installSkills(skills, home, enabled);
   await installCustomSkills(home);
   const customItems = await readCustomSkills(home);
+  const { generated } = await partitionMcpConfig(
+    join(root, "effective-mcp.json"),
+    home,
+  );
   return {
     version: selected.version,
     skillsDirectory: skills,
-    mcpFile: await writeEnabledMcp(destination, enabled),
+    mcpFile: await writeEnabledMcp(root, destination, enabled, generated),
     source,
     home,
     availableVersion: parsed.version,
@@ -397,16 +385,21 @@ export async function configureDefaultBundle(
     throw new Error("Unknown managed extension.");
   const enabled = new Set(enabledIds);
   const root = join(bundle.home, ".workspace-harness", "defaults");
-  await writeFile(
-    join(root, "enabled.json"),
-    `${JSON.stringify(enabledIds)}\n`,
-    {
-      mode: 0o600,
-    },
-  );
+  const enabledFile = join(root, "enabled.json");
+  const pendingEnabled = `${enabledFile}.${randomUUID()}.pending`;
+  await writeFile(pendingEnabled, `${JSON.stringify(enabledIds)}\n`, {
+    mode: 0o600,
+  });
+  await rename(pendingEnabled, enabledFile);
   const sourceSkills = join(root, bundle.version, "skills");
   await installSkills(sourceSkills, bundle.home, enabled);
-  bundle.mcpFile = await writeEnabledMcp(join(root, bundle.version), enabled);
+  const { generated } = await partitionMcpConfig(bundle.mcpFile, bundle.home);
+  bundle.mcpFile = await writeEnabledMcp(
+    root,
+    join(root, bundle.version),
+    enabled,
+    generated,
+  );
   await installCustomSkills(bundle.home);
   const customItems = bundle.extensions.items.filter(
     ({ source }) => source === "custom",
@@ -424,10 +417,24 @@ export async function configureDefaultBundle(
   return extensions;
 }
 
-function extensionItems(value: z.infer<typeof manifest>) {
+async function extensionItemsFor(
+  root: string,
+  value: z.infer<typeof manifest>,
+) {
+  const serverNames = new Set(
+    (
+      mcpEntries.parse(
+        JSON.parse(await readFile(join(root, "mcp.json"), "utf8")),
+      ) as McpEntry[]
+    )
+      .filter(isMcpServer)
+      .map(({ name }) => name),
+  );
   return [
     ...value.skills.map((item) => ({ ...item, kind: "skill" as const })),
-    ...value.mcp.map((item) => ({ ...item, kind: "mcp" as const })),
+    ...value.mcp
+      .filter(({ name }) => serverNames.has(name))
+      .map((item) => ({ ...item, kind: "mcp" as const })),
   ];
 }
 
@@ -445,10 +452,16 @@ export async function defaultBundleUpgrade(bundle: DefaultBundle) {
     JSON.parse(await readFile(join(currentRoot, "manifest.json"), "utf8")),
   );
   const previous = new Map(
-    extensionItems(current).map((item) => [item.id, item]),
+    (await extensionItemsFor(currentRoot, current)).map((item) => [
+      item.id,
+      item,
+    ]),
   );
   const next = new Map(
-    extensionItems(available).map((item) => [item.id, item]),
+    (await extensionItemsFor(bundle.source, available)).map((item) => [
+      item.id,
+      item,
+    ]),
   );
   const changes: { id: string; kind: "added" | "removed" | "changed" }[] = [];
   for (const [id, item] of next) {
@@ -480,6 +493,9 @@ export async function upgradeDefaultBundle(bundle: DefaultBundle) {
   const pending = `${destination}.pending`;
   await rm(pending, { recursive: true, force: true });
   await cp(bundle.source, pending, { recursive: true });
+  // After a rollback the target version directory can still exist; rename
+  // refuses to replace a non-empty directory.
+  await rm(destination, { recursive: true, force: true });
   await rename(pending, destination);
   const selected = manifest.parse(
     JSON.parse(await readFile(join(destination, "manifest.json"), "utf8")),
@@ -490,17 +506,21 @@ export async function upgradeDefaultBundle(bundle: DefaultBundle) {
   });
   await rename(`${pin}.pending`, pin);
   bundle.rollbackVersion = bundle.version;
+  const previous = new Map(
+    bundle.extensions.items.map((item) => [item.id, item]),
+  );
   bundle.version = preview.availableVersion;
   bundle.skillsDirectory = join(destination, "skills");
+  const nextItems = await extensionItemsFor(destination, selected);
   bundle.extensions = {
     pinnedVersion: bundle.version,
     availableVersion: bundle.version,
     updateAvailable: false,
     items: [
-      ...extensionItems(selected).map((item) => ({
+      ...nextItems.map((item) => ({
         ...item,
         source: "bundle" as const,
-        enabled: true,
+        enabled: previous.get(item.id)?.enabled ?? true,
       })),
       ...(await readCustomSkills(bundle.home)),
     ],
@@ -508,7 +528,7 @@ export async function upgradeDefaultBundle(bundle: DefaultBundle) {
   await configureDefaultBundle(
     bundle,
     bundle.extensions.items
-      .filter(({ source }) => source !== "custom")
+      .filter(({ source, enabled }) => source !== "custom" && enabled)
       .map(({ id }) => id),
   );
   const probe = await testDefaultBundle(bundle);
@@ -526,26 +546,36 @@ export async function rollbackDefaultBundle(bundle: DefaultBundle) {
   const version = bundle.rollbackVersion;
   const backup = join(root, "backup", version);
   const destination = join(root, version);
+  const pending = `${destination}.pending`;
+  await rm(pending, { recursive: true, force: true });
+  await cp(backup, pending, { recursive: true });
   await rm(destination, { recursive: true, force: true });
-  await cp(backup, destination, { recursive: true });
+  await rename(pending, destination);
   const restored = manifest.parse(
     JSON.parse(await readFile(join(destination, "manifest.json"), "utf8")),
   );
-  await writeFile(join(root, "pinned.json"), `${JSON.stringify(restored)}\n`, {
+  const pin = join(root, "pinned.json");
+  const pendingPin = `${pin}.pending`;
+  await writeFile(pendingPin, `${JSON.stringify(restored)}\n`, {
     mode: 0o600,
   });
+  await rename(pendingPin, pin);
+  const current = new Map(
+    bundle.extensions.items.map((item) => [item.id, item]),
+  );
   bundle.version = version;
   bundle.skillsDirectory = join(destination, "skills");
   bundle.rollbackVersion = null;
+  const restoredItems = await extensionItemsFor(destination, restored);
   bundle.extensions = {
     pinnedVersion: version,
     availableVersion: bundle.availableVersion,
     updateAvailable: version !== bundle.availableVersion,
     items: [
-      ...extensionItems(restored).map((item) => ({
+      ...restoredItems.map((item) => ({
         ...item,
         source: "bundle" as const,
-        enabled: true,
+        enabled: current.get(item.id)?.enabled ?? true,
       })),
       ...(await readCustomSkills(bundle.home)),
     ],
@@ -553,7 +583,7 @@ export async function rollbackDefaultBundle(bundle: DefaultBundle) {
   await configureDefaultBundle(
     bundle,
     bundle.extensions.items
-      .filter(({ source }) => source !== "custom")
+      .filter(({ source, enabled }) => source !== "custom" && enabled)
       .map(({ id }) => id),
   );
   return defaultBundleUpgrade(bundle);
@@ -568,20 +598,22 @@ export async function testDefaultBundle(
       .filter(({ enabled }) => enabled)
       .map(({ id }) => id),
   );
-  const entries = mcpEntries.parse(
-    JSON.parse(
-      await readFile(
-        join(
-          bundle.home,
-          ".workspace-harness",
-          "defaults",
-          bundle.version,
-          "mcp.json",
+  const entries = mcpEntries
+    .parse(
+      JSON.parse(
+        await readFile(
+          join(
+            bundle.home,
+            ".workspace-harness",
+            "defaults",
+            bundle.version,
+            "mcp.json",
+          ),
+          "utf8",
         ),
-        "utf8",
       ),
-    ),
-  );
+    )
+    .filter(isMcpServer);
   const results = await Promise.all(
     entries
       .filter(({ name }) => enabled.has(`mcp:${name}`))
@@ -637,16 +669,30 @@ async function testMcpEntry(
   }
   if (!("command" in entry) || typeof entry.command !== "string")
     throw new Error("MCP preset has no command or URL.");
+  const environment =
+    "env" in entry && entry.env && typeof entry.env === "object"
+      ? Object.fromEntries(
+          Object.entries(entry.env).filter(
+            ([key, value]) => key !== "__proto__" && typeof value === "string",
+          ),
+        )
+      : {};
   const result = Promise.withResolvers<void>();
   const child = spawn(
     entry.command,
     "args" in entry && Array.isArray(entry.args)
       ? entry.args.filter((value): value is string => typeof value === "string")
       : [],
-    { stdio: "ignore" },
+    {
+      stdio: "ignore",
+      ...("cwd" in entry && typeof entry.cwd === "string"
+        ? { cwd: entry.cwd }
+        : {}),
+      env: { ...process.env, ...environment },
+    },
   );
   const timer = setTimeout(() => {
-    child.kill();
+    child.kill("SIGKILL");
     result.resolve();
   }, 250);
   child.once("error", (error) => {

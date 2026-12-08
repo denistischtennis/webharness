@@ -1,5 +1,33 @@
 {
   "version": "v2",
-  "skills": [],
-  "mcp": []
+  "skills": [
+    {
+      "id": "skill:docx",
+      "name": "docx",
+      "description": "Create, read, edit, and manipulate Word documents (.docx) and templates (.dotx)."
+    },
+    {
+      "id": "skill:pdf",
+      "name": "pdf",
+      "description": "Read, extract, merge, and create PDF files."
+    },
+    {
+      "id": "skill:pptx",
+      "name": "pptx",
+      "description": "Create and edit PowerPoint presentations (.pptx/.potx)."
+    },
+    {
+      "id": "skill:xlsx",
+      "name": "xlsx",
+      "description": "Create and edit Excel spreadsheets (.xlsx)."
+    }
+  ],
+  "mcp": [
+    {
+      "id": "mcp:PubMed",
+      "name": "PubMed",
+      "description": "Search PubMed and Europe PMC, retrieve article metadata and available full text.",
+      "harnesses": ["omp", "claude"]
+    }
+  ]
 }

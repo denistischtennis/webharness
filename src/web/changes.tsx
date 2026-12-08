@@ -1,5 +1,5 @@
 import { FileDiff, GitBranch, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type GitChange,
   type GitDiffResponse,
@@ -94,35 +94,42 @@ export function GitChanges({
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const selectedRef = useRef<GitChange | null>(null);
+  const diffToken = useRef(0);
+  const statusToken = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!active) return;
+    const token = ++statusToken.current;
     setBusy(true);
     setError(null);
     try {
       const next = await postGit(base, "git-status", {}, (value) =>
         gitStatusResponse.parse(value),
       );
+      if (token !== statusToken.current) return;
       setStatus(next);
-      setSelected((current) => {
-        if (
-          current &&
-          next.changes.some(
-            ({ area, path }) => area === current.area && path === current.path,
-          )
+      const current = selectedRef.current;
+      if (
+        !current ||
+        !next.changes.some(
+          ({ area, path }) => area === current.area && path === current.path,
         )
-          return current;
+      ) {
+        selectedRef.current = null;
+        setSelected(null);
         setDiff(null);
-        return null;
-      });
+        ++diffToken.current;
+      }
     } catch (failure) {
+      if (token !== statusToken.current) return;
       setError(
         failure instanceof Error
           ? failure.message
           : "Git changes could not be loaded.",
       );
     } finally {
-      setBusy(false);
+      if (token === statusToken.current) setBusy(false);
     }
   }, [active, base]);
 
@@ -131,27 +138,29 @@ export function GitChanges({
   }, [refresh, refreshKey]);
 
   async function openChange(change: GitChange) {
+    const token = ++diffToken.current;
+    selectedRef.current = change;
     setSelected(change);
     setDiff(null);
     setBusy(true);
     setError(null);
     try {
-      setDiff(
-        await postGit(
-          base,
-          "git-diff",
-          { path: change.path, area: change.area },
-          (value) => gitDiffResponse.parse(value),
-        ),
+      const next = await postGit(
+        base,
+        "git-diff",
+        { path: change.path, area: change.area },
+        (value) => gitDiffResponse.parse(value),
       );
+      if (token === diffToken.current) setDiff(next);
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Git diff could not be loaded.",
-      );
+      if (token === diffToken.current)
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "Git diff could not be loaded.",
+        );
     } finally {
-      setBusy(false);
+      if (token === diffToken.current) setBusy(false);
     }
   }
 
@@ -164,7 +173,9 @@ export function GitChanges({
       <header className="changes-header">
         <div>
           <GitBranch size={14} />
-          <strong>{status?.branch ?? "Detached HEAD"}</strong>
+          <strong>
+            {status === null ? "Loading…" : (status.branch ?? "Detached HEAD")}
+          </strong>
           {status?.head && <code>{status.head.slice(0, 8)}</code>}
         </div>
         <button

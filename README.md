@@ -6,17 +6,17 @@ A self-hosted browser workspace for coding agents.
 
 webharness gives Oh My Pi, OpenAI Codex, and Claude Code a shared web interface
 without replacing their native sessions or history. Run it against one trusted
-project on your machine, or operate persistent Docker workspaces for a trusted
-team.
+project on your machine, or operate persistent Docker Sandboxes microVMs for a
+trusted team.
 
 ![webharness workspace with an agent conversation, tool activity, and file explorer](docs/images/webharness-workspace.png)
 
 > [!IMPORTANT]
 > webharness is designed for trusted users and trusted code. Accounts mode
-> provides authentication and workspace separation, but containers share the
-> host kernel and can be configured with powerful capabilities. It is not a
-> hostile multi-tenant sandbox and should not be exposed directly to the public
-> internet.
+> provides authentication, workspace separation, and a Docker Sandboxes microVM
+> per workspace, but each VM runs with root and a nested Docker engine. It is
+> not a hostile multi-tenant sandbox and should not be exposed directly to the
+> public internet.
 
 ## What you get
 
@@ -31,8 +31,8 @@ team.
 - Model/provider management with encrypted API keys, usage reporting, budgets,
   diagnostics, and audit history.
 - Account-global Skills, MCP servers, and executable Tool packages.
-- Per-workspace Dockerfiles with build logs, immutable image history, rollback,
-  and a persistent `/home/node` volume.
+- Docker Sandboxes microVM workspaces built from an operator-prepared template,
+  with a persistent `/home/node` disk and host-side egress policy.
 - An installable app shell, browser notifications, and explicit idle shutdown.
 
 ## Supported agents
@@ -48,14 +48,13 @@ controls are disabled instead of being simulated.
 
 ## Choose a mode
 
-| Mode     | Best for                                          | Isolation and persistence                                                                                  |
-| -------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Local    | One person working in an existing trusted project | Runs the agent directly with your OS permissions; one native OMP conversation                              |
-| Accounts | A trusted team or several persistent environments | Invite-only accounts; one Docker container and named volume per workspace; multiple harnesses and sessions |
+| Mode     | Best for                                          | Isolation and persistence                                                                                             |
+| -------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Local    | One person working in an existing trusted project | Runs the agent directly with your OS permissions; one native OMP conversation                                         |
+| Accounts | A trusted team or several persistent environments | Invite-only accounts; one Docker Sandboxes microVM and persistent disk per workspace; multiple harnesses and sessions |
 
 Start with local mode if you want to evaluate the UI. Use accounts mode when
-you need persistent workspaces, multiple users, provider management, or custom
-workspace images.
+you need persistent workspaces, multiple users, or provider management.
 
 ## Quick start: local mode
 
@@ -120,15 +119,16 @@ WH_WORKSPACE=/absolute/path/to/your/project \
 Accounts mode adds:
 
 - invite-only Admin and Owner accounts;
-- persistent Docker workspaces and multiple named sessions;
+- persistent Docker Sandboxes workspaces and multiple named sessions;
 - OMP, Codex, and Claude Code workspace selection;
 - a private model gateway for OpenAI-compatible and Anthropic providers;
 - encrypted provider credentials, usage records, budgets, and diagnostics;
-- global Skills, MCPs, Tools, and custom workspace images.
+- global Skills, MCPs, and Tools.
 
-It requires Linux, Docker Engine with the Docker CLI, and PostgreSQL. The
-included `compose.yml` starts PostgreSQL; the API, runtime, and model gateway run
-as separate Node.js processes.
+It requires Linux, Docker Engine with the Docker CLI, Docker Sandboxes (`sbx`)
+with a Docker account, and PostgreSQL. The included `compose.yml` starts
+PostgreSQL; the API, runtime, and model gateway run as separate Node.js
+processes.
 
 Follow the [accounts-mode deployment guide](docs/deployment.md) for the complete
 setup, environment variables, first administrator invitation, upgrades, and
@@ -143,15 +143,15 @@ agent sessions. Creation shows measured progress through runtime, settings,
 Skills, MCP, and Tool provisioning; the workspace opens only after those phases
 are complete. Sessions can be renamed, stopped, archived, restored, deleted,
 bookmarked, and opened in tabs. Deleting an active session stops its native turn
-before removing history. Auto-stop pauses idle workspace containers without deleting
-their named volumes or native history.
+before removing history. Auto-stop pauses idle workspace sandboxes without
+deleting their disks or native history.
 
 ### Models and providers
 
 Owners connect API keys or custom endpoints under **Settings → API Keys &
 Providers**. OMP and Codex use OpenAI-compatible providers; Claude Code uses
 Anthropic Messages providers. Provider keys are encrypted by the API and are
-resolved only inside the private model gateway. Workspace containers receive a
+resolved only inside the private model gateway. Workspace sandboxes receive a
 scoped gateway credential, not the upstream provider key.
 
 The checked-in `models.gateway.json` is an example catalog, not a promise that
@@ -172,17 +172,6 @@ Uploaded extensions execute inside workspaces and must be reviewed like any
 other code. The public repository does not include proprietary Tool payloads or
 licenses; supply only software you are licensed to use and redistribute.
 
-### Custom workspace images
-
-Open **Workspaces → Image** to extend the pinned webharness image with a custom
-Dockerfile and optional ZIP build context. You can build without interrupting
-the current container, activate a successful build, roll back to an earlier
-digest, or reset to the operator-provided image.
-
-The named `/home/node` volume survives image changes. Put OS packages and system
-files in the Dockerfile; keep project files and durable agent state under
-`/home/node`. Dockerfiles are trusted host-level build instructions.
-
 ## Security model
 
 - The API binds to `127.0.0.1` by default.
@@ -190,16 +179,16 @@ files in the Dockerfile; keep project files and durable agent state under
   permissions.
 - Accounts mode authenticates browser requests and authorizes every workspace
   and session action.
-- The API does not launch agents; a private runtime owns container lifecycle,
-  and the runner inside each workspace owns harness processes and terminals.
+- The API does not launch agents; a private runtime owns sandbox lifecycle, and
+  the runner inside each workspace owns harness processes and terminals.
 - Native harness history remains authoritative. webharness does not maintain a
   second transcript database.
-- Workspace containers share the host kernel. Broad capabilities, `/dev/net/tun`,
-  custom Dockerfiles, or a mounted Docker socket can make a workspace equivalent
-  to host administration.
+- Each workspace is a Docker Sandboxes microVM with root, a nested Docker
+  engine, and a persistent disk. The host runtime owns lifecycle and enforces
+  the egress policy, so VPN and model-gateway routing stay outside the guest.
 - Do not use this architecture for mutually untrusted customers. Put the entire
-  stack in a dedicated VM, or add a VM/microVM boundary per tenant.
-- Named volumes are persistence, not backups.
+  stack in a dedicated VM, or add a stronger isolation boundary per tenant.
+- Sandbox disks are persistence, not backups.
 
 See [Architecture](docs/architecture.md) for protocol, storage, authorization,
 and lifecycle details.
@@ -218,11 +207,7 @@ corepack pnpm test:e2e
 ```
 
 CI uses deterministic loopback providers and does not require paid model
-credentials. The Docker lifecycle test additionally needs a Linux Docker host:
-
-```sh
-WH_DOCKER_TEST=1 node --test tests/runtime-docker.test.ts
-```
+credentials.
 
 Before opening a large change, read [AGENTS.md](AGENTS.md) and
 [Architecture](docs/architecture.md). Keep the browser, API, runtime, and runner

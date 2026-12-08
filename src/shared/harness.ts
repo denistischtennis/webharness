@@ -65,7 +65,6 @@ export const harnessCapability = z.enum([
   "permissions",
   "session-config",
 ]);
-export type HarnessCapability = z.infer<typeof harnessCapability>;
 
 export const harnessDescriptor = z
   .object({

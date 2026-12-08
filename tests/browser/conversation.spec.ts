@@ -542,7 +542,10 @@ test("shows the live task plan and subagent roster", async ({ page }) => {
 test("sends with Enter and inserts a newline with Shift+Enter", async ({
   page,
 }) => {
-  const runtime = await createRuntime({ fixtureAgent: true });
+  const runtime = await createRuntime({
+    fixtureAgent: true,
+    fixtureToolDelayMs: 1_500,
+  });
   try {
     await page.goto(runtime.url);
     await expect(page.locator(".session-status")).toHaveText("Ready");
@@ -552,6 +555,10 @@ test("sends with Enter and inserts a newline with Shift+Enter", async ({
     await expect(
       page.getByLabel("Your message", { exact: true }),
     ).toContainText("first via enter");
+    // Wait for the first turn to actually start and finish. The initial
+    // "Ready" label predates the prompt and would otherwise race the second
+    // submission into the steering path.
+    await expect(page.locator(".session-status")).toHaveText("Running");
     await expect(page.locator(".session-status")).toHaveText("Ready");
     await composer.fill("second line one");
     await page.keyboard.press("Shift+Enter");

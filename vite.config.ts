@@ -13,6 +13,8 @@ export default defineConfig({
       deny: [
         ".env",
         ".env.*",
+        ".live-env",
+        ".admin-credentials",
         "*.{crt,pem}",
         "**/.git/**",
         "**/.workspace-harness/**",

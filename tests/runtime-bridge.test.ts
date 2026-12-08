@@ -69,7 +69,9 @@ test("the workspace bridge relays decoded SSE and closes the runner stream on di
   assert.equal(code, 0);
 });
 
-test("the workspace bridge completes a request after runtime input closes", async (t) => {
+test("the workspace bridge completes a request after runtime input closes", {
+  timeout: 5000,
+}, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wh-bridge-"));
   const socket = join(root, "runner.sock");
   const runner = createServer((request, response) => {
@@ -128,7 +130,9 @@ test("the workspace bridge completes a request after runtime input closes", asyn
     entries: [],
   });
 });
-test("the workspace bridge routes extension upgrade previews outside sessions", async (t) => {
+test("the workspace bridge routes extension upgrade previews outside sessions", {
+  timeout: 5000,
+}, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wh-bridge-"));
   const socket = join(root, "runner.sock");
   const runner = createServer((request, response) => {
@@ -181,7 +185,9 @@ test("the workspace bridge routes extension upgrade previews outside sessions", 
   assert.equal(JSON.parse(output.slice(newline + 1)).availableVersion, "v2");
 });
 
-test("the workspace bridge preserves download response metadata and bytes", async (t) => {
+test("the workspace bridge preserves download response metadata and bytes", {
+  timeout: 5000,
+}, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wh-bridge-"));
   const socket = join(root, "runner.sock");
   const runner = createServer((request, response) => {
@@ -236,7 +242,9 @@ test("the workspace bridge preserves download response metadata and bytes", asyn
   assert.equal(output.slice(newline + 1), "payload");
 });
 
-test("the workspace bridge streams file change events", async (t) => {
+test("the workspace bridge streams file change events", {
+  timeout: 5000,
+}, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wh-bridge-"));
   const socket = join(root, "runner.sock");
   const disconnected = Promise.withResolvers<void>();

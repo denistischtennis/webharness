@@ -350,7 +350,7 @@ textarea:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--bg-panel);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-pop);
 }
 .session-menu-popover button {
   display: flex;

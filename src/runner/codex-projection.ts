@@ -179,6 +179,7 @@ export class CodexProjection {
                     ? "running"
                     : "pending";
           const current = known.get(threadId);
+          known.delete(threadId);
           known.set(threadId, {
             id: threadId.slice(0, 256),
             agent: "Codex agent",
@@ -216,7 +217,11 @@ export class CodexProjection {
             },
           });
         }
-        this.subagents.splice(0, this.subagents.length, ...known.values());
+        this.subagents.splice(
+          0,
+          this.subagents.length,
+          ...[...known.values()].slice(-100),
+        );
         return this.#tool({
           id,
           kind: "tool",

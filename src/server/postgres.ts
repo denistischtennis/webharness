@@ -27,7 +27,15 @@ class NativePostgres implements Postgres {
   readonly #pool: Pool;
 
   constructor(url: string) {
-    this.#pool = new Pool({ connectionString: url, max: 10 });
+    this.#pool = new Pool({
+      connectionString: url,
+      max: 10,
+      // A partitioned database must fail requests instead of pinning HTTP
+      // handlers and SSE streams forever while waiting for a connection.
+      connectionTimeoutMillis: 5_000,
+      statement_timeout: 30_000,
+    });
+    this.#pool.on("error", () => undefined);
   }
 
   async query<T>(
@@ -45,7 +53,7 @@ class NativePostgres implements Postgres {
       await client.query("COMMIT");
       return value;
     } catch (error) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally {
       client.release();

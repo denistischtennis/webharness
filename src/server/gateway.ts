@@ -1,10 +1,9 @@
-import { Readable } from "node:stream";
+import { Readable, Transform, type TransformCallback } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { StringDecoder } from "node:string_decoder";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { GatewayConfig } from "./model-config.ts";
+import { type GatewayConfig, providerUrl } from "./model-config.ts";
 import type { ModelAccounts, WorkspaceModelAccess } from "./models.ts";
-
-const maxBody = 12 * 1024 * 1024;
 
 function workspaceCredential(request: FastifyRequest): string | undefined {
   const authorization = request.headers.authorization;
@@ -24,10 +23,109 @@ function anthropicHeaders(request: FastifyRequest): Record<string, string> {
   );
 }
 
+type StreamUsage = { inputTokens: number; outputTokens: number };
+
+function asUsage(value: unknown): StreamUsage | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const number = (key: string): number | undefined => {
+    const candidate = record[key];
+    return typeof candidate === "number" && Number.isFinite(candidate)
+      ? Math.max(0, candidate)
+      : undefined;
+  };
+  const inputTokens = number("input_tokens") ?? number("prompt_tokens");
+  const outputTokens = number("output_tokens") ?? number("completion_tokens");
+  if (inputTokens === undefined && outputTokens === undefined) return undefined;
+  return { inputTokens: inputTokens ?? 0, outputTokens: outputTokens ?? 0 };
+}
+
 function deny(reply: FastifyReply, status: number, message: string) {
   return reply
     .code(status)
     .send({ error: { message, type: "workspace_harness" } });
+}
+
+class StreamUsageMeter extends Transform {
+  #decoder = new StringDecoder("utf8");
+  #buffer = "";
+  #inputTokens = 0;
+  #outputTokens = 0;
+  #seen = false;
+  readonly #settle: () => Promise<void>;
+
+  constructor(settle: () => Promise<void>) {
+    super();
+    this.#settle = settle;
+  }
+
+  usage(): StreamUsage | undefined {
+    return this.#seen
+      ? { inputTokens: this.#inputTokens, outputTokens: this.#outputTokens }
+      : undefined;
+  }
+
+  override _transform(
+    chunk: Buffer,
+    _encoding: BufferEncoding,
+    callback: TransformCallback,
+  ): void {
+    this.#buffer += this.#decoder.write(chunk);
+    let newline = this.#buffer.indexOf("\n");
+    while (newline !== -1) {
+      this.#line(this.#buffer.slice(0, newline));
+      this.#buffer = this.#buffer.slice(newline + 1);
+      newline = this.#buffer.indexOf("\n");
+    }
+    callback(null, chunk);
+  }
+
+  override _flush(callback: TransformCallback): void {
+    this.#buffer += this.#decoder.end();
+    if (this.#buffer) this.#line(this.#buffer);
+    this.#buffer = "";
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      callback();
+    };
+    // A stalled database must not keep the response open forever.
+    const timer = setTimeout(done, 5_000);
+    timer.unref();
+    this.#settle().then(done, done);
+  }
+
+  #line(line: string) {
+    const body = line.startsWith("data:") ? line.slice(5).trim() : "";
+    if (!body || body === "[DONE]") return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      return;
+    }
+    if (!payload || typeof payload !== "object") return;
+    const record = payload as Record<string, unknown>;
+    const response = record.response;
+    this.#apply(
+      asUsage(record.usage) ??
+        (response && typeof response === "object"
+          ? asUsage((response as Record<string, unknown>).usage)
+          : undefined) ??
+        (record.message && typeof record.message === "object"
+          ? asUsage((record.message as Record<string, unknown>).usage)
+          : undefined),
+    );
+  }
+
+  #apply(usage: StreamUsage | undefined) {
+    if (!usage) return;
+    this.#seen = true;
+    this.#inputTokens = Math.max(this.#inputTokens, usage.inputTokens);
+    this.#outputTokens = Math.max(this.#outputTokens, usage.outputTokens);
+  }
 }
 
 /** Private OpenAI- and Anthropic-compatible gateway for workspace harnesses. */
@@ -94,7 +192,10 @@ export function registerGateway(
           "Workspace model credential is invalid or revoked.",
         );
       }
-      const body = request.body as Record<string, unknown>;
+      const rawBody = request.body;
+      if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody))
+        return deny(reply, 400, "A JSON request body is required.");
+      const body = rawBody as Record<string, unknown>;
       if (
         typeof body.model !== "string" ||
         !access.models.includes(body.model)
@@ -128,17 +229,34 @@ export function registerGateway(
       if (configured.provider.auth !== "none" && !credential) {
         return deny(reply, 401, "The account provider connection was revoked.");
       }
+      const metered = route !== "messages/count_tokens";
       const reservationUsd =
         configured.model.inputUsdPerMillion === 0 &&
         configured.model.outputUsdPerMillion === 0
           ? 0
           : 0.25;
-      if (!(await models.reserve(access.accountId, reservationUsd))) {
+      if (
+        metered &&
+        !(await models.reserve(access.accountId, reservationUsd))
+      ) {
         return deny(
           reply,
           402,
           "The account model budget is exhausted or revoked.",
         );
+      }
+      const upstreamBody: Record<string, unknown> = {
+        ...body,
+        model: configured.model.upstream,
+      };
+      if (body.stream === true && route === "chat/completions") {
+        upstreamBody.stream_options = {
+          ...(typeof body.stream_options === "object" &&
+          body.stream_options !== null
+            ? (body.stream_options as Record<string, unknown>)
+            : {}),
+          include_usage: true,
+        };
       }
       const providerAbort = new AbortController();
       const providerDeadline = setTimeout(() => providerAbort.abort(), 30_000);
@@ -146,7 +264,7 @@ export function registerGateway(
       let response: Response;
       try {
         response = await fetch(
-          new URL(`/v1/${route}`, configured.provider.baseUrl),
+          providerUrl(configured.provider.baseUrl, route),
           {
             method: "POST",
             headers: {
@@ -158,20 +276,21 @@ export function registerGateway(
                 : {}),
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ ...body, model: configured.model.upstream }),
+            body: JSON.stringify(upstreamBody),
             signal: AbortSignal.any([request.signal, providerAbort.signal]),
           },
         );
         clearTimeout(providerDeadline);
       } catch {
         clearTimeout(providerDeadline);
-        await models.settle(
-          access.accountId,
-          access.workspaceId,
-          body.model,
-          reservationUsd,
-          0,
-        );
+        if (metered)
+          await models.settle(
+            access.accountId,
+            access.workspaceId,
+            body.model,
+            reservationUsd,
+            0,
+          );
         return deny(
           reply,
           502,
@@ -192,71 +311,109 @@ export function registerGateway(
         if (value) reply.header(name, value);
       }
       if (!response.body) {
+        if (metered)
+          await models.settle(
+            access.accountId,
+            access.workspaceId,
+            body.model,
+            reservationUsd,
+            0,
+          );
+        return reply.send();
+      }
+      if (contentType.includes("text/event-stream") && response.ok) {
+        const source = Readable.fromWeb(
+          response.body as NodeReadableStream<Uint8Array>,
+        );
+        if (!metered) return reply.send(source);
+        let settled = false;
+        const settle = async () => {
+          if (settled) return;
+          settled = true;
+          const usage = meter.usage();
+          const actual = usage
+            ? (usage.inputTokens * configured.model.inputUsdPerMillion +
+                usage.outputTokens * configured.model.outputUsdPerMillion) /
+              1_000_000
+            : reservationUsd;
+          await models
+            .settle(
+              access.accountId,
+              access.workspaceId,
+              body.model as string,
+              reservationUsd,
+              actual,
+              usage,
+            )
+            .catch(() => undefined);
+        };
+        const meter = new StreamUsageMeter(settle);
+        meter.once("end", settle);
+        meter.once("close", settle);
+        meter.once("error", settle);
+        // Fastify destroys only the meter on client disconnect; propagate that
+        // to the web stream so the provider fetch body is actually cancelled.
+        meter.once("close", () => source.destroy());
+        source.on("error", () => meter.destroy());
+        source.pipe(meter);
+        return reply.send(meter);
+      }
+      const bodyDeadline = setTimeout(() => providerAbort.abort(), 30_000);
+      bodyDeadline.unref();
+      let bytes: Buffer;
+      try {
+        bytes = Buffer.from(await response.arrayBuffer());
+        clearTimeout(bodyDeadline);
+      } catch {
+        clearTimeout(bodyDeadline);
+        if (metered)
+          await models.settle(
+            access.accountId,
+            access.workspaceId,
+            body.model,
+            reservationUsd,
+            0,
+          );
+        return deny(
+          reply,
+          502,
+          "The configured model provider is unavailable.",
+        );
+      }
+      let actual = response.ok ? reservationUsd : 0;
+      let usage: StreamUsage | undefined;
+      if (response.ok) {
+        try {
+          const payload = JSON.parse(bytes.toString("utf8")) as unknown;
+          const record =
+            payload && typeof payload === "object"
+              ? (payload as Record<string, unknown>)
+              : undefined;
+          const responseUsage =
+            record?.response && typeof record.response === "object"
+              ? (record.response as Record<string, unknown>).usage
+              : undefined;
+          usage = asUsage(record?.usage) ?? asUsage(responseUsage);
+          if (usage) {
+            actual =
+              (usage.inputTokens * configured.model.inputUsdPerMillion +
+                usage.outputTokens * configured.model.outputUsdPerMillion) /
+              1_000_000;
+          }
+        } catch {
+          actual = reservationUsd;
+        }
+      }
+      if (metered)
         await models.settle(
           access.accountId,
           access.workspaceId,
           body.model,
           reservationUsd,
-          0,
+          actual,
+          usage,
         );
-        return reply.send();
-      }
-      if (body.stream === true && response.ok) {
-        void models.settle(
-          access.accountId,
-          access.workspaceId,
-          body.model,
-          reservationUsd,
-          reservationUsd,
-        );
-        return reply.send(
-          Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>),
-        );
-      }
-      const bytes = Buffer.from(await response.arrayBuffer());
-      let actual = response.ok ? reservationUsd : 0;
-      let usage:
-        | {
-            prompt_tokens?: number;
-            completion_tokens?: number;
-            input_tokens?: number;
-            output_tokens?: number;
-          }
-        | undefined;
-      if (response.ok) {
-        try {
-          const payload = JSON.parse(bytes.toString("utf8"));
-          if (payload && typeof payload === "object" && "usage" in payload) {
-            const candidate = payload.usage;
-            if (candidate && typeof candidate === "object") usage = candidate;
-          }
-          const inputTokens = usage?.input_tokens ?? usage?.prompt_tokens ?? 0;
-          const outputTokens =
-            usage?.output_tokens ?? usage?.completion_tokens ?? 0;
-          actual =
-            (inputTokens * configured.model.inputUsdPerMillion +
-              outputTokens * configured.model.outputUsdPerMillion) /
-            1_000_000;
-        } catch {
-          actual = reservationUsd;
-        }
-      }
-      await models.settle(
-        access.accountId,
-        access.workspaceId,
-        body.model,
-        reservationUsd,
-        actual,
-        usage
-          ? {
-              inputTokens: usage.input_tokens ?? usage.prompt_tokens,
-              outputTokens: usage.output_tokens ?? usage.completion_tokens,
-            }
-          : undefined,
-      );
       return reply.send(bytes);
     });
   }
 }
-
-export const gatewayBodyLimit = maxBody;

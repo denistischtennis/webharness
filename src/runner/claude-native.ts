@@ -2,7 +2,6 @@ import {
   deleteSession,
   getSessionMessages,
   type Options,
-  type Query,
   query,
   type SDKMessage,
   type SDKUserMessage,
@@ -22,7 +21,7 @@ export interface ClaudeNative {
 
 /** Official Claude Agent SDK boundary; tests replace this interface, not the SDK. */
 export const claudeNative: ClaudeNative = {
-  query: (prompt, options) => query({ prompt, options }) as Query,
+  query: (prompt, options) => query({ prompt, options }),
   history: (sessionId, cwd) => getSessionMessages(sessionId, { dir: cwd }),
   delete: async (sessionId, cwd) => {
     await deleteSession(sessionId, { dir: cwd });

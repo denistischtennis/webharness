@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 function toml(value: string): string {
@@ -45,6 +46,9 @@ export async function prepareCodexHome(
     "stream_idle_timeout_ms = 30000",
     "",
   ].join("\n");
-  await writeFile(join(home, "config.toml"), config, { mode: 0o600 });
+  const target = join(home, "config.toml");
+  const pending = `${target}.${randomUUID()}.pending`;
+  await writeFile(pending, config, { mode: 0o600 });
+  await rename(pending, target);
   return { home, model, models };
 }

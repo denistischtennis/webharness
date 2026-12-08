@@ -2,8 +2,9 @@ const manifestId = "workspace-harness-manifest";
 const cachePrefix = "workspace-harness-shell-";
 
 function manifestLink(): HTMLLinkElement {
-  const existing = document.getElementById(manifestId);
+  const existing = document.querySelector(`#${manifestId}`);
   if (existing instanceof HTMLLinkElement) return existing;
+  existing?.remove();
   const link = document.createElement("link");
   link.id = manifestId;
   link.rel = "manifest";

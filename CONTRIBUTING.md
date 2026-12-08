@@ -38,13 +38,13 @@ The API opens on <http://127.0.0.1:4310> by default.
 
 - Keep browser, API, runtime, and runner responsibilities separate.
 - The browser imports public contracts only and never chooses a host command,
-  executable path, workspace root, or container option.
+  executable path, workspace root, or sandbox option.
 - Let OMP, Codex, and Claude Code own their native session history. Do not add a
   second durable transcript or automatically replay uncertain prompts.
 - Validate external input at process boundaries.
 - Keep controls capability-driven; do not present unsupported actions.
-- Treat Skills, MCP servers, Tools, Dockerfiles, and workspace code as trusted
-  executable input.
+- Treat Skills, MCP servers, Tools, and workspace code as trusted executable
+  input.
 - Update the README for user-visible or operational changes and
   `docs/architecture.md` for boundary or lifecycle changes.
 
@@ -67,10 +67,10 @@ corepack pnpm exec playwright install chromium
 corepack pnpm test:e2e
 ```
 
-The Docker lifecycle integration requires a Linux Docker host:
+The sandbox runtime tests exercise the `sbx` configuration and VPN helpers:
 
 ```sh
-WH_DOCKER_TEST=1 node --test tests/runtime-docker.test.ts
+node --test tests/sbx.test.ts
 ```
 
 Tests use deterministic loopback providers. Do not call paid providers or

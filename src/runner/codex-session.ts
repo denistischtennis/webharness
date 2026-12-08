@@ -17,6 +17,7 @@ import {
   type NativeHistoryInput,
   type NativeHistoryResponse,
 } from "../shared/session-lifecycle.ts";
+import { promptRequestKey, rememberRequest } from "./attachment-key.ts";
 import type { CodexItem } from "./codex-projection.ts";
 import { CodexProjection } from "./codex-projection.ts";
 import { CodexRpc } from "./codex-rpc.ts";
@@ -113,6 +114,7 @@ export class CodexSession implements HarnessSession {
   #tasks: SessionSnapshot["tasks"] = [];
 
   #commandPending = false;
+  #promptPending = false;
   #turnStartedAt: number | null = null;
   #lastTurn: SessionSnapshot["turn"] = null;
   readonly #usageTurns: SessionSnapshot["usageTurns"] = [];
@@ -129,9 +131,18 @@ export class CodexSession implements HarnessSession {
     return (
       this.#starting ||
       this.#commandPending ||
+      this.#promptPending ||
       this.#turnId !== null ||
       this.#permissions.size > 0
     );
+  }
+
+  get ready(): boolean {
+    return this.#ready;
+  }
+
+  get starting(): boolean {
+    return this.#starting;
   }
 
   snapshot(): SessionSnapshot {
@@ -139,7 +150,7 @@ export class CodexSession implements HarnessSession {
       workspace: basename(this.#options.cwd) || this.#options.cwd,
       status: this.#permissions.size
         ? "awaiting_permission"
-        : this.#turnId || this.#commandPending
+        : this.#turnId || this.#commandPending || this.#promptPending
           ? "running"
           : this.#ready
             ? "ready"
@@ -184,12 +195,17 @@ export class CodexSession implements HarnessSession {
     this.#projection.reset();
     this.#history = undefined;
     this.#publish();
-    const saved = await readFile(this.#options.stateFile, "utf8").catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return "";
-        throw error;
-      },
-    );
+    let saved = "";
+    try {
+      saved = await readFile(this.#options.stateFile, "utf8");
+    } catch (failure) {
+      if ((failure as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.#notice =
+          "The stored Codex session could not be read. Starting a new session.";
+        this.#publish();
+      }
+    }
+    if (generation !== this.#generation) return false;
     try {
       const child = spawn(this.#options.command, ["app-server"], {
         cwd: this.#options.cwd,
@@ -237,7 +253,7 @@ export class CodexSession implements HarnessSession {
           })
         : await rpc.request<ThreadResponse>("thread/start", {
             cwd: this.#options.cwd,
-            model: this.#options.model,
+            ...(this.#options.model ? { model: this.#options.model } : {}),
             approvalPolicy: "on-request",
             sandbox: "workspace-write",
             ephemeral: false,
@@ -277,7 +293,7 @@ export class CodexSession implements HarnessSession {
   }
 
   async prompt(input: PromptInput): Promise<PromptAdmission> {
-    const key = requestKey(input);
+    const key = promptRequestKey(input);
     const previous = this.#requests.get(input.id);
     if (previous !== undefined)
       return previous === key ? "accepted" : "conflict";
@@ -285,10 +301,28 @@ export class CodexSession implements HarnessSession {
     const command = input.files.length ? null : codexCommand(input.text);
     if (command) return this.#runCommand(input, key, command);
     if (this.busy) return "busy";
-    const paths = await materializeAttachments(
+    const generation = this.#generation;
+    const attachments = await materializeAttachments(
       join(this.#options.cwd, ".uploads"),
       input.files,
     );
+    const paths = attachments.map(({ path }) => path);
+    if (
+      generation !== this.#generation ||
+      !this.#ready ||
+      !this.#rpc ||
+      !this.#threadId
+    ) {
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      return "unavailable";
+    }
+    if (this.busy) {
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      return "busy";
+    }
+    this.#promptPending = true;
     const entry = this.#projection.recordUser(
       input.text,
       input.files.map(({ id, name, mime }) => ({ id, name, mime })),
@@ -329,16 +363,28 @@ export class CodexSession implements HarnessSession {
           ...imagePaths.map((path) => ({ type: "localImage", path })),
         ],
       });
+      if (generation !== this.#generation) {
+        this.#promptPending = false;
+        this.#projection.rejectUser(entry);
+        for (const { path, created } of attachments)
+          if (created) void unlink(path).catch(() => undefined);
+        this.#publish();
+        return "unavailable";
+      }
       for (const path of imagePaths) this.#imagePaths.add(path);
       this.#turnId = response.turn.id;
       this.#turnStartedAt = Date.now();
       this.#lastTurn = null;
-      this.#requests.set(input.id, key);
+      rememberRequest(this.#requests, input.id, key);
+      this.#promptPending = false;
       this.#publish();
       return "accepted";
     } catch (failure) {
       logAdapterFailure("codex.prompt", failure);
-      for (const path of imagePaths) void unlink(path).catch(() => undefined);
+      for (const { path, created } of attachments)
+        if (created) void unlink(path).catch(() => undefined);
+      if (generation !== this.#generation) return "unavailable";
+      this.#promptPending = false;
       this.#projection.rejectUser(entry);
       this.#notice = "Codex rejected the turn.";
       this.#publish();
@@ -351,34 +397,51 @@ export class CodexSession implements HarnessSession {
     command: "compact" | "review",
   ): Promise<PromptAdmission> {
     if (!this.#rpc || !this.#threadId || this.busy) return "busy";
+    const generation = this.#generation;
     this.#commandPending = true;
+    const entry = this.#projection.recordUser(input.text, [], input.id);
     this.#notice = null;
     this.#publish();
     try {
       if (command === "compact") {
-        await this.#rpc.request("thread/compact/start", {
-          threadId: this.#threadId,
-        });
+        await withTimeout(
+          this.#rpc.request("thread/compact/start", {
+            threadId: this.#threadId,
+          }),
+          30_000,
+          "Codex command timed out.",
+        );
       } else {
-        const response = await this.#rpc.request<ReviewResponse>(
-          "review/start",
-          {
+        const response = await withTimeout(
+          this.#rpc.request<ReviewResponse>("review/start", {
             threadId: this.#threadId,
             delivery: "inline",
             target: { type: "uncommittedChanges" },
-          },
+          }),
+          30_000,
+          "Codex command timed out.",
         );
+        if (generation !== this.#generation) {
+          this.#projection.rejectUser(entry);
+          return "unavailable";
+        }
         if (!this.#turnId && response.turn.id) {
           this.#turnId = response.turn.id;
           this.#turnStartedAt = Date.now();
           this.#lastTurn = null;
         }
       }
-      this.#requests.set(input.id, key);
+      if (generation !== this.#generation) {
+        this.#projection.rejectUser(entry);
+        return "unavailable";
+      }
+      rememberRequest(this.#requests, input.id, key);
       this.#publish();
       return "accepted";
     } catch (failure) {
       logAdapterFailure(`codex.command.${command}`, failure);
+      this.#projection.rejectUser(entry);
+      if (generation !== this.#generation) return "unavailable";
       this.#commandPending = false;
       this.#notice = `Codex could not run /${command}.`;
       this.#publish();
@@ -436,7 +499,8 @@ export class CodexSession implements HarnessSession {
     for (const pending of this.#permissions.values())
       this.#pendingDecisions.get(pending.rpcId)?.({ decision: "cancel" });
     const turnId = this.#turnId;
-    if (!turnId) return !this.#starting && !this.#commandPending;
+    if (!turnId)
+      return !this.#starting && !this.#commandPending && !this.#promptPending;
     if (!(await this.cancel(turnId))) return false;
     const deadline = Date.now() + 5_000;
     while (this.busy && Date.now() < deadline)
@@ -643,6 +707,7 @@ export class CodexSession implements HarnessSession {
           status: "inProgress",
         });
     } else if (method === "turn/completed") {
+      if (!params.turn?.id || params.turn.id !== this.#turnId) return;
       if (params.turn?.items)
         for (const item of params.turn.items)
           changed = this.#projection.item(item) || changed;
@@ -738,7 +803,16 @@ export class CodexSession implements HarnessSession {
     this.#pendingDecisions.clear();
     this.#permissions.clear();
     this.#commandPending = false;
+    this.#promptPending = false;
     this.#turnId = null;
+    if (this.#turnStartedAt) {
+      this.#lastTurn = {
+        startedAt: new Date(this.#turnStartedAt).toISOString(),
+        durationMs: Date.now() - this.#turnStartedAt,
+        running: false,
+      };
+      this.#turnStartedAt = null;
+    }
     this.#ready = false;
     this.#starting = false;
     this.#rpc?.close();
@@ -773,12 +847,6 @@ function entryText(entry: SessionSnapshot["entries"][number]): string {
     : entry.text;
 }
 
-function requestKey(input: PromptInput): string {
-  return JSON.stringify({
-    text: input.text,
-    files: input.files.map(({ name, mime, data }) => [name, mime, data]),
-  });
-}
 function codexCommand(text: string): "compact" | "review" | null {
   const match = /^\/(compact|review)\s*$/.exec(text);
   return (match?.[1] as "compact" | "review" | undefined) ?? null;
@@ -790,12 +858,18 @@ function isUuid(value: string): boolean {
   );
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message = "Codex startup timed out.",
+): Promise<T> {
   const { promise: deadline, reject } = Promise.withResolvers<T>();
-  const timer = setTimeout(
-    () => reject(new Error("Codex startup timed out.")),
-    ms,
-  );
+  const timer = setTimeout(() => reject(new Error(message)), ms);
   timer.unref();
-  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+  // Clear the timer when the work settles without delaying the race result.
+  promise.then(
+    () => clearTimeout(timer),
+    () => clearTimeout(timer),
+  );
+  return Promise.race([promise, deadline]);
 }

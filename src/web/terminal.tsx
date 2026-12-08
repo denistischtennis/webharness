@@ -37,6 +37,8 @@ export function WorkspaceTerminal({
   active: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const baseRef = useRef(base);
+  const idRef = useRef<string | null>(null);
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const events = useRef<EventSource | null>(null);
@@ -49,15 +51,24 @@ export function WorkspaceTerminal({
   const [error, setError] = useState<string | null>(null);
 
   const sendSize = useCallback(() => {
-    if (!id || !fit.current || !terminal.current) return;
+    if (!idRef.current || !fit.current || !terminal.current) return;
     fit.current.fit();
     clearTimeout(resizeTimer.current);
     resizeTimer.current = window.setTimeout(() => {
+      const terminalId = idRef.current;
       const { cols, rows } = terminal.current ?? {};
-      if (!cols || !rows) return;
-      void post(base, `terminals/${id}/resize`, { cols, rows });
+      if (!terminalId || !cols || !rows) return;
+      void post(baseRef.current, `terminals/${terminalId}/resize`, {
+        cols,
+        rows,
+      });
     }, 80);
-  }, [base, id]);
+  }, []);
+
+  const sendSizeRef = useRef(sendSize);
+  useEffect(() => {
+    sendSizeRef.current = sendSize;
+  }, [sendSize]);
 
   const connect = useCallback(
     (terminalId: string) => {
@@ -65,12 +76,22 @@ export function WorkspaceTerminal({
       const stream = new EventSource(`${base}/terminals/${terminalId}/events`);
       events.current = stream;
       stream.onmessage = (message) => {
-        const parsed = terminalEvent.safeParse(JSON.parse(message.data));
+        let payload: unknown;
+        try {
+          payload = JSON.parse(message.data);
+        } catch {
+          return;
+        }
+        const parsed = terminalEvent.safeParse(payload);
         if (!parsed.success) return;
+        setError(null);
         const event: TerminalEvent = parsed.data;
         if (event.type === "reset") terminal.current?.clear();
         if (event.type === "data") terminal.current?.write(event.data);
-        if (event.type === "exit") setStatus("exited");
+        if (event.type === "exit") {
+          setStatus("exited");
+          stream.close();
+        }
       };
       stream.onerror = () => setError("Terminal connection interrupted.");
     },
@@ -85,16 +106,22 @@ export function WorkspaceTerminal({
       const opened = terminalOpenResponse.parse(
         await post(base, "terminals", {}),
       );
+      idRef.current = opened.id;
       setId(opened.id);
       setStatus(opened.status);
       connect(opened.id);
+      sendSize();
     } catch (failure) {
       setStatus("idle");
       setError(
         failure instanceof Error ? failure.message : "Terminal failed to open.",
       );
     }
-  }, [base, connect, status]);
+  }, [base, connect, sendSize, status]);
+
+  useEffect(() => {
+    baseRef.current = base;
+  }, [base]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -117,9 +144,11 @@ export function WorkspaceTerminal({
     terminal.current = instance;
     fit.current = addon;
     input.current = instance.onData((data) => {
-      if (id) void post(base, `terminals/${id}/input`, { data });
+      const terminalId = idRef.current;
+      if (terminalId)
+        void post(baseRef.current, `terminals/${terminalId}/input`, { data });
     });
-    const observer = new ResizeObserver(sendSize);
+    const observer = new ResizeObserver(() => sendSizeRef.current());
     observer.observe(host.current);
     return () => {
       observer.disconnect();
@@ -128,7 +157,7 @@ export function WorkspaceTerminal({
       terminal.current = null;
       fit.current = null;
     };
-  }, [base, id, sendSize]);
+  }, []);
 
   useEffect(() => {
     if (active) sendSize();
@@ -146,6 +175,7 @@ export function WorkspaceTerminal({
     await post(base, `terminals/${id}/close`, {}).catch(() => undefined);
     events.current?.close();
     terminal.current?.clear();
+    idRef.current = null;
     setId(null);
     setStatus("idle");
   }

@@ -23,6 +23,8 @@ export type SteerAdmission = "accepted" | "conflict" | "unavailable";
 export interface HarnessSession {
   readonly nativeSessionId: string | null;
   readonly busy: boolean;
+  readonly ready: boolean;
+  readonly starting: boolean;
   prompt(input: PromptInput): Promise<PromptAdmission>;
   snapshot(): SessionSnapshot;
   start(): Promise<boolean>;

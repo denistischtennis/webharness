@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,6 +21,98 @@ async function waitFor(
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   throw new Error(`Timed out waiting for ${description}.`);
+}
+
+/** Proxies the Codex fixture, holding its turn/start response until released. */
+const delayedServer = String.raw`#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { existsSync, watch } from "node:fs";
+import { createInterface } from "node:readline";
+
+const child = spawn(
+  process.execPath,
+  [process.env.CODEX_DELAY_FIXTURE, "app-server"],
+  { stdio: ["pipe", "pipe", "inherit"] },
+);
+child.stdin.on("error", () => undefined);
+const triggers = ["turn/start", "thread/compact/start", "review/start"];
+const requestIds = new Set();
+const held = [];
+let buffering = false;
+const flush = () => {
+  for (const line of held.splice(0)) process.stdout.write(line + "\n");
+};
+const maybeRelease = () => {
+  if (!buffering || !existsSync(process.env.CODEX_DELAY_RELEASE)) return;
+  buffering = false;
+  flush();
+};
+const watcher = watch(process.env.CODEX_DELAY_DIR, maybeRelease);
+watcher.unref();
+createInterface({ input: process.stdin, crlfDelay: Infinity })
+  .on("line", (line) => {
+    try {
+      const message = JSON.parse(line);
+      if (message.id !== undefined && triggers.includes(message.method))
+        requestIds.add(message.id);
+    } catch {}
+    child.stdin.write(line + "\n");
+  })
+  .on("close", () => child.stdin.end());
+createInterface({ input: child.stdout, crlfDelay: Infinity }).on(
+  "line",
+  (line) => {
+    if (buffering) {
+      held.push(line);
+      return;
+    }
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {}
+    if (message && message.id !== undefined && requestIds.delete(message.id)) {
+      buffering = true;
+      held.push(line);
+      maybeRelease();
+      return;
+    }
+    process.stdout.write(line + "\n");
+  },
+);
+child.on("exit", (code) => process.exit(code ?? 0));
+process.on("SIGTERM", () => {
+  child.kill("SIGTERM");
+  process.exit(0);
+});
+`;
+
+async function delayedSession(root: string, id: string) {
+  const release = join(root, "release");
+  const command = join(root, "delayed-app-server.mjs");
+  await writeFile(command, delayedServer, { mode: 0o755 });
+  const session = new CodexSession({
+    cwd: root,
+    command,
+    stateFile: join(root, `${id}.session`),
+    codexHome: join(root, "codex-home"),
+    model: "fixture/model",
+    models: ["fixture/model"],
+    environment: {
+      ...process.env,
+      CODEX_DELAY_FIXTURE: fixture,
+      CODEX_DELAY_DIR: root,
+      CODEX_DELAY_RELEASE: release,
+    },
+  });
+  return { session, release };
+}
+
+function attachments(prefix: string, count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    name: `${prefix}-${index}.txt`,
+    mime: "text/plain",
+    data: Buffer.alloc(64 * 1024, index + 1).toString("base64"),
+  }));
 }
 
 test("Codex sessions isolate approvals, persist threads, and hydrate native history", async (t) => {
@@ -201,4 +293,111 @@ test("Codex sessions isolate approvals, persist threads, and hydrate native hist
           entry.kind === "assistant" && entry.text.startsWith("stored:"),
       ),
   );
+});
+
+test("an unreadable state file fails the start without rejecting", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-codex-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const session = new CodexSession({
+    cwd: root,
+    command: fixture,
+    stateFile: root,
+    codexHome: join(root, "codex-home"),
+    model: "fixture/model",
+    models: ["fixture/model"],
+    environment: { ...process.env },
+  });
+  t.after(() => session.close());
+  assert.equal(await session.start(), false);
+});
+
+test("stop fails while a prompt is still pending", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-codex-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { session, release } = await delayedSession(root, "pending");
+  t.after(() => session.close());
+  assert.equal(await session.start(), true);
+  const pending = session.prompt({
+    id: randomUUID(),
+    text: "hello",
+    files: [],
+  });
+  await waitFor(
+    () =>
+      session.snapshot().status === "running" &&
+      session.snapshot().turnId === null,
+    "pending prompt",
+  );
+  assert.equal(await session.stop(), false);
+  assert.equal(session.snapshot().status, "running");
+  await writeFile(release, "");
+  assert.equal(await pending, "accepted");
+  await waitFor(() => session.snapshot().permission !== null, "approval");
+  assert.equal(await session.stop(), true);
+  assert.equal(session.busy, false);
+});
+
+test("a late command failure cannot touch a new generation", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-codex-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { session } = await delayedSession(root, "command");
+  t.after(() => session.close());
+  assert.equal(await session.start(), true);
+  const pending = session.prompt({
+    id: randomUUID(),
+    text: "/compact",
+    files: [],
+  });
+  await waitFor(
+    () =>
+      session.snapshot().status === "running" &&
+      session.snapshot().turnId === null,
+    "pending command",
+  );
+  session.close();
+  assert.equal(await pending, "unavailable");
+  assert.equal(session.busy, false);
+  assert.equal(session.snapshot().status, "interrupted");
+  assert.equal(session.snapshot().notice, "The runner stopped.");
+});
+
+test("a prompt that loses the busy race removes its attachments", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-codex-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { session, release } = await delayedSession(root, "busy");
+  t.after(() => session.close());
+  assert.equal(await session.start(), true);
+  const slowFiles = attachments("slow", 4);
+  const fastFiles = attachments("fast", 1);
+  const slow = session.prompt({
+    id: randomUUID(),
+    text: "slow",
+    files: slowFiles,
+  });
+  const fast = session.prompt({
+    id: randomUUID(),
+    text: "fast",
+    files: fastFiles,
+  });
+  let loser: "slow" | "fast" | null = null;
+  void slow.then((result) => {
+    if (result === "busy") loser = "slow";
+  });
+  void fast.then((result) => {
+    if (result === "busy") loser = "fast";
+  });
+  await waitFor(() => loser !== null, "busy admission");
+  await writeFile(release, "");
+  assert.equal(await (loser === "slow" ? fast : slow), "accepted");
+  const remaining = await readdir(join(root, ".uploads"));
+  const rejectedNames = (loser === "slow" ? slowFiles : fastFiles).map(
+    ({ name }) => name,
+  );
+  const acceptedNames = (loser === "slow" ? fastFiles : slowFiles).map(
+    ({ name }) => name,
+  );
+  for (const name of rejectedNames)
+    assert.ok(!remaining.includes(name), `${name} should be removed`);
+  for (const name of acceptedNames)
+    assert.ok(remaining.includes(name), `${name} should remain`);
 });

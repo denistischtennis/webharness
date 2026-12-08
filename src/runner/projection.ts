@@ -146,6 +146,10 @@ export class Projection {
           ? value
           : null;
       };
+      const rawInteger = (key: string): number | null => {
+        const value = rawNumber(key);
+        return value !== null && Number.isSafeInteger(value) ? value : null;
+      };
       const rawString = (key: string, limit: number): string | null => {
         const value =
           key in candidate ? candidate[key as keyof typeof candidate] : null;
@@ -155,6 +159,8 @@ export class Projection {
       const currentStep =
         rawString("currentStep", 500) ?? rawString("lastIntent", 500);
       const completionPercent = rawNumber("completionPercent");
+      const contextWindow = rawInteger("contextWindow");
+      agents.delete(id);
       agents.set(id, {
         id: id.slice(0, 256),
         agent: agent.slice(0, 200),
@@ -171,11 +177,12 @@ export class Projection {
         output: rawString("output", 48_000),
         error: rawString("error", 2_000),
         model: rawString("resolvedModel", 300),
-        tokens: rawNumber("tokens"),
-        contextTokens: rawNumber("contextTokens"),
-        contextWindow: rawNumber("contextWindow"),
+        tokens: rawInteger("tokens"),
+        contextTokens: rawInteger("contextTokens"),
+        contextWindow:
+          contextWindow !== null && contextWindow > 0 ? contextWindow : null,
         cost: rawNumber("cost"),
-        durationMs: rawNumber("durationMs"),
+        durationMs: rawInteger("durationMs"),
         controls: {
           cancel: false,
           steer: false,
@@ -184,7 +191,11 @@ export class Projection {
         },
       });
     }
-    this.subagents.splice(0, this.subagents.length, ...agents.values());
+    this.subagents.splice(
+      0,
+      this.subagents.length,
+      ...[...agents.values()].slice(-100),
+    );
   }
 
   update(update: SessionUpdate) {

@@ -80,7 +80,6 @@ export type HarnessSetting = z.infer<typeof harnessSetting>;
 export type HarnessSettingsResponse = z.infer<typeof harnessSettingsResponse>;
 export type HarnessSettingInput = z.infer<typeof harnessSettingInput>;
 export type SettingValue = z.infer<typeof settingValue>;
-export type AccountSettingInput = z.infer<typeof accountSettingInput>;
 export type AccountSettingsResponse = z.infer<typeof accountSettingsResponse>;
 
 export function settingAccepts(

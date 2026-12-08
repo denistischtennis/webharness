@@ -14,15 +14,11 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { z } from "zod";
-import {
-  globalToolSyncEntry,
-  type globalToolSyncInput,
-} from "../shared/session.ts";
+import { globalToolSyncEntry } from "../shared/session.ts";
 import type { ToolPackageMetadata } from "../shared/tool.ts";
 import { inspectToolArchive } from "../shared/tool-package.ts";
 
 type SyncEntry = z.infer<typeof globalToolSyncEntry>;
-export type GlobalToolSyncInput = z.infer<typeof globalToolSyncInput>;
 const setupTimeoutMs = 10 * 60_000;
 const toolArchivesRoot =
   process.env.WH_TOOL_ARCHIVES_DIR ?? "/opt/workspace-harness/tool-archives";
@@ -104,7 +100,7 @@ async function removeStaleTools(root: string, keep: Set<string>) {
   }
 }
 
-export async function configureGlobalTools(
+async function applyGlobalTools(
   stateRoot: string,
   entries: SyncEntry[],
 ): Promise<void> {
@@ -138,4 +134,22 @@ export async function configureGlobalTools(
     if (!commands.has(entry.name))
       await rm(join(binRoot, entry.name), { force: true });
   await removeStaleTools(toolsRoot, installed);
+}
+
+let globalToolsQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Two settings tabs can synchronize the same workspace concurrently. Both
+ * would share the fixed staging directory and prune each other's work.
+ */
+export function configureGlobalTools(
+  stateRoot: string,
+  entries: SyncEntry[],
+): Promise<void> {
+  const next = globalToolsQueue.then(
+    () => applyGlobalTools(stateRoot, entries),
+    () => applyGlobalTools(stateRoot, entries),
+  );
+  globalToolsQueue = next.catch(() => undefined);
+  return next;
 }

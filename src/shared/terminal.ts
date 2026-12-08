@@ -7,12 +7,12 @@ export const terminalOpenResponse = z.object({
   status: z.enum(["running", "exited"]),
 });
 export const terminalInput = z
-  .object({ data: z.string().min(1).max(8_192) })
+  .object({ data: z.string().min(1).max(1_048_576) })
   .strict();
 export const terminalResizeInput = z
   .object({
-    cols: z.number().int().min(20).max(300),
-    rows: z.number().int().min(5).max(200),
+    cols: z.number().int().min(20).max(2_000),
+    rows: z.number().int().min(5).max(600),
   })
   .strict();
 export const terminalCloseInput = z.object({}).strict();

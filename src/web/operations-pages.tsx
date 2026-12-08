@@ -1,5 +1,11 @@
 import { ChevronRight, RefreshCw } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { z } from "zod";
 import {
   type ActivityReport,
@@ -30,8 +36,10 @@ function downloadJson(name: string, value: unknown): void {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
+  document.body.append(link);
   link.click();
-  URL.revokeObjectURL(url);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function ActivityPage({
@@ -45,11 +53,16 @@ export function ActivityPage({
   const [status, setStatus] = useState("all");
   const [agent, setAgent] = useState("all");
   const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
   const load = useCallback(async () => {
+    const current = ++requestId.current;
     try {
-      setReport(parse(activityReport, await request("GET", "/activity")));
+      const next = parse(activityReport, await request("GET", "/activity"));
+      if (current !== requestId.current) return;
+      setReport(next);
       setError(null);
     } catch (failure) {
+      if (current !== requestId.current) return;
       setError(
         failure instanceof Error
           ? failure.message
@@ -226,11 +239,19 @@ export function ActivityPage({
 
 export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
   const [report, setReport] = useState<DiagnosticReport | null>(null);
-  const load = useCallback(
-    async () =>
-      setReport(diagnosticReport.parse(await request("GET", "/diagnostics"))),
-    [],
-  );
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setReport(diagnosticReport.parse(await request("GET", "/diagnostics")));
+      setError(null);
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Diagnostics could not be loaded.",
+      );
+    }
+  }, []);
   useEffect(() => void load(), [load]);
   return (
     <Page
@@ -256,6 +277,11 @@ export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
         </>
       }
     >
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
       {report && (
         <section className="operations-grid" aria-label="System health">
           {["api", "database", "runtime", "modelGateway"].map((key) => (
@@ -276,7 +302,7 @@ export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
                 <dd>{workspace.container}</dd>
                 <dt>Runner</dt>
                 <dd>{workspace.runner}</dd>
-                <dt>Image</dt>
+                <dt>Base image</dt>
                 <dd>{workspace.image ?? "—"}</dd>
                 <dt>Bundle</dt>
                 <dd>{workspace.bundleVersion ?? "—"}</dd>
@@ -300,21 +326,65 @@ export function UsagePage({
 }) {
   const [report, setReport] = useState<UsageReport | null>(null);
   const [workspaceId, setWorkspaceId] = useState("");
+  const [modelInput, setModelInput] = useState("");
   const [model, setModel] = useState("");
-  const load = useCallback(
-    async () =>
-      setReport(
-        usageReport.parse(
-          await request("POST", "/account/usage", {
-            ...(workspaceId ? { workspaceId } : {}),
-            ...(model ? { model } : {}),
-            limit: 500,
-          }),
-        ),
-      ),
-    [workspaceId, model],
-  );
+  const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const requestId = useRef(0);
+  const load = useCallback(async () => {
+    const current = ++requestId.current;
+    try {
+      const next = usageReport.parse(
+        await request("POST", "/account/usage", {
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(model ? { model } : {}),
+          limit: 500,
+        }),
+      );
+      if (current !== requestId.current) return;
+      setReport(next);
+      setError(null);
+    } catch (failure) {
+      if (current !== requestId.current) return;
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Usage could not be loaded.",
+      );
+    }
+  }, [workspaceId, model]);
   useEffect(() => void load(), [load]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setModel(modelInput), 250);
+    return () => window.clearTimeout(timer);
+  }, [modelInput]);
+
+  async function applyRetention(before: string) {
+    const cutoff = new Date(`${before}T00:00:00`);
+    if (
+      Number.isNaN(cutoff.getTime()) ||
+      !window.confirm(
+        `Delete all usage entries before ${before}? This cannot be undone.`,
+      )
+    )
+      return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await request("POST", "/account/usage/delete", {
+        before: cutoff.toISOString(),
+      });
+      await load();
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Retention could not be applied.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
   return (
     <Page
       title="Persistent usage"
@@ -348,11 +418,16 @@ export function UsagePage({
         <label>
           Model
           <input
-            value={model}
-            onChange={(event) => setModel(event.currentTarget.value)}
+            value={modelInput}
+            onChange={(event) => setModelInput(event.currentTarget.value)}
           />
         </label>
       </div>
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
       {report && (
         <>
           <div className="usage-thresholds">
@@ -395,16 +470,17 @@ export function UsagePage({
               const before = String(
                 new FormData(event.currentTarget).get("before"),
               );
-              if (before)
-                void request("POST", "/account/usage/delete", {
-                  before: new Date(before).toISOString(),
-                }).then(() => load());
+              if (before) void applyRetention(before);
             }}
           >
             <label>
               Delete entries before <input name="before" type="date" required />
             </label>
-            <button type="submit" className="secondary danger-action">
+            <button
+              type="submit"
+              className="secondary danger-action"
+              disabled={deleting}
+            >
               Apply retention
             </button>
           </form>
@@ -424,16 +500,30 @@ export function TasksPage({
   onReveal: (workspace: string, file: WorkspaceFileLocation) => void;
 }) {
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? "");
+  useEffect(() => {
+    setWorkspaceId((current) =>
+      workspaces.some(({ id }) => id === current)
+        ? current
+        : (workspaces[0]?.id ?? ""),
+    );
+  }, [workspaces]);
   const [dashboard, setDashboard] = useState<z.infer<
     typeof taskDashboard
   > | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const requestId = useRef(0);
+  const busyRef = useRef(false);
   const load = useCallback(async () => {
-    if (!workspaceId) return;
+    const request = ++requestId.current;
+    if (!workspaceId) {
+      setDashboard(null);
+      return;
+    }
     try {
       const response = await fetch(`/api/workspaces/${workspaceId}/tasks`);
       const payload = await response.json().catch(() => null);
+      if (request !== requestId.current) return;
       if (!response.ok)
         throw new Error(
           typeof payload?.error === "string"
@@ -443,6 +533,7 @@ export function TasksPage({
       setDashboard(taskDashboard.parse(payload));
       setError(null);
     } catch (failure) {
+      if (request !== requestId.current) return;
       setDashboard(null);
       setError(
         failure instanceof Error
@@ -453,6 +544,8 @@ export function TasksPage({
   }, [workspaceId]);
   useEffect(() => void load(), [load]);
   async function run(command: string) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const response = await fetch(`/api/workspaces/${workspaceId}/tasks-run`, {
@@ -473,6 +566,7 @@ export function TasksPage({
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Task run failed.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -482,6 +576,7 @@ export function TasksPage({
         Workspace
         <select
           value={workspaceId}
+          disabled={busy}
           onChange={(event) => setWorkspaceId(event.currentTarget.value)}
         >
           {workspaces.map((workspace) => (

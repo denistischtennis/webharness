@@ -116,6 +116,15 @@ export function VpnsPage({
       enabled,
     });
   }
+  async function detachMember(
+    vpn: PublicVpn,
+    workspaceId: string,
+  ): Promise<void> {
+    if (busy !== null) return;
+    await post(workspaceId, `/vpns/${vpn.id}/workspaces/remove`, {
+      workspaceId,
+    });
+  }
   async function attachVpn(vpn: PublicVpn, event: FormEvent): Promise<void> {
     event.preventDefault();
     if (busy !== null) return;
@@ -320,15 +329,8 @@ export function VpnsPage({
                   <button
                     type="button"
                     aria-label={`Detach ${member.name} from ${vpn.name}`}
-                    onClick={() =>
-                      void post(
-                        member.id,
-                        `/vpns/${vpn.id}/workspaces/remove`,
-                        {
-                          workspaceId: member.id,
-                        },
-                      )
-                    }
+                    disabled={busy !== null}
+                    onClick={() => void detachMember(vpn, member.id)}
                   >
                     <X size={12} />
                   </button>

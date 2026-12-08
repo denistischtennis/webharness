@@ -15,30 +15,18 @@ import {
 import { workspaceUploadBodyLimit } from "../shared/session.ts";
 import { terminalId } from "../shared/terminal.ts";
 import { toolSyncBodyLimit } from "../shared/tool-package.ts";
-import {
-  workspaceImageActivationInput,
-  workspaceImageBuildInput,
-  workspaceImageBuildResult,
-} from "../shared/workspace-image.ts";
+import { ConflictError, type WorkspaceRuntime } from "./backend.ts";
 import { type ChatRoute, handleChat } from "./chat.ts";
-import { parseRuntimeConfig, type RuntimeConfig } from "./config.ts";
-import { DockerCommandError, DockerUnavailableError } from "./docker.ts";
 import {
-  ConflictError,
-  OwnershipError,
-  WorkspaceManager,
-} from "./lifecycle.ts";
-import {
-  buildWorkspaceImage,
-  WorkspaceImageBuildError,
-} from "./workspace-image.ts";
+  parseSbxConfig,
+  SbxCommandError,
+  SbxUnavailableError,
+  SbxWorkspaceManager,
+} from "./sbx.ts";
 
-const config: RuntimeConfig = parseRuntimeConfig(process.env);
-const imageBuilds = new Map<
-  string,
-  { status: "building" | "failed"; log: string }
->();
-const manager = new WorkspaceManager(config);
+const sandboxConfig = parseSbxConfig(process.env);
+const socketPath = sandboxConfig.socketPath;
+const manager: WorkspaceRuntime = new SbxWorkspaceManager(sandboxConfig);
 
 const workspaceParams = z.object({ id: workspaceId });
 const workspaceSessionParams = z.object({
@@ -92,21 +80,16 @@ app.setErrorHandler((error, _request, reply) => {
   if (error instanceof z.ZodError) {
     return reply.code(400).send({ error: "Invalid workspace ID." });
   }
-  if (error instanceof OwnershipError || error instanceof ConflictError) {
+  if (error instanceof ConflictError) {
     return reply.code(409).send({ error: error.message });
   }
-  if (error instanceof DockerUnavailableError) {
+  if (error instanceof SbxUnavailableError) {
     return reply
       .code(503)
-      .send({ error: "The Docker command is not available." });
+      .send({ error: "The sandbox command is not available." });
   }
-  if (error instanceof WorkspaceImageBuildError) {
-    return reply.code(400).send({ error: error.message, log: error.log });
-  }
-  if (error instanceof DockerCommandError) {
-    return reply
-      .code(502)
-      .send({ error: "The container engine command failed." });
+  if (error instanceof SbxCommandError) {
+    return reply.code(502).send({ error: "The sandbox command failed." });
   }
   return reply.code(500).send({ error: "Internal runtime error." });
 });
@@ -124,7 +107,6 @@ app.get("/api/workspaces/:id/runner-diagnostic", async (request, reply) => {
   if ((await manager.status(id)) !== "running")
     return reply.code(409).send({ error: "Workspace is stopped." });
   return handleChat(
-    config,
     manager,
     id,
     workspaceBridgeSession,
@@ -146,57 +128,8 @@ app.post("/api/workspaces/register", async (request, reply) => {
   const input = workspaceRegistrationInput.safeParse(request.body);
   if (!input.success)
     return reply.code(400).send({ error: "Invalid workspace registration." });
-  config.harnesses.set(input.data.id, input.data.harness);
-  config.accounts.set(input.data.id, input.data.accountId);
-  if (input.data.imageId)
-    config.workspaceImages.set(input.data.id, input.data.imageId);
-  else config.workspaceImages.delete(input.data.id);
-  if (input.data.ports.length)
-    config.workspacePorts.set(input.data.id, input.data.ports);
-  else config.workspacePorts.delete(input.data.id);
-  config.workspaceVpn.set(input.data.id, {
-    enabled: input.data.vpnEnabled,
-    config: input.data.vpnConfig,
-    auth: input.data.vpnAuth,
-  });
-  manager.setAutoStop(input.data.id, input.data.autoStop);
+  await manager.register(input.data);
   return reply.code(204).send();
-});
-app.post("/api/workspaces/:id/image-build", async (request, reply) => {
-  const { id } = workspaceParams.parse(request.params);
-  const input = workspaceImageBuildInput
-    .omit({ activate: true })
-    .parse(request.body);
-  if (imageBuilds.get(id)?.status === "building")
-    return reply
-      .code(409)
-      .send({ error: "A workspace image build is already running." });
-  imageBuilds.set(id, { status: "building", log: "" });
-  try {
-    const result = await buildWorkspaceImage(
-      config.dockerBin,
-      id,
-      input,
-      (log) => imageBuilds.set(id, { status: "building", log }),
-    );
-    imageBuilds.delete(id);
-    return workspaceImageBuildResult.parse(result);
-  } catch (error) {
-    const log = error instanceof WorkspaceImageBuildError ? error.log : "";
-    imageBuilds.set(id, { status: "failed", log });
-    throw error;
-  }
-});
-app.get("/api/workspaces/:id/image-build", async (request) => {
-  const { id } = workspaceParams.parse(request.params);
-  return imageBuilds.get(id) ?? { status: "idle", log: "" };
-});
-app.post("/api/workspaces/:id/image-activate", async (request) => {
-  const { id } = workspaceParams.parse(request.params);
-  const input = workspaceImageActivationInput.parse(request.body);
-  return runtimeWorkspace.parse({
-    status: await manager.activateImage(id, input.imageId),
-  });
 });
 app.post("/api/workspaces/:id/stop", async (request, reply) => {
   const { id } = workspaceParams.parse(request.params);
@@ -266,7 +199,6 @@ for (const [method, route] of chatRoutes) {
   const handler = (request: FastifyRequest, reply: FastifyReply) => {
     const params = workspaceSessionParams.parse(request.params);
     return handleChat(
-      config,
       manager,
       params.id,
       params.sessionId,
@@ -283,7 +215,6 @@ for (const [method, route] of workspaceRoutes) {
   const handler = (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = workspaceParams.parse(request.params);
     return handleChat(
-      config,
       manager,
       id,
       workspaceBridgeSession,
@@ -307,7 +238,6 @@ for (const [method, route] of terminalRoutes) {
         ? workspaceParams.parse(request.params)
         : workspaceTerminalParams.parse(request.params);
     return handleChat(
-      config,
       manager,
       params.id,
       workspaceBridgeSession,
@@ -326,9 +256,9 @@ for (const [method, route] of terminalRoutes) {
 }
 
 await manager.verify();
-await prepareSocket(config.socketPath);
-await app.listen({ path: config.socketPath });
-await chmod(config.socketPath, 0o600);
+await prepareSocket(socketPath);
+await app.listen({ path: socketPath });
+await chmod(socketPath, 0o600);
 console.log("Workspace runtime listening on its private socket.");
 
 let closing = false;
@@ -339,6 +269,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     manager.close();
     void app
       .close()
-      .finally(() => void unlink(config.socketPath).catch(() => undefined));
+      .catch(() => undefined)
+      .finally(() => void unlink(socketPath).catch(() => undefined));
   });
 }

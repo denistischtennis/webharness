@@ -111,6 +111,42 @@ test("pins the first default bundle and leaves existing workspaces unchanged", a
   assert.match(await readFile(pinned.mcpFile, "utf8"), /first/);
 });
 
+test("ignores MCP catalog entries that are not server definitions", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-defaults-catalog-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "v1");
+  await mkdir(join(source, "skills"), { recursive: true });
+  await Promise.all([
+    writeFile(
+      join(source, "manifest.json"),
+      `${JSON.stringify({
+        version: "v1",
+        skills: [],
+        mcp: [
+          { id: "mcp:PubMed", name: "PubMed", description: "Catalog entry" },
+        ],
+      })}\n`,
+    ),
+    writeFile(
+      join(source, "mcp.json"),
+      `${JSON.stringify([
+        {
+          id: "pubmed",
+          name: "PubMed",
+          description: "Package metadata, not an ACP server",
+          entry: "server.mjs",
+        },
+      ])}\n`,
+    ),
+  ]);
+  const prepared = await prepareDefaultBundle(source, join(root, "home"));
+  assert.deepEqual(JSON.parse(await readFile(prepared.mcpFile, "utf8")), []);
+  assert.equal(
+    prepared.extensions.items.some(({ id }) => id === "mcp:PubMed"),
+    false,
+  );
+});
+
 test("installs and removes a bounded custom Skill ZIP in every harness scope", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wh-custom-skill-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -218,6 +254,14 @@ test("merges synchronized global MCP definitions with the pinned bundle", async 
     entries.map(({ name }) => name),
     ["fixture-command", "pubmed"],
   );
+  await configureDefaultBundle(prepared, ["mcp:fixture-command"]);
+  const kept = JSON.parse(await readFile(prepared.mcpFile, "utf8")) as {
+    name: string;
+  }[];
+  assert.deepEqual(
+    kept.map(({ name }) => name),
+    ["fixture-command", "pubmed"],
+  );
 });
 
 test("probes enabled managed MCP presets", async (t) => {
@@ -264,6 +308,11 @@ test("previews, upgrades, and rolls back a managed bundle", async (t) => {
   await bundle(first, "v1", process.execPath);
   await bundle(second, "v2", process.execPath);
   const prepared = await prepareDefaultBundle(first, home);
+  await configureDefaultBundle(prepared, ["skill:review"]);
+  assert.equal(
+    prepared.extensions.items.find(({ id }) => id !== "skill:review")?.enabled,
+    false,
+  );
   prepared.source = second;
   const preview = await defaultBundleUpgrade(prepared);
   assert.equal(preview.availableVersion, "v2");
@@ -271,6 +320,16 @@ test("previews, upgrades, and rolls back a managed bundle", async (t) => {
   const upgraded = await upgradeDefaultBundle(prepared);
   assert.equal(upgraded.currentVersion, "v2");
   assert.equal(upgraded.rollbackVersion, "v1");
+  assert.equal(
+    prepared.extensions.items.find(({ id }) => id !== "skill:review")?.enabled,
+    false,
+  );
   const rolledBack = await rollbackDefaultBundle(prepared);
   assert.equal(rolledBack.currentVersion, "v1");
+  assert.equal(
+    prepared.extensions.items.find(({ id }) => id !== "skill:review")?.enabled,
+    false,
+  );
+  const reupgraded = await upgradeDefaultBundle(prepared);
+  assert.equal(reupgraded.currentVersion, "v2");
 });

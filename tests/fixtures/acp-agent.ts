@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-import { setTimeout as sleep } from "node:timers/promises";
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const rpc = process.argv.includes("rpc");
@@ -191,59 +190,65 @@ for await (const line of lines) {
         process.stdout.write(
           `${JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } })}\n`,
         );
-      await sleep(Number(process.env.WH_FIXTURE_TOOL_DELAY_MS ?? "75"));
-      process.stdout.write(
-        `${JSON.stringify({
-          jsonrpc: "2.0",
-          method: "session/update",
-          params: {
-            sessionId,
-            update: {
-              sessionUpdate: "tool_call_update",
-              toolCallId: "fixture-task",
-              title: toolTitle,
-              name: showLongCommand ? "bash" : "task",
-              status: "completed",
-              rawOutput: { summary: "Delegation completed" },
-            },
-          },
-        })}\n`,
-      );
-      process.stdout.write(
-        `${JSON.stringify({
-          jsonrpc: "2.0",
-          method: "session/update",
-          params: {
-            sessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              messageId: "fixture-structured-output",
-              content: {
-                type: "text",
-                text: [
-                  "## Workspace files\n\n",
-                  "\nUnbroken: ",
-                  "sessioncontent".repeat(80),
-                  "\n\nInline `",
-                  "inlinecode".repeat(80),
-                  "` must wrap inside the message.\n",
-                  "Im Workspace liegen 2 Dateien:\n\n",
-                  "| Datei | Bytes |\n",
-                  "| --- | ---: |\n",
-                  "| AGENTS.md | 6 124 |\n",
-                  "| bild.jpg | 43 436 |\n\n",
-                  "- **Rules:** `AGENTS.md` enthält Regeln.\n",
-                  "- `bild.jpg` ist ein Bild.\n\n",
-                  "> Größen sind in Bytes angegeben.\n\n",
-                  "```sh\nprintf '%s\\n' this-is-a-deliberately-long-command-line-that-must-scroll-inside-the-code-card-without-moving-the-page-horizontally\n```\n",
-                ].join(""),
+      setTimeout(
+        () => {
+          process.stdout.write(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "fixture-task",
+                  title: toolTitle,
+                  name: showLongCommand ? "bash" : "task",
+                  status: "completed",
+                  rawOutput: { summary: "Delegation completed" },
+                },
               },
-            },
-          },
-        })}\n`,
+            })}\n`,
+          );
+          process.stdout.write(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  messageId: "fixture-structured-output",
+                  content: {
+                    type: "text",
+                    text: [
+                      "## Workspace files\n\n",
+                      "\nUnbroken: ",
+                      "sessioncontent".repeat(80),
+                      "\n\nInline `",
+                      "inlinecode".repeat(80),
+                      "` must wrap inside the message.\n",
+                      "Im Workspace liegen 2 Dateien:\n\n",
+                      "| Datei | Bytes |\n",
+                      "| --- | ---: |\n",
+                      "| AGENTS.md | 6 124 |\n",
+                      "| bild.jpg | 43 436 |\n\n",
+                      "- **Rules:** `AGENTS.md` enthält Regeln.\n",
+                      "- `bild.jpg` ist ein Bild.\n\n",
+                      "> Größen sind in Bytes angegeben.\n\n",
+                      "```sh\nprintf '%s\\n' this-is-a-deliberately-long-command-line-that-must-scroll-inside-the-code-card-without-moving-the-page-horizontally\n```\n",
+                    ].join(""),
+                  },
+                },
+              },
+            })}\n`,
+          );
+          process.stdout.write(
+            `${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn" } })}\n`,
+          );
+        },
+        Number(process.env.WH_FIXTURE_TOOL_DELAY_MS ?? "75"),
       );
-      result = { stopReason: "end_turn" };
-      break;
+      continue;
     }
     case "_session/steering":
       if (expiredSteering) {

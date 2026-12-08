@@ -1,9 +1,9 @@
 import {
-  lstat,
   readdir,
   readFile,
   realpath,
   rm,
+  rmdir,
   stat,
   unlink,
 } from "node:fs/promises";
@@ -51,6 +51,36 @@ async function findSessionFile(
   return null;
 }
 
+/**
+ * Whether a name matching the session exists but is not a regular file (a
+ * symlink, directory, or other special file). Deletion must refuse those but
+ * treat a genuinely missing transcript as already deleted.
+ */
+async function findBlockedSessionFile(
+  root: string,
+  sessionId: string,
+): Promise<boolean> {
+  const entries = await readdir(root, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  for (const entry of entries) {
+    if (
+      sessionFilePattern.exec(entry.name)?.[1] === sessionId &&
+      !entry.isFile()
+    )
+      return true;
+    if (
+      entry.isDirectory() &&
+      (await findBlockedSessionFile(join(root, entry.name), sessionId))
+    )
+      return true;
+  }
+  return false;
+}
+
 type NativeBlock = {
   type?: string;
   text?: string;
@@ -58,6 +88,7 @@ type NativeBlock = {
   id?: string;
   name?: string;
   arguments?: unknown;
+  mimeType?: string;
 };
 type NativeUsage = {
   totalTokens?: number;
@@ -146,10 +177,18 @@ export function parseOmpSessionDetails(
         .filter((block) => block.type === "text")
         .map((block) => block.text ?? "")
         .join("");
+      const files = (message.content ?? []).flatMap((block, index) => {
+        if (block.type !== "image" || !block.mimeType) return [];
+        const extension = block.mimeType.split("/").at(-1) || "bin";
+        return [
+          { name: `image-${index + 1}.${extension}`, mime: block.mimeType },
+        ];
+      });
       const entry: SessionEntry = {
         id: entryId,
         kind: "user",
         text: clip(text),
+        ...(files.length ? { files } : {}),
         ...(parsed.timestamp ? { timestamp: parsed.timestamp } : {}),
       };
       entries.push(entry);
@@ -282,7 +321,11 @@ export async function readOmpSessionPage(
   const needle = input.query?.toLocaleLowerCase();
   const matches = needle
     ? cached.entries.filter((entry) =>
-        [entry.kind === "tool" ? `${entry.title} ${entry.text}` : entry.text]
+        [
+          entry.kind === "tool"
+            ? `${entry.title} ${entry.text} ${entry.input}`
+            : entry.text,
+        ]
           .join(" ")
           .toLocaleLowerCase()
           .includes(needle),
@@ -298,15 +341,9 @@ export async function deleteOmpSession(
   const root = resolve(agentDir, "sessions");
   const file = await locateOmpSession(agentDir, nativeSessionId);
   if (file === null) {
-    // A missing transcript is success only when sessions/ exists.
-    if (
-      !(await lstat(root).then(
-        () => true,
-        () => false,
-      ))
-    )
-      return true;
-    return false;
+    // A genuinely missing transcript is already deleted; only a matching
+    // symlink or special file must block deletion.
+    return !(await findBlockedSessionFile(root, nativeSessionId));
   }
   if (!parseOmpSession(await readFile(file, "utf8"), nativeSessionId))
     return false;
@@ -314,20 +351,8 @@ export async function deleteOmpSession(
   await unlink(file);
   await rm(file.slice(0, -".jsonl".length), { recursive: true, force: true });
   const parent = dirname(file);
-  if (!(await readdir(parent)).length)
-    await rm(parent, { recursive: true, force: true });
+  await rmdir(parent).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") throw error;
+  });
   return true;
-}
-
-/** The native omp session id recorded in a workspace session state file. */
-export async function nativeSessionIdFromFile(
-  stateFile: string,
-): Promise<string | null> {
-  const saved = await readFile(stateFile, "utf8").catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return "";
-      throw error;
-    },
-  );
-  return saved.trim() || null;
 }

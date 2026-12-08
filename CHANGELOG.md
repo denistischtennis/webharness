@@ -2,13 +2,11 @@
 
 ## Unreleased
 
-- Workspaces get Docker-in-Docker through the host socket: `WH_WORKSPACE_EXTRA_MOUNTS` adds arbitrary bind mounts (the deployment mounts `/var/run/docker.sock`), the image ships the static `docker` CLI (27.5.1), and the runtime compares `HostConfig.Binds` so a mount change replaces the container.
-- Workspace containers run with `--security-opt apparmor=unconfined` next to `no-new-privileges=true` (configurable via `WH_WORKSPACE_SECURITY_OPTS`): the AppArmor `docker-default` profile blocked `unshare(CLONE_NEWUSER)` and `mount()` even with every capability granted, while `apparmor=unconfined` frees those without making the container `--privileged`, so host block devices stay unreachable.
-- The workspace image adds the CLI tooling agents expect: `curl`, `wget`, `jq`, `file`, `strace`, `gdb`, `sudo`, `iproute2`, `iputils-ping`, `net-tools`, `rsync`, `unzip`, `zip`, `vim-tiny`, `less`, `openssh-client`.
-- The runner accepts a `WH_STATE_DIR` that is either self-owned or root-owned, so a workspace can switch its container user to root without failing the ownership check on volumes the image created for `node`.
-- Grant workspace containers every capability (`--cap-add ALL`), pass `/dev/net/tun` through, and run them as root (`WH_WORKSPACE_USER=0:0`) — required because `TUNSETIFF` fails for non-root uids even with `CAP_NET_ADMIN` — all three now configurable via `WH_WORKSPACE_CAP_ADD`, `WH_WORKSPACE_DEVICES` and `WH_WORKSPACE_USER`; containers stay non-privileged, so the host filesystem and its block devices remain unreachable. The image adds a system-wide `git safe.directory` entry so root-run Git accepts the node-owned workspace volume, and `docker exec` calls now inherit the configured user instead of hardcoding `1000:1000`.
-- Stop force-expanding a running tool card when **Keep tool calls collapsed** is enabled; the compact header, spinner, and status badge stay visible and the output opens on demand.
-- Ship Chromium in the workspace image behind launch wrappers that always pass `--no-sandbox --disable-dev-shm-usage` (workspace containers drop all capabilities, so the setuid/userns sandbox cannot work), export `CHROME_PATH`/`PUPPETEER_EXECUTABLE_PATH` for tooling, and size container `/dev/shm` through `WH_WORKSPACE_SHM_MB` (default 1024) instead of Docker's 64 MiB default.
+- Run every accounts-mode workspace as a Docker Sandboxes microVM: the runtime now always uses `sbx`, configured through `WH_SBX_TEMPLATE`, `WH_SBX_BIN`, `WH_SBX_MEMORY`, `WH_SBX_CPUS`, and `WH_SBX_VPN_DNS`, and enforces workspace egress on the host for the VPN kill switch. This replaces the previously configured container backend; build the template with `scripts/sbx-template.sh` after `docker build -t workspace-harness:local .`.
+- Remove custom per-workspace Dockerfile builds, image activation, rollback, and reset, along with the **Workspaces → Image** editor. The workspace environment is now the operator-prepared sandbox template; each sandbox still keeps a persistent `/home/node` disk.
+- The workspace image adds the CLI tooling agents expect: `curl`, `wget`, `jq`, `file`, `strace`, `gdb`, `sudo`, `iproute2`, `iputils-ping`, `net-tools`, `rsync`, `unzip`, `zip`, `vim-tiny`, `less`, `openssh-client`; this image-only apt tooling is not copied into the Docker Sandboxes template.
+- Relax the runner's `WH_STATE_DIR` ownership check for root execution, so a root runner can use state directories created for `node`.
+- Ship Chromium in the workspace image behind launch wrappers that always pass `--no-sandbox --disable-dev-shm-usage`, and export `CHROME_PATH`/`PUPPETEER_EXECUTABLE_PATH` for tooling; this image-only tooling is not part of the Docker Sandboxes template.
 - Surface the **webharness** name everywhere it is shown: document title and `application-name`, PWA manifest `name`/`short_name`, the sidebar and sign-in wordmark (`<span>omp</span>web` → `<span>web</span>harness`), file-preview copy, and the theme stylesheet filename (`src/web/ompweb.css` → `src/web/webharness.css`).
 - Restrict the composer's Effort list to the selected model's declared reasoning efforts (plus the native `auto`/`off` values) instead of offering every level the harness knows about.
 - List every account-catalog model in the conversation composer's model picker instead of only the values the running harness reports, prefer the account default over a stale native `auto` value, publish all harness-compatible catalog models through the workspace model gateway, and let Settings offer any catalog model as the account default.
@@ -21,7 +19,7 @@
 - Replace account email identities with lowercase usernames across bootstrap, invitations, sign-in, workspace ownership, administration, and audit records; migrate existing SQLite identities to unique username stems and remove email columns.
 - Add authenticated interactive workspace terminals with a runner-owned fixed shell, bounded reconnect scrollback, input and resize forwarding, explicit close, mobile layout, and account/workspace authorization.
 - Keep the workspace Explorer responsive while files load, preserve visible Markdown Source/Preview controls in both modes, provide horizontal source scrolling, support a persisted draggable desktop panel width, and prevent inactive Terminal content from displacing the file tree.
-- Add authorized workspace Stop and permanent Delete controls; stopping preserves the durable workspace volume, while deletion removes the owned container, volume, managed network, sessions, and workspace record after explicit confirmation.
+- Add authorized workspace Stop and permanent Delete controls; stopping preserves the durable workspace disk, while deletion removes the sandbox (including its disk), scoped network policy, sessions, and workspace record after explicit confirmation.
 - Move workspace bundle selection, MCP probing, upgrade, and rollback into the selected workspace's **Manage extensions** panel; keep Settings limited to account-global Skills, MCPs, and Tools and remove the redundant workspace selector.
 - Finish browser-facing session and file SSE responses with a valid terminating HTTP chunk when an upstream workspace stream closes, avoiding Chromium `ERR_INCOMPLETE_CHUNKED_ENCODING` reconnect noise.
 
@@ -40,7 +38,7 @@
 - Prevent document-level horizontal scrolling on narrow conversation pages while preserving local horizontal scrolling inside wide Markdown tables and code blocks.
 - Align assistant Markdown, code blocks, thinking, and tool activity rows with ompweb's transcript renderer while retaining the shared OMP, Codex, and Claude session contract.
 - Render assistant responses with GitHub Flavored Markdown and readable transcript typography for lists, tables, blockquotes, inline code, and mobile overflow while preserving streamed line breaks verbatim.
-- Keep active tool calls visibly expanded with a highlighted card, animated running indicator, and explicit status badge across desktop and mobile, even when completed tool activity is configured to fold.
+- Keep active tool calls visibly expanded with a highlighted card, animated running indicator, and explicit status badge across desktop and mobile when **Keep tool calls collapsed** is off; with it on, the compact header and status badge stay visible and the output opens on demand.
 - Expose Codex `/compact` and `/review` in the conversation command picker and execute them through their native App Server operations instead of sending slash text to the model.
 - Add Claude Code as a native Agent SDK harness backed exclusively by Anthropic Messages providers, with runner-owned sessions, streamed reasoning and tool projection, approvals, cancellation, native history, scoped model selection, and private gateway forwarding that keeps provider credentials outside workspaces.
 - Exercise pinned Claude Code end to end in CI against the private gateway and a loopback Anthropic Messages stream, including partial output and native-session recovery.
@@ -57,7 +55,7 @@
 - Add **New session from this message** as a clean native-session fork that copies only the selected text into an unsent draft and never replays transcript history.
 - Add managed Skills/MCP catalogs for pinned workspace bundles with explicit enablement, idle-only application, MCP connection checks, version preview, and no silent bundle upgrades.
 - Show each managed Skills/MCP editor directly inside its selected workspace and keep the conversation summary row for pinned version, enabled count, pending upgrade, and rollback state.
-- Add authenticated redacted diagnostics for API, database, runtime, workspace container, runner, harness/image/bundle versions, model gateway, and MCP readiness.
+- Add authenticated redacted diagnostics for API, database, runtime, workspace sandbox, runner, harness/template/bundle versions, model gateway, and MCP readiness.
 - Persist content-free account/workspace/model usage events with optional provider token counts, budget thresholds, filters, retention deletion, and JSON export.
 - Add a fixed runner-owned Tests & builds dashboard with bounded structured results, source navigation, previous-run comparison, no free-form shell, and no automatic retry.
 - Add explicit managed-bundle manifest diffs, idle-only atomic upgrades with pre-upgrade backup and MCP probe, automatic failure rollback, and manual rollback.
@@ -69,25 +67,25 @@
 - Stream responses and tool cards, continue across browser and API reconnects, resolve approvals, cancel turns, and reload omp history.
 - Add repository rules, English setup and architecture docs, lint and type checks, and browser tests against a pinned omp release.
 - Add an opt-in accounts mode with single-use invitations, owner-scoped workspaces, administrator actions, and audit entries.
-- Add a private Docker runtime for pinned workspace images and persistent native omp state. The default local mode does not require Docker.
+- Add a private sandbox runtime for pinned workspace templates and persistent native omp state. The default local mode does not require Docker.
 - Add multiple isolated account workspaces with explicit harness selection; `omp` is the initial harness.
 - Add bounded text, image, and binary file attachments through the chat composer and ACP prompt content blocks.
 - Add PostgreSQL-backed account model assignments, shared lifetime budgets, spend reporting, and immediate credential revocation.
-- Add a native OpenAI-compatible model gateway with HMAC-scoped workspace credentials so provider secrets stay outside browsers and workspace containers.
+- Add a native OpenAI-compatible model gateway with HMAC-scoped workspace credentials so provider secrets stay outside browsers and workspace sandboxes.
 - Add encrypted account-scoped provider connections, owner model selection, provider disconnect, and operator CLI onboarding without accepting raw provider secrets from the browser.
-- Add versioned image defaults for Skills and ACP MCP definitions, pinned into each workspace volume on first start so image updates cannot silently change existing workspaces.
-- Add runtime idle stop (`WH_IDLE_STOP_MINUTES`, default 30) that never stops a workspace with a live stream, running turn, or pending approval.
-- Remove fixed CPU, memory, and process limits from workspace containers so they use whatever the host offers.
+- Add versioned template defaults for Skills and ACP MCP definitions, pinned into each workspace disk on first start so template updates cannot silently change existing workspaces.
+- Add runtime idle stop (`WH_IDLE_STOP_MINUTES`, default 30) that never stops a workspace with an active request, running turn, or pending approval.
+- Configure workspace CPU and memory limits through `WH_SBX_CPUS` and `WH_SBX_MEMORY` instead of fixed container defaults.
 - Add `WH_API_HOST` to bind the API to a LAN address (for example `0.0.0.0`) for live testing; loopback remains the default and host checks follow the bound address.
 - Switch provider onboarding to self-service: logged-in accounts add, view, and disconnect their own API-key providers through the account API; the operator CLI path is removed.
-- Add named workspace creation, automatic start-on-prompt lifecycle, and remove manual workspace start/stop controls.
+- Add named workspace creation, automatic start-on-prompt lifecycle, and remove the manual workspace start control; Stop remains available.
 - Expose omp's ACP model and effort selectors in the chat composer, including every model from connected account providers.
 - Remove account password minimum-length and complexity requirements while retaining the 256-character cap.
 - Add account-scoped custom OpenAI-compatible providers and models, including local endpoints, optional bearer authentication, reasoning effort ladders, pricing, connection tests, and encrypted credential storage.
 - Show ACP thinking and detailed tool calls as expandable chat blocks, and add a workspace-scoped file/folder tree with bounded text previews to the sidebar.
-- Fix runtime readiness probes aborting when their one-line bridge input closes, which prevented chat sends; configure omp with the model gateway's OpenAI-compatible `/model-gateway/v1` prefix; replace stale workspace containers with the current pinned image on the next prompt while preserving their volume; and keep file routes available after deployment.
+- Fix runtime readiness probes aborting when their one-line bridge input closes, which prevented chat sends; configure omp with the model gateway's OpenAI-compatible `/model-gateway/v1` prefix; and keep file routes available after deployment.
 - Replace the browser visual system with ompweb's MIT-licensed warm-ember layout, exact dark-theme color tokens, Geist/JetBrains Mono typography, compact workspace rail, transcript treatment, composer, file browser, authentication, settings, and administration styling.
-- Start stopped account workspaces when their authenticated event stream opens, eliminating the file-tree errors and first-message race that returned “Start the workspace before chatting.”
+- Keep passive workspace event, file, and activity routes from starting a stopped workspace; they return 409 until an active request starts it, so background refreshes do not wake an idle sandbox.
 - Keep the account-mode Send button available while a stopped workspace is connecting; only an active turn, pending approval, duplicate submission, or empty composer disables it.
 - Generate browser request and attachment UUIDs without `crypto.randomUUID()`, which is unavailable when the LAN UI is served over plain HTTP.
 - Move workspace files into an ompweb-style right panel with lazy folders, source line numbers and wrapping, Markdown/GFM and HTML rendering, image/audio/PDF/DOCX previews, original-file downloads, and ompweb's 256 KB text plus 10 MB image/document preview limits.
@@ -108,7 +106,7 @@
 - Treat `ready`, `running`, and `awaiting_permission` session snapshots as proof that a workspace runner is reachable. Reloading a conversation during generation or approval now reconnects `/events` and `/history` instead of timing out with a misleading `409 The workspace runner did not become ready`.
 - Move workspace file-change streaming to the canonical workspace-scoped `/api/workspaces/:id/file-events` route. The file tree no longer depends on an active session ID, avoiding stale-session `404` responses while preserving automatic refreshes.
 - Add explicit image-input capability to fixed and custom model definitions. The model gateway now emits OMP-compatible `architecture.input_modalities`, the provider editor exposes **Image input**, and the composer rejects images before sending when the active account model is text-only.
-- Add **OpenAI Codex** as a second account-workspace harness using the pinned official Codex CLI and native App Server JSON-RPC v2 protocol. Codex workspaces persist thread IDs, resume without replay, stream assistant/reasoning/tool items, isolate concurrent approvals, interrupt turns, page native `thread/read` history, delete native threads, accept text/images, and share the private account model gateway. Runtime registration and immutable container harness labels prevent OMP/Codex process confusion; the browser remains capability-driven.
+- Add **OpenAI Codex** as a second account-workspace harness using the pinned official Codex CLI and native App Server JSON-RPC v2 protocol. Codex workspaces persist thread IDs, resume without replay, stream assistant/reasoning/tool items, isolate concurrent approvals, interrupt turns, page native `thread/read` history, delete native threads, accept text/images, and share the private account model gateway. Runtime registration and a fixed `WH_HARNESS` injected at sandbox creation prevent OMP/Codex process confusion; the browser remains capability-driven.
 - Merge native history with live tool state by stable entry identity, including approval outcomes where native history retains a pending tool tail after the live projection removes or updates it.
 - Fix Codex turns that stalled at the private model gateway: convert provider Web streams to Node streams for Fastify, cap provider connection setup and Codex retries, surface native warnings and final error messages, show the active Codex model in the composer, and coalesce optimistic plus native user messages by the native item ID.
 - Add live per-session model selection to Codex. The runner fills the composer select from the account gateway allowlist, applies idle changes through native `thread/settings/update`, preserves the same thread and history, and resumes without overriding the persisted choice with the workspace default.

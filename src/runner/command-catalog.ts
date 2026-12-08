@@ -38,6 +38,10 @@ export async function readCommandCategories(
       : environment,
     stdio: ["pipe", "pipe", "ignore"],
   });
+  child.on("error", () => undefined);
+  // OMP may exit before reading the request; an unhandled stdin EPIPE would
+  // otherwise terminate the whole runner process.
+  child.stdin.on("error", () => undefined);
   const deadline = setTimeout(() => child.kill("SIGKILL"), 10_000);
   deadline.unref();
   const lines = createInterface({ input: child.stdout });

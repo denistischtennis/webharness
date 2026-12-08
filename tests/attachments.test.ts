@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { promptRequestKey } from "../src/runner/attachment-key.ts";
 import { promptBlocks } from "../src/runner/session.ts";
 import { materializeAttachments } from "../src/shared/files.ts";
 import type { PromptInput } from "../src/shared/session.ts";
@@ -75,17 +76,51 @@ test("writes attachments once per content and suffixes name collisions", async (
   const root = await mkdtemp(join(tmpdir(), "wh-attachments-"));
   const one = Buffer.from("one").toString("base64");
   const two = Buffer.from("two").toString("base64");
-  const paths = await materializeAttachments(root, [
+  const attachments = await materializeAttachments(root, [
     { name: "a.txt", mime: "text/plain", data: one },
     { name: "a.txt", mime: "text/plain", data: one },
     { name: "a.txt", mime: "text/plain", data: two },
     { name: "we/ird?.md", mime: "", data: two },
   ]);
-  assert.deepEqual(paths, [
-    join(root, "a.txt"),
-    join(root, "a.txt"),
-    join(root, "a-1.txt"),
-    join(root, "ird_.md"),
-  ]);
+  assert.deepEqual(
+    attachments.map(({ path }) => path),
+    [
+      join(root, "a.txt"),
+      join(root, "a.txt"),
+      join(root, "a-1.txt"),
+      join(root, "ird_.md"),
+    ],
+  );
+  assert.deepEqual(
+    attachments.map(({ created }) => created),
+    [true, false, true, true],
+  );
   assert.equal(await readFile(join(root, "a-1.txt"), "utf8"), "two");
+});
+
+test("reports an attachment that cannot be written", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-files-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await assert.rejects(
+    materializeAttachments(root, [
+      { name: `${"a".repeat(300)}.txt`, mime: "text/plain", data: "eA==" },
+    ]),
+    /ENAMETOOLONG/,
+  );
+});
+
+test("prompt idempotency keys do not collide on field boundaries", () => {
+  const withFile = promptRequestKey({
+    text: "a",
+    files: [{ name: "b", mime: "c", data: "d" }],
+  });
+  const withoutFile = promptRequestKey({ text: "a\0b\0c\0d", files: [] });
+  assert.notEqual(withFile, withoutFile);
+  assert.equal(
+    withFile,
+    promptRequestKey({
+      text: "a",
+      files: [{ name: "b", mime: "c", data: "d" }],
+    }),
+  );
 });

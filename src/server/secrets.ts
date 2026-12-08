@@ -30,7 +30,7 @@ export function secretBox(secret: string): SecretBox {
     },
     open(value) {
       const envelope = Buffer.from(value, "base64url");
-      if (envelope.length < 29) throw new Error("Invalid provider credential.");
+      if (envelope.length < 28) throw new Error("Invalid provider credential.");
       const decipher = createDecipheriv(
         "aes-256-gcm",
         key,

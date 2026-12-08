@@ -125,6 +125,7 @@ const legacyUsername = (value: unknown): string | undefined => {
   return stem && usernameInput.safeParse(stem).success ? stem : undefined;
 };
 export const passwordInput = z.string().max(256);
+export const newPasswordInput = passwordInput.min(8);
 export const loginInput = z
   .object({ username: usernameInput, password: passwordInput })
   .strict();
@@ -134,7 +135,7 @@ export const inviteResult = z.object({
   expiresAt: z.string(),
 });
 export const redeemInput = z
-  .object({ code: z.string().regex(/^[\w-]{43}$/), password: passwordInput })
+  .object({ code: z.string().regex(/^[\w-]{43}$/), password: newPasswordInput })
   .strict();
 const publicAccountFields = {
   id: accountId,
@@ -324,7 +325,7 @@ export function workspaceProvisioningValue(
     phase,
     progress: step.progress,
     message: state === "failed" ? "Workspace creation failed" : step.message,
-    error,
+    error: error && error.length > 0 ? error.slice(0, 500) : null,
   });
 }
 export const workspacePortMapping = z
@@ -332,6 +333,15 @@ export const workspacePortMapping = z
   .regex(
     /^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})(\/(?:tcp|udp))?$/,
     "Use host:container or host:container/tcp.",
+  )
+  .refine(
+    (value) =>
+      value
+        .split(/[:/]/)
+        .every(
+          (part) => part === "tcp" || part === "udp" || Number(part) <= 65_535,
+        ),
+    "Ports must be 1-65535.",
   );
 export const publicWorkspace = z.preprocess(
   (value) => {
@@ -439,11 +449,9 @@ export type PublicAccount = z.infer<typeof publicAccount>;
 export type PublicWorkspace = z.infer<typeof publicWorkspace>;
 export type PublicWorkspaceSession = z.infer<typeof publicWorkspaceSession>;
 export type PublicVpn = z.infer<typeof publicVpn>;
-export type PublicVpnWorkspace = z.infer<typeof publicVpnWorkspace>;
 export type CreateVpnInput = z.infer<typeof createVpnInput>;
 export type AccountModelInput = z.infer<typeof accountModelInput>;
 export type ModelCatalog = z.infer<typeof modelCatalog>;
 export type ProviderCatalog = z.infer<typeof providerCatalog>;
-export type ProviderConnectInput = z.infer<typeof providerConnectInput>;
 export type CustomProviderInput = z.infer<typeof customProviderInput>;
 export type CustomModelInput = z.infer<typeof customModelInput>;

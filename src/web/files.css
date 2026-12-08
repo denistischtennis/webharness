@@ -156,6 +156,12 @@ button.file-tab > span {
     transform: rotate(360deg);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .file-tab-loading svg,
+  .file-viewer-loading svg {
+    animation: none;
+  }
+}
 .file-sync-status {
   display: inline-flex;
   align-items: center;

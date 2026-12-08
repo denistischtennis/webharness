@@ -5,6 +5,7 @@ import { spawn } from "node-pty";
 import type { TerminalEvent } from "../shared/terminal.ts";
 
 const maxTerminals = 4;
+const maxRememberedExits = 64;
 const maxScrollbackBytes = 256 * 1024;
 
 interface TerminalRecord {
@@ -19,6 +20,11 @@ interface TerminalRecord {
 export class TerminalManager {
   readonly #cwd: string;
   readonly #terminals = new Map<string, TerminalRecord>();
+  /** Exits whose scrollback was pruned; reconnecting clients still learn the truth. */
+  readonly #exited = new Map<
+    string,
+    Extract<TerminalEvent, { type: "exit" }>
+  >();
 
   constructor(cwd: string) {
     this.#cwd = cwd;
@@ -66,6 +72,7 @@ export class TerminalManager {
     terminal.onExit(({ exitCode, signal }) => {
       record.exit = { type: "exit", exitCode, signal: signal || null };
       record.events.emit("event", record.exit);
+      this.#pruneExited();
     });
     this.#terminals.set(id, record);
     return { id, status: "running" };
@@ -87,9 +94,10 @@ export class TerminalManager {
 
   close(id: string): boolean {
     const terminal = this.#terminals.get(id);
-    if (!terminal) return false;
+    if (!terminal) return this.#exited.delete(id);
     if (!terminal.exit) terminal.pty.kill();
     this.#terminals.delete(id);
+    this.#exited.delete(id);
     return true;
   }
 
@@ -98,7 +106,13 @@ export class TerminalManager {
     send: (event: TerminalEvent) => void,
   ): (() => void) | undefined {
     const terminal = this.#terminals.get(id);
-    if (!terminal) return;
+    if (!terminal) {
+      const exit = this.#exited.get(id);
+      if (!exit) return;
+      send({ type: "reset" });
+      send(exit);
+      return () => undefined;
+    }
     send({ type: "reset" });
     if (terminal.chunks.length)
       send({ type: "data", data: terminal.chunks.join("") });
@@ -110,5 +124,20 @@ export class TerminalManager {
 
   closeAll(): void {
     for (const id of this.#terminals.keys()) this.close(id);
+    this.#exited.clear();
+  }
+
+  #pruneExited(): void {
+    let exited = 0;
+    for (const record of this.#terminals.values()) if (record.exit) exited++;
+    for (const [id, record] of this.#terminals) {
+      if (exited <= maxTerminals) break;
+      if (!record.exit) continue;
+      this.#exited.set(id, record.exit);
+      while (this.#exited.size > maxRememberedExits)
+        this.#exited.delete(this.#exited.keys().next().value ?? "");
+      this.#terminals.delete(id);
+      exited--;
+    }
   }
 }

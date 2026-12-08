@@ -106,6 +106,26 @@ test("parseOmpSession maps native messages onto the shared transcript contract",
   assert.equal(parseOmpSession(partial, sessionId)?.length, 5);
 });
 
+test("restores image attachment metadata from native history", () => {
+  const content = [
+    JSON.stringify({ type: "session", version: 3, id: sessionId }),
+    JSON.stringify({
+      type: "message",
+      id: "u1",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "look" },
+          { type: "image", data: "blob:sha256:x", mimeType: "image/webp" },
+        ],
+      },
+    }),
+  ].join("\n");
+  const entry = parseOmpSession(content, sessionId)?.[0];
+  assert.ok(entry?.kind === "user");
+  assert.deepEqual(entry.files, [{ name: "image-2.webp", mime: "image/webp" }]);
+});
+
 test("readOmpSessionPage serves pages and query matches from the agent dir", async (t) => {
   const { agentDir, bucket } = await workspaceAgentDir(t);
   await writeFile(
@@ -157,6 +177,13 @@ test("readOmpSessionPage serves pages and query matches from the agent dir", asy
   });
   assert.ok(byToolOutput);
   assert.equal(byToolOutput.entries[0]?.kind, "tool");
+  const byToolInput = await readOmpSessionPage(agentDir, sessionId, {
+    cursor: 0,
+    limit: 10,
+    query: "notes.txt",
+  });
+  assert.ok(byToolInput);
+  assert.equal(byToolInput.entries[0]?.kind, "tool");
 });
 
 test("deleteOmpSession refuses files outside the sessions root", async (t) => {
@@ -177,4 +204,9 @@ test("deleteOmpSession refuses files outside the sessions root", async (t) => {
     await readOmpSessionPage(agentDir, sessionId, { cursor: 0, limit: 1 }),
     null,
   );
+});
+
+test("deleteOmpSession treats a missing transcript as already deleted", async (t) => {
+  const { agentDir } = await workspaceAgentDir(t);
+  assert.equal(await deleteOmpSession(agentDir, randomUUID()), true);
 });

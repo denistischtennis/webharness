@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   readdir,
@@ -34,6 +35,7 @@ type StoredPackage = z.infer<typeof storedPackage>;
 export class GlobalMcps {
   readonly #root: string;
   readonly #source: string;
+  readonly #ensures = new Map<string, Promise<void>>();
 
   constructor(
     root = join(stateDir, "global-mcps"),
@@ -45,6 +47,19 @@ export class GlobalMcps {
   }
 
   async ensure(accountId: string): Promise<void> {
+    const existing = this.#ensures.get(accountId);
+    if (existing) return existing;
+    const running = this.#ensure(accountId);
+    this.#ensures.set(accountId, running);
+    try {
+      await running;
+    } finally {
+      if (this.#ensures.get(accountId) === running)
+        this.#ensures.delete(accountId);
+    }
+  }
+
+  async #ensure(accountId: string): Promise<void> {
     const root = join(this.#root, accountId);
     await mkdir(root, { recursive: true, mode: 0o700 });
     const marker = join(root, ".preloaded-v1");
@@ -69,9 +84,14 @@ export class GlobalMcps {
     await this.ensure(accountId);
     const packages = await this.#packages(accountId);
     const selectedFile = join(this.#root, accountId, "enabled.json");
-    const stored = await readFile(selectedFile, "utf8").catch(() => "");
+    const stored = await readFile(selectedFile, "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      },
+    );
     const enabled = stored
-      ? new Set(JSON.parse(stored) as string[])
+      ? new Set(z.array(z.string()).parse(JSON.parse(stored)))
       : new Set(packages.map(({ metadata }) => metadata.id));
     if (!stored) await this.write(accountId, [...enabled]);
     return {
@@ -126,10 +146,11 @@ export class GlobalMcps {
     const root = join(this.#root, accountId);
     await mkdir(root, { recursive: true, mode: 0o700 });
     const file = join(root, "enabled.json");
-    await writeFile(`${file}.pending`, `${JSON.stringify(enabled)}\n`, {
+    const pending = `${file}.${randomUUID()}.pending`;
+    await writeFile(pending, `${JSON.stringify(enabled)}\n`, {
       mode: 0o600,
     });
-    await rename(`${file}.pending`, file);
+    await rename(pending, file);
   }
 
   async enabledPackages(
@@ -193,19 +214,30 @@ export class GlobalMcps {
     const root = join(this.#root, accountId);
     await mkdir(root, { recursive: true, mode: 0o700 });
     const target = join(root, `${metadata.id}.zip`);
-    if (!replace && (await readFile(target).catch(() => null))) return;
-    await writeFile(`${target}.pending`, Buffer.from(archive, "base64"), {
+    if (!replace && (await readFile(target).catch(() => null))) {
+      const metadataFile = join(root, `${metadata.id}.json`);
+      if (!(await readFile(metadataFile, "utf8").catch(() => "")))
+        await writeFile(
+          metadataFile,
+          `${JSON.stringify({ metadata, preloaded })}\n`,
+          { mode: 0o600 },
+        );
+      return;
+    }
+    const pending = `${target}.${randomUUID()}.pending`;
+    const metadataFile = join(root, `${metadata.id}.json`);
+    const metadataPending = `${metadataFile}.${randomUUID()}.pending`;
+    await writeFile(pending, Buffer.from(archive, "base64"), {
       mode: 0o600,
     });
     await writeFile(
-      join(root, `${metadata.id}.json.pending`),
+      metadataPending,
       `${JSON.stringify({ metadata, preloaded })}\n`,
-      { mode: 0o600 },
+      {
+        mode: 0o600,
+      },
     );
-    await rename(`${target}.pending`, target);
-    await rename(
-      join(root, `${metadata.id}.json.pending`),
-      join(root, `${metadata.id}.json`),
-    );
+    await rename(pending, target);
+    await rename(metadataPending, metadataFile);
   }
 }

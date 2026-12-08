@@ -52,12 +52,22 @@ self.addEventListener("fetch", (event) => {
   )
     return;
   event.respondWith(
-    fetch(request).catch(async () => {
-      const cache = await caches.open(cacheName);
-      return (
-        (await cache.match(request)) ??
-        (request.mode === "navigate" ? cache.match("/") : undefined)
-      );
-    }),
+    fetch(request)
+      .then((response) => {
+        if (response.ok)
+          event.waitUntil(
+            caches
+              .open(cacheName)
+              .then((cache) => cache.put(request, response.clone())),
+          );
+        return response;
+      })
+      .catch(async () => {
+        const cache = await caches.open(cacheName);
+        return (
+          (await cache.match(request)) ??
+          (request.mode === "navigate" ? cache.match("/") : undefined)
+        );
+      }),
   );
 });

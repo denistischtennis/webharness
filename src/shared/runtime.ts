@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { harnessId } from "./harness.ts";
 import { workspaceId, workspacePortMapping } from "./portal.ts";
-import { workspaceImageActivationInput } from "./workspace-image.ts";
 
 export const runtimeDiagnostic = z.object({
   status: z.enum(["stopped", "running"]),
@@ -19,7 +18,6 @@ export const workspaceRegistrationInput = z
     harness: harnessId,
     autoStop: z.boolean(),
     accountId: z.uuid(),
-    imageId: workspaceImageActivationInput.shape.imageId,
     ports: z.array(workspacePortMapping).default([]),
     vpnEnabled: z.boolean().default(false),
     vpnConfig: z.string().default(""),

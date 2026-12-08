@@ -196,7 +196,6 @@ export const runnerActivity = z.object({
     }),
   ),
 });
-export type RunnerActivity = z.infer<typeof runnerActivity>;
 
 export const usageTurn = z.object({
   id: z.string().max(256),
@@ -207,7 +206,6 @@ export const usageTurn = z.object({
   contextWindow: z.number().int().positive().nullable(),
   cost: z.number().nonnegative().nullable(),
 });
-export type UsageTurn = z.infer<typeof usageTurn>;
 
 export const managedExtension = z.object({
   id: z.string().min(1).max(200),
@@ -415,7 +413,6 @@ export type PromptFileInput = z.infer<typeof promptFileInput>;
 export type SessionConfigInput = z.infer<typeof sessionConfigInput>;
 export type PromptFileMeta = z.infer<typeof promptFileMeta>;
 export type PermissionInput = z.infer<typeof permissionInput>;
-export type WorkspaceFileSearchInput = z.infer<typeof workspaceFileSearchInput>;
 
 export const workspacePathInput = z
   .string()
@@ -429,24 +426,20 @@ export const workspaceFileInput = z
 export const workspaceDownloadInput = workspaceFileInput.extend({
   disposition: z.enum(["inline", "attachment"]),
 });
-export type WorkspaceDownloadInput = z.infer<typeof workspaceDownloadInput>;
-export type WorkspaceFileInput = z.infer<typeof workspaceFileInput>;
 export const workspaceMkdirInput = z
   .object({ path: workspacePathInput.refine((value) => value.length > 0) })
   .strict();
 export const workspaceMkdirResponse = z
   .object({ path: workspacePathInput })
   .strict();
-export type WorkspaceMkdirInput = z.infer<typeof workspaceMkdirInput>;
-export type WorkspaceMkdirResponse = z.infer<typeof workspaceMkdirResponse>;
 /**
- * Explorer uploads have no size cap: files larger than this chunk size are
- * sent as sequential offset/eof requests so no single JSON body exceeds the
- * engine string limit (~3.2 GiB base64). Upload routes set their Fastify
- * bodyLimit to MAX_SAFE_INTEGER (integer > 0 required).
+ * Explorer uploads have no total size cap: files larger than this chunk size
+ * are sent as sequential offset/eof requests. Each chunk is still bounded so
+ * a single JSON body cannot make the server buffer unlimited memory.
  */
 export const workspaceUploadChunkBytes = 8 * 1024 * 1024;
-export const workspaceUploadBodyLimit = Number.MAX_SAFE_INTEGER;
+export const workspaceUploadBodyLimit =
+  Math.ceil(workspaceUploadChunkBytes / 3) * 4 + 256 * 1024;
 export const workspaceUploadInput = z
   .object({
     path: workspacePathInput.refine((value) => value.length > 0),
@@ -458,11 +451,9 @@ export const workspaceUploadInput = z
   .refine((value) => value.eof === undefined || value.offset !== undefined, {
     message: "eof requires an offset",
   });
-export type WorkspaceUploadInput = z.infer<typeof workspaceUploadInput>;
 export const workspaceUploadResponse = z
   .object({ path: workspacePathInput })
   .strict();
-export type WorkspaceUploadResponse = z.infer<typeof workspaceUploadResponse>;
 
 export const fileTreeResponse = z.object({
   path: workspacePathInput,
@@ -481,14 +472,12 @@ export const fileContentResponse = z.object({
   language: z.string(),
   mime: z.string(),
   previewKind: z.enum(["text", "image", "audio", "pdf", "docx", "binary"]),
+  revision: z.string(),
   size: z.number().int().min(0),
   truncated: z.boolean(),
 });
 export const workspaceFileSearchResponse = z
   .object({ paths: z.array(workspacePathInput).max(100) })
   .strict();
-export type WorkspaceFileSearchResponse = z.infer<
-  typeof workspaceFileSearchResponse
->;
 export type FileTreeResponse = z.infer<typeof fileTreeResponse>;
 export type FileContentResponse = z.infer<typeof fileContentResponse>;
