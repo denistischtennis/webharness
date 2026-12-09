@@ -1889,6 +1889,7 @@ export function Conversation({
             ({ value }) =>
               value === currentEffort.currentValue || allowedEfforts.has(value),
           );
+  const canAttach = harness.capabilities.includes("attachments");
   const acceptsImages =
     selectedModel?.imageInput ??
     (imageModels && currentModel?.type === "select"
@@ -1901,6 +1902,10 @@ export function Conversation({
 
   async function addFiles(selected: File[]) {
     if (!selected.length) return;
+    if (!canAttach) {
+      setError("This harness does not support file attachments.");
+      return;
+    }
     if (
       acceptsImages === false &&
       selected.some((file) => file.type.startsWith("image/"))
@@ -1957,10 +1962,16 @@ export function Conversation({
     void addFiles(selected);
   }
 
-  function dropFiles(event: DragEvent<HTMLFormElement>) {
+  function fileDrag(event: DragEvent<HTMLElement>): boolean {
+    return Array.from(event.dataTransfer.types).includes("Files");
+  }
+
+  function dropFiles(event: DragEvent<HTMLElement>) {
+    if (!fileDrag(event)) return;
     event.preventDefault();
     setDragActive(false);
-    void addFiles(Array.from(event.dataTransfer.files));
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length) void addFiles(files);
   }
 
   async function action(path: string, body: object) {
@@ -2281,7 +2292,26 @@ export function Conversation({
   }
 
   return (
-    <main className="main" id="conversation">
+    <main
+      className="main"
+      id="conversation"
+      onDragEnter={(event) => {
+        if (!fileDrag(event)) return;
+        event.preventDefault();
+        setDragActive(canAttach);
+      }}
+      onDragOver={(event) => {
+        if (!fileDrag(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = canAttach ? "copy" : "none";
+        if (canAttach) setDragActive(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          setDragActive(false);
+      }}
+      onDrop={dropFiles}
+    >
       <header className="topbar">
         {menuButton}
         <div className="breadcrumb">
@@ -2607,22 +2637,8 @@ export function Conversation({
                 {extensionsPanel}
               </div>
               <form
-                className={`composer${fullscreen ? " fullscreen" : ""}${dragActive ? " drag-active" : ""}`}
+                className={`composer${fullscreen ? " fullscreen" : ""}`}
                 onSubmit={submit}
-                onDragEnter={(event) => {
-                  event.preventDefault();
-                  setDragActive(true);
-                }}
-                onDragOver={(event) => event.preventDefault()}
-                onDragLeave={(event) => {
-                  if (
-                    !event.currentTarget.contains(
-                      event.relatedTarget as Node | null,
-                    )
-                  )
-                    setDragActive(false);
-                }}
-                onDrop={dropFiles}
               >
                 {!!attachments.length && (
                   <ul className="attachment-list" aria-label="Files to send">
@@ -2863,7 +2879,7 @@ export function Conversation({
                 </div>
                 <div className="composer-footer">
                   <div className="composer-tools">
-                    {harness.capabilities.includes("attachments") && (
+                    {canAttach && (
                       <label
                         className="icon attach"
                         title="Attach files"
@@ -3046,6 +3062,15 @@ export function Conversation({
                 </div>
               </form>
             </div>
+          </div>
+        </div>
+      )}
+      {dragActive && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div>
+            <Paperclip size={22} />
+            <strong>Drop files to attach</strong>
+            <span>Up to {maxFiles} files, 2 MB each.</span>
           </div>
         </div>
       )}

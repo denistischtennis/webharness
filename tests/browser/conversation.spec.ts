@@ -574,3 +574,91 @@ test("sends with Enter and inserts a newline with Shift+Enter", async ({
     await runtime.close();
   }
 });
+
+test("attaches files dropped anywhere in the conversation", async ({
+  page,
+}) => {
+  const runtime = await createRuntime();
+  try {
+    await page.goto(runtime.url);
+    const conversation = page.locator("#conversation");
+    const overlay = page.getByText("Drop files to attach");
+    await conversation.evaluate((node) => {
+      const transfer = new DataTransfer();
+      transfer.setData("text/plain", "not a file");
+      node.dispatchEvent(
+        new DragEvent("dragenter", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: transfer,
+        }),
+      );
+    });
+    await expect(overlay).toBeHidden();
+    await conversation.evaluate((node) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        new File(["dropped attachment"], "dropped.txt", {
+          type: "text/plain",
+        }),
+      );
+      for (const type of ["dragenter", "dragover"]) {
+        node.dispatchEvent(
+          new DragEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+      }
+    });
+    await expect(overlay).toBeVisible();
+    await page.locator("#conversation .conversation-ready").evaluate((node) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        new File(["dropped attachment"], "dropped.txt", {
+          type: "text/plain",
+        }),
+      );
+      node.dispatchEvent(
+        new DragEvent("drop", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: transfer,
+        }),
+      );
+    });
+    await expect(
+      page.getByRole("list", { name: "Files to send" }),
+    ).toContainText("dropped.txt");
+    await expect(overlay).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 780 });
+    await conversation.evaluate((node) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        new File(["mobile"], "mobile.txt", { type: "text/plain" }),
+      );
+      for (const type of ["dragenter", "dragover"]) {
+        node.dispatchEvent(
+          new DragEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+      }
+    });
+    await expect(overlay).toBeVisible();
+    await conversation.evaluate((node) => {
+      node.dispatchEvent(
+        new DragEvent("dragleave", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await expect(overlay).toBeHidden();
+  } finally {
+    await runtime.close();
+  }
+});
