@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 import {
   deleteGrokSession,
   grokEnvironment,
+  grokSettings,
   prepareGrokHome,
+  writeGrokSetting,
 } from "../src/runner/grok-config.ts";
 import { Session } from "../src/runner/session.ts";
 
@@ -274,4 +276,56 @@ test("Grok environment removes every proxy variable", () => {
     GROK_TURN_SUMMARY: "false",
     GROK_TELEMETRY_ENABLED: "0",
   });
+});
+
+test("persists and renders the Grok approval mode", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "wh-grok-approval-"));
+  const catalog = await gateway(200, {
+    data: [{ id: "local/primary", efforts: [] }],
+  });
+  t.after(async () => {
+    await catalog.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const prepared = await prepareGrokHome(dir, catalog.url, "gateway-key", {});
+  assert.equal(await prepared.readApprovalMode(), "ask");
+  assert.match(
+    await readFile(join(prepared.home, "config.toml"), "utf8"),
+    /^\[ui\]$/m,
+  );
+  assert.match(
+    await readFile(join(prepared.home, "config.toml"), "utf8"),
+    /^permission_mode = "ask"$/m,
+  );
+  assert.equal(
+    await writeGrokSetting(prepared, {
+      id: "approval-mode",
+      value: "always-approve",
+    }),
+    true,
+  );
+  assert.equal(await prepared.readApprovalMode(), "always-approve");
+  assert.equal(
+    (await stat(join(prepared.home, "approval-mode"))).mode & 0o777,
+    0o600,
+  );
+  assert.match(
+    await readFile(join(prepared.home, "config.toml"), "utf8"),
+    /^permission_mode = "always-approve"$/m,
+  );
+  assert.equal(
+    await writeGrokSetting(prepared, { id: "approval-mode", value: "bogus" }),
+    false,
+  );
+  assert.equal(
+    await writeGrokSetting(prepared, { id: "unknown", value: "ask" }),
+    false,
+  );
+  const restarted = await prepareGrokHome(dir, catalog.url, "gateway-key", {});
+  assert.equal(await restarted.readApprovalMode(), "always-approve");
+  const group = grokSettings(
+    await restarted.readDefaultEffort(),
+    await restarted.readApprovalMode(),
+  ).groups.find(({ id }) => id === "Tool Safety & Approvals");
+  assert.equal(group?.settings[0]?.value, "always-approve");
 });

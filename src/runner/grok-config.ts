@@ -120,8 +120,12 @@ function configText(
   baseUrl: string,
   model: string,
   preferred: string | null,
+  permissionMode: string,
 ): string {
   return [
+    "[ui]",
+    `permission_mode = ${toml(permissionMode)}`,
+    "",
     "[models]",
     `default = ${toml(model)}`,
     `allowed_models = [${catalog.map(({ id }) => toml(id)).join(", ")}]`,
@@ -158,10 +162,18 @@ export interface GrokHome {
   models: string[];
   readDefaultEffort(): Promise<string>;
   setDefaultEffort(value: string): Promise<void>;
+  readApprovalMode(): Promise<string>;
+  setApprovalMode(value: string): Promise<void>;
 }
 
-/** The account-global default effort, persisted next to the Grok home. */
-export function grokSettings(defaultEffort: string): HarnessSettingsResponse {
+/** The account-global Grok controls, persisted next to the Grok home. */
+const approvalModeFile = "approval-mode";
+const grokApprovalModes = ["ask", "always-approve"];
+
+export function grokSettings(
+  defaultEffort: string,
+  approvalMode: string,
+): HarnessSettingsResponse {
   return {
     groups: [
       {
@@ -183,6 +195,24 @@ export function grokSettings(defaultEffort: string): HarnessSettingsResponse {
           },
         ],
       },
+      {
+        id: "Tool Safety & Approvals",
+        label: "Tool Safety & Approvals",
+        settings: [
+          {
+            id: "approval-mode",
+            label: "Approval Mode",
+            description: "Choose when Grok asks before tool calls.",
+            scope: "global",
+            type: "select",
+            value: approvalMode,
+            options: [
+              { value: "ask", label: "Always ask" },
+              { value: "always-approve", label: "Auto approve (YOLO)" },
+            ],
+          },
+        ],
+      },
     ],
   };
 }
@@ -191,10 +221,18 @@ export async function writeGrokSetting(
   home: GrokHome,
   input: HarnessSettingInput,
 ): Promise<boolean> {
-  if (input.id !== "reasoning" || typeof input.value !== "string") return false;
-  if (!reasoningEffortValues.includes(input.value)) return false;
-  await home.setDefaultEffort(input.value);
-  return true;
+  if (typeof input.value !== "string") return false;
+  if (input.id === "reasoning") {
+    if (!reasoningEffortValues.includes(input.value)) return false;
+    await home.setDefaultEffort(input.value);
+    return true;
+  }
+  if (input.id === "approval-mode") {
+    if (!grokApprovalModes.includes(input.value)) return false;
+    await home.setApprovalMode(input.value);
+    return true;
+  }
+  return false;
 }
 
 /** Build the private Grok home for the workspace model gateway. */
@@ -239,14 +277,20 @@ export async function prepareGrokHome(
   if (!model) throw new Error("Grok requires an account model.");
   const marker = join(home, defaultEffortFile);
   const stored = (await readFile(marker, "utf8").catch(() => "")).trim();
-  const writeConfig = async (preferred: string | null): Promise<void> => {
-    const config = configText(catalog, baseUrl, model, preferred);
+  const approvalMarker = join(home, approvalModeFile);
+  const readApproval = async (): Promise<string> =>
+    (await readFile(approvalMarker, "utf8").catch(() => "")).trim() || "ask";
+  const writeConfig = async (
+    preferred: string | null,
+    approval: string,
+  ): Promise<void> => {
+    const config = configText(catalog, baseUrl, model, preferred, approval);
     const target = join(home, "config.toml");
     const pending = `${target}.${randomUUID()}.pending`;
     await writeFile(pending, config, { mode: 0o600 });
     await rename(pending, target);
   };
-  await writeConfig(stored || null);
+  await writeConfig(stored || null, await readApproval());
   return {
     home,
     environment: grokEnvironment(home, environment),
@@ -261,7 +305,21 @@ export async function prepareGrokHome(
       const pending = `${marker}.${randomUUID()}.pending`;
       await writeFile(pending, `${value}\n`, { mode: 0o600 });
       await rename(pending, marker);
-      await writeConfig(value);
+      await writeConfig(value, await readApproval());
+    },
+    async readApprovalMode() {
+      return await readApproval();
+    },
+    async setApprovalMode(value: string) {
+      if (!grokApprovalModes.includes(value))
+        throw new Error("Unsupported Grok approval mode.");
+      const pending = `${approvalMarker}.${randomUUID()}.pending`;
+      await writeFile(pending, `${value}\n`, { mode: 0o600 });
+      await rename(pending, approvalMarker);
+      await writeConfig(
+        (await readFile(marker, "utf8").catch(() => "")).trim() || null,
+        value,
+      );
     },
   };
 }

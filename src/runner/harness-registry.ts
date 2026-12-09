@@ -274,7 +274,10 @@ const prepareGrok: PrepareHarness = async (context) => {
   const settings = preparedGrok
     ? {
         readSettings: async (): Promise<HarnessSettingsResponse> =>
-          grokSettings(await preparedGrok.readDefaultEffort()),
+          grokSettings(
+            await preparedGrok.readDefaultEffort(),
+            await preparedGrok.readApprovalMode(),
+          ),
         writeSetting: (input: HarnessSettingInput) =>
           writeGrokSetting(preparedGrok, input),
       }
