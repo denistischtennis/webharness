@@ -111,7 +111,7 @@ export class GlobalTools {
     const root = join(this.#root, accountId);
     await mkdir(root, { recursive: true, mode: 0o755 });
     await chmod(root, 0o755);
-    const marker = join(root, ".preloaded-v3");
+    const marker = join(root, ".preloaded-v4");
     if (await readFile(marker, "utf8").catch(() => "")) {
       await Promise.all(
         (await readdir(root, { withFileTypes: true }))

@@ -71,7 +71,11 @@ sbx exec -u root "$sandbox" -- sh -c '
   chown -R 1000:1000 /home/node
   chmod 700 /home/node/.workspace-harness
   apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openvpn
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+    openvpn python3-dev fonts-liberation \
+    libx11-6 libxext6 libxtst6 libxkbcommon0 libegl1 libglx0 libglvnd0 libopengl0 libgl1 \
+    libfontconfig1 libfreetype6 libxrender1 libxi6 libsm6 libice6 \
+    libxfixes3 libxrandr2 libxcursor1 libxcomposite1 libxdamage1
   rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 '
 sbx exec -u root "$sandbox" -- rm -f /tmp/webharness-bundle.tar
