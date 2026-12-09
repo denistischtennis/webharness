@@ -98,15 +98,12 @@ test("writes Grok gateway models with catalog metadata", async (t) => {
   assert.match(config, /^env_key = "WH_MODEL_GATEWAY_KEY"$/m);
   assert.match(config, /^api_backend = "chat_completions"$/m);
   assert.match(config, /^reasoning_efforts = \[$/m);
-  assert.match(config, /^ {2}\{ value = "low", label = "Low Effort" \},$/m);
+  assert.match(config, /^ {2}\{ value = "low", label = "low" \},$/m);
   assert.match(
     config,
-    /^ {2}\{ value = "medium", label = "Medium Effort", default = true \},$/m,
+    /^ {2}\{ value = "medium", label = "medium", default = true \},$/m,
   );
-  assert.match(
-    config,
-    /^ {2}\{ value = "xhigh", label = "Extra High Effort" \}$/m,
-  );
+  assert.match(config, /^ {2}\{ value = "xhigh", label = "xhigh" \}$/m);
   assert.equal((await stat(configPath)).mode & 0o777, 0o600);
   assert.deepEqual(catalog.requests, [
     "GET /model-gateway/v1/models Bearer gateway-key",
@@ -131,15 +128,15 @@ test("keeps the account default reasoning effort across Grok restarts", async (t
   const configPath = join(prepared.home, "config.toml");
   assert.match(
     await readFile(configPath, "utf8"),
-    /^ {2}\{ value = "high", label = "High Effort", default = true \},$/m,
+    /^ {2}\{ value = "high", label = "high", default = true \},$/m,
   );
   await prepared.setDefaultEffort("xhigh");
   assert.equal(await prepared.readDefaultEffort(), "xhigh");
   const config = await readFile(configPath, "utf8");
-  assert.match(config, /^ {2}\{ value = "high", label = "High Effort" \},$/m);
+  assert.match(config, /^ {2}\{ value = "high", label = "high" \},$/m);
   assert.match(
     config,
-    /^ {2}\{ value = "xhigh", label = "Extra High Effort", default = true \}$/m,
+    /^ {2}\{ value = "xhigh", label = "xhigh", default = true \}$/m,
   );
   assert.equal(
     (await stat(join(prepared.home, "default-effort"))).mode & 0o777,
@@ -149,7 +146,7 @@ test("keeps the account default reasoning effort across Grok restarts", async (t
   assert.equal(await restarted.readDefaultEffort(), "xhigh");
   assert.match(
     await readFile(join(restarted.home, "config.toml"), "utf8"),
-    /value = "xhigh", label = "Extra High Effort", default = true/m,
+    /value = "xhigh", label = "xhigh", default = true/m,
   );
 });
 
@@ -175,25 +172,17 @@ test("clamps the account default to the closest declared effort", async (t) => {
   );
   assert.doesNotMatch(
     config,
-    /value = "medium", label = "Medium Effort", default = true/,
+    /value = "medium", label = "medium", default = true/,
   );
   assert.equal(
-    config.match(
-      /value = "xhigh", label = "Extra High Effort", default = true/g,
-    )?.length,
+    config.match(/value = "xhigh", label = "xhigh", default = true/g)?.length,
     2,
     "max clamps down to xhigh on models that top out at xhigh",
   );
   await prepared.setDefaultEffort("low");
   const clampedUp = await readFile(join(prepared.home, "config.toml"), "utf8");
-  assert.match(
-    clampedUp,
-    /value = "low", label = "Low Effort", default = true/,
-  );
-  assert.match(
-    clampedUp,
-    /value = "high", label = "High Effort", default = true/,
-  );
+  assert.match(clampedUp, /value = "low", label = "low", default = true/);
+  assert.match(clampedUp, /value = "high", label = "high", default = true/);
   assert.equal(await prepared.readDefaultEffort(), "low");
 });
 

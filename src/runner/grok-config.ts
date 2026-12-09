@@ -69,16 +69,6 @@ function efforts(value: unknown): string[] {
   ];
 }
 
-function effortLabel(value: string): string {
-  const label =
-    value === "xhigh"
-      ? "Extra High"
-      : value
-          .replace(/[-_]/g, " ")
-          .replace(/\b\w/g, (letter) => letter.toUpperCase());
-  return `${label} Effort`;
-}
-
 const defaultEffortFile = "default-effort";
 
 const effortRank = new Map(
@@ -151,7 +141,7 @@ function configText(
             "reasoning_efforts = [",
             ...entry.efforts.map((effort, index) => {
               const chosen = preferredEffort(entry.efforts, preferred);
-              return `  { value = ${toml(effort)}, label = ${toml(effortLabel(effort))}${effort === chosen ? ", default = true" : ""} }${index === entry.efforts.length - 1 ? "" : ","}`;
+              return `  { value = ${toml(effort)}, label = ${toml(effort)}${effort === chosen ? ", default = true" : ""} }${index === entry.efforts.length - 1 ? "" : ","}`;
             }),
             "]",
           ]
