@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ship `package.json` and `skills/pubmed-guide/SKILL.md` inside the PubMed Global MCP package (`defaults/v2/mcps/pubmed/`). `@cyanheads/mcp-ts-core` anchors relative paths at the nearest `package.json` above the entry script and falls back to `process.cwd()`; without an anchor the server's hardcoded `skills: 'skills'` resolved into the workspace root and the server exited with code 1 unless that folder existed. The synced package now carries its own anchor and skill, so launches no longer depend on workspace contents.
 - Report synchronized global MCP packages in the workspace **Extensions → Test** and diagnostics: `testDefaultBundle` now probes the runner's effective MCP configuration (`effective-mcp.json`: pinned bundled servers plus account-synced packages) instead of only the pinned bundle file, so PubMed and other Global MCPs are verified where sessions actually receive them. Reverted the inert package-metadata entry in `defaults/v2/mcp.json`; bundled server definitions must carry a `command` or `url`, and account MCP executables stay runner-derived.
 - Add Grok Build as a first-class ACP harness with `grok agent stdio`, gateway-derived model configuration, model selection, session rehydration, native deletion fallback, and a pinned `1.0.106` binary in the workspace image and sandbox template.
 - Expose reasoning-effort selection for Codex, Claude Code, and Grok Build from the account model catalog. Grok workspaces no longer poll an unavailable history endpoint and spam `404` responses.
