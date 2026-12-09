@@ -593,46 +593,28 @@ export async function testDefaultBundle(
   bundle: DefaultBundle,
   timeoutMs = 5_000,
 ): Promise<ManagedExtensionsTest> {
-  const enabled = new Set(
-    bundle.extensions.items
-      .filter(({ enabled }) => enabled)
-      .map(({ id }) => id),
-  );
+  // Probe the runner's effective MCP configuration (pinned bundled servers plus
+  // synchronized global MCP packages) — the exact list sessions receive.
   const entries = mcpEntries
-    .parse(
-      JSON.parse(
-        await readFile(
-          join(
-            bundle.home,
-            ".workspace-harness",
-            "defaults",
-            bundle.version,
-            "mcp.json",
-          ),
-          "utf8",
-        ),
-      ),
-    )
+    .parse(JSON.parse(await readFile(bundle.mcpFile, "utf8")))
     .filter(isMcpServer);
   const results = await Promise.all(
-    entries
-      .filter(({ name }) => enabled.has(`mcp:${name}`))
-      .map(async (entry) => {
-        const id = `mcp:${entry.name}`;
-        try {
-          await testMcpEntry(entry, timeoutMs);
-          return { id, status: "connected" as const, error: null };
-        } catch (error) {
-          return {
-            id,
-            status: "failed" as const,
-            error:
-              error instanceof Error
-                ? error.message.slice(0, 500)
-                : "Connection failed.",
-          };
-        }
-      }),
+    entries.map(async (entry) => {
+      const id = `mcp:${entry.name}`;
+      try {
+        await testMcpEntry(entry, timeoutMs);
+        return { id, status: "connected" as const, error: null };
+      } catch (error) {
+        return {
+          id,
+          status: "failed" as const,
+          error:
+            error instanceof Error
+              ? error.message.slice(0, 500)
+              : "Connection failed.",
+        };
+      }
+    }),
   );
   return {
     ok: results.every(({ status }) => status === "connected"),
