@@ -106,6 +106,34 @@ const skillDownloadParams = z.object({
 });
 const mcpDownloadParams = z.object({ id: globalMcpRemoveInput.shape.id });
 const toolDownloadParams = z.object({ id: globalToolRemoveInput.shape.id });
+const settingsCacheVersion = 2;
+
+/**
+ * Stored harness settings are a cache of the runner's controls. Bump the
+ * version whenever a harness starts exposing settings that an older runner
+ * reported as an empty group, so the stale entry is read from the runner again.
+ */
+function parseCachedHarnessSettings(
+  raw: string,
+): HarnessSettingsResponse | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    if (!("version" in parsed) || parsed.version !== settingsCacheVersion)
+      return null;
+    if (!("groups" in parsed)) return null;
+    return harnessSettingsResponse.parse({ groups: parsed.groups });
+  } catch {
+    return null;
+  }
+}
+
+function serializeHarnessSettings(settings: HarnessSettingsResponse): string {
+  return JSON.stringify({
+    version: settingsCacheVersion,
+    groups: settings.groups,
+  });
+}
 const cookieName = "wh_session";
 const responseError = (reply: FastifyReply, status: number, error: string) =>
   reply.code(status).send({ error });
@@ -529,7 +557,8 @@ export async function registerPortal(
     harness: HarnessId,
   ): Promise<HarnessSettingsResponse | null> {
     const stored = accounts.harnessSettings(actor, harness);
-    if (stored) return harnessSettingsResponse.parse(JSON.parse(stored));
+    const cached = stored ? parseCachedHarnessSettings(stored) : null;
+    if (cached) return cached;
     const workspace = accounts.ownedWorkspaceIds(actor, harness)[0];
     if (!workspace) return harnessSettingsResponse.parse({ groups: [] });
     const result = await runtimeCall(
@@ -539,7 +568,11 @@ export async function registerPortal(
     );
     if (result.status !== 200) return null;
     const settings = harnessSettingsResponse.parse(result.payload);
-    accounts.saveHarnessSettings(actor, harness, JSON.stringify(settings));
+    accounts.saveHarnessSettings(
+      actor,
+      harness,
+      serializeHarnessSettings(settings),
+    );
     return settings;
   }
 
@@ -573,8 +606,8 @@ export async function registerPortal(
     workspaceId: string,
   ): Promise<boolean> {
     const stored = accounts.harnessSettings(actor, harness);
-    if (!stored) return true;
-    const settings = harnessSettingsResponse.parse(JSON.parse(stored));
+    const settings = stored ? parseCachedHarnessSettings(stored) : null;
+    if (!settings) return true;
     for (const setting of settings.groups.flatMap(({ settings }) => settings))
       if (
         !(await writeWorkspaceSetting(workspaceId, {
@@ -752,7 +785,11 @@ export async function registerPortal(
       }
     }
     for (const [harness, updated] of updates)
-      accounts.saveHarnessSettings(actor, harness, JSON.stringify(updated));
+      accounts.saveHarnessSettings(
+        actor,
+        harness,
+        serializeHarnessSettings(updated),
+      );
     accounts.audit(
       actor.username,
       "account.settings.configure",

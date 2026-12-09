@@ -306,7 +306,40 @@ test("prepares Grok through the gateway model catalog", async (t) => {
   });
   assert.equal(prepared.id, "grok");
   assert.equal(prepared.version, "1.0.106");
-  assert.deepEqual(await prepared.readSettings(), { groups: [] });
+  const settings = await prepared.readSettings();
+  assert.equal(settings.groups[0]?.id, "AI Model Defaults");
+  assert.deepEqual(settings.groups[0]?.settings, [
+    {
+      id: "reasoning",
+      label: "Reasoning",
+      description: "Default effort level for thinking-capable models.",
+      scope: "global",
+      type: "select",
+      value: "auto",
+      options: [
+        { value: "auto", label: "auto" },
+        { value: "off", label: "Off" },
+        { value: "minimal", label: "minimal" },
+        { value: "low", label: "low" },
+        { value: "medium", label: "medium" },
+        { value: "high", label: "high" },
+        { value: "xhigh", label: "xhigh" },
+        { value: "max", label: "max" },
+      ],
+    },
+  ]);
+  assert.equal(
+    await prepared.writeSetting?.({ id: "reasoning", value: "xhigh" }),
+    true,
+  );
+  assert.equal(
+    (await prepared.readSettings()).groups[0]?.settings[0]?.value,
+    "xhigh",
+  );
+  assert.equal(
+    await prepared.writeSetting?.({ id: "reasoning", value: "bogus" }),
+    false,
+  );
   assert.ok(prepared.createSession(join(dir, "grok.state")) instanceof Session);
   const config = await readFile(
     join(dir, "state", "grok-home", "config.toml"),

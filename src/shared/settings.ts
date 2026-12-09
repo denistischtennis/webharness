@@ -1,6 +1,18 @@
 import { z } from "zod";
 import { harnessId } from "./harness.ts";
 
+/** Native reasoning efforts an account-level default may select. */
+export const reasoningEffortValues: readonly string[] = [
+  "auto",
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
 export const settingValue = z.union([
   z.boolean(),
   z.string().max(256),

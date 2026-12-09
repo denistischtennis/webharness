@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import type {
-  HarnessSetting,
-  HarnessSettingInput,
-  HarnessSettingsResponse,
-  SettingValue,
+import {
+  type HarnessSetting,
+  type HarnessSettingInput,
+  type HarnessSettingsResponse,
+  reasoningEffortValues,
+  type SettingValue,
 } from "../shared/settings.ts";
 
 const definitions = [
@@ -45,16 +46,10 @@ const definitions = [
     description: "Default effort level for thinking-capable models.",
     scope: "global",
     type: "select",
-    options: [
-      "auto",
-      "off",
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-    ].map((value) => [value, value === "off" ? "Off" : value]),
+    options: reasoningEffortValues.map((value) => [
+      value,
+      value === "off" ? "Off" : value,
+    ]),
   },
   {
     id: "compaction-enabled",

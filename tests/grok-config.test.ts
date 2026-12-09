@@ -113,6 +113,46 @@ test("writes Grok gateway models with catalog metadata", async (t) => {
   ]);
 });
 
+test("keeps the account default reasoning effort across Grok restarts", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "wh-grok-effort-"));
+  const catalog = await gateway(200, {
+    data: [
+      {
+        id: "local/primary",
+        efforts: ["high", "xhigh"],
+      },
+    ],
+  });
+  t.after(async () => {
+    await catalog.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const prepared = await prepareGrokHome(dir, catalog.url, "gateway-key", {});
+  const configPath = join(prepared.home, "config.toml");
+  assert.match(
+    await readFile(configPath, "utf8"),
+    /^ {2}\{ value = "high", label = "High Effort", default = true \},$/m,
+  );
+  await prepared.setDefaultEffort("xhigh");
+  assert.equal(await prepared.readDefaultEffort(), "xhigh");
+  const config = await readFile(configPath, "utf8");
+  assert.match(config, /^ {2}\{ value = "high", label = "High Effort" \},$/m);
+  assert.match(
+    config,
+    /^ {2}\{ value = "xhigh", label = "Extra High Effort", default = true \}$/m,
+  );
+  assert.equal(
+    (await stat(join(prepared.home, "default-effort"))).mode & 0o777,
+    0o600,
+  );
+  const restarted = await prepareGrokHome(dir, catalog.url, "gateway-key", {});
+  assert.equal(await restarted.readDefaultEffort(), "xhigh");
+  assert.match(
+    await readFile(join(restarted.home, "config.toml"), "utf8"),
+    /value = "xhigh", label = "Extra High Effort", default = true/m,
+  );
+});
+
 test("rejects unavailable and empty Grok catalogs", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "wh-grok-errors-"));
   const unavailable = await gateway(503, {});

@@ -17,8 +17,11 @@ import { readCommandCategories } from "./command-catalog.ts";
 import { gatewayModelsConfig } from "./gateway.ts";
 import {
   deleteGrokSession,
+  type GrokHome,
   grokEnvironment,
+  grokSettings,
   prepareGrokHome,
+  writeGrokSetting,
 } from "./grok-config.ts";
 import type { HarnessSession } from "./harness-session.ts";
 import {
@@ -249,6 +252,7 @@ const prepareClaude: PrepareHarness = async (context) => {
 const prepareGrok: PrepareHarness = async (context) => {
   let environment: NodeJS.ProcessEnv;
   let home: string;
+  let preparedGrok: GrokHome | undefined;
   if (!context.gatewayUrl && !context.gatewayKey) {
     home = resolve(
       context.environment.WH_GROK_HOME ??
@@ -259,13 +263,26 @@ const prepareGrok: PrepareHarness = async (context) => {
     environment = grokEnvironment(home, context.environment);
   } else {
     const { url, key } = gateway("grok", context);
-    ({ home, environment } = await prepareGrokHome(
+    preparedGrok = await prepareGrokHome(
       context.stateDir,
       url,
       key,
       context.environment,
-    ));
+    );
+    ({ home, environment } = preparedGrok);
   }
+  const settings = preparedGrok
+    ? {
+        readSettings: async (): Promise<HarnessSettingsResponse> =>
+          grokSettings(await preparedGrok.readDefaultEffort()),
+        writeSetting: (input: HarnessSettingInput) =>
+          writeGrokSetting(preparedGrok, input),
+      }
+    : {
+        readSettings: async (): Promise<HarnessSettingsResponse> => ({
+          groups: [],
+        }),
+      };
   return {
     id: "grok",
     version: sharedHarnessRegistry.grok.version,
@@ -283,7 +300,7 @@ const prepareGrok: PrepareHarness = async (context) => {
         turnStallMs: Number(context.environment.WH_TURN_STALL_MS) || undefined,
         commandCategories: async () => new Map<string, string>(),
       }),
-    readSettings: async () => ({ groups: [] }),
+    ...settings,
   };
 };
 
