@@ -17,7 +17,7 @@ async function createFixture() {
   await writeFile(
     fake,
     `#!/usr/bin/env node
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 const stateFile = ${JSON.stringify(join(state, "sandboxes.json"))};
@@ -99,6 +99,7 @@ else if (args[0] === "template" && args[1] === "ls") {
   }
 } else if (args[0] === "exec") {
   const joined = args.join(" ");
+  try { appendFileSync(${JSON.stringify(join(state, "execs.log"))}, joined + "\\n"); } catch {}
   if (joined.includes("/api/busy")) {
     let busy = false;
     try {
@@ -136,6 +137,7 @@ function config(fake: string, idleStopMs = 0): SbxConfig {
     cpus: 2,
     memory: "1g",
     vpnDns: "10.98.0.1",
+    baseDns: "1.1.1.1",
     idleStopMs,
     harnesses: new Map(),
     accounts: new Map(),
@@ -244,6 +246,11 @@ test("kill switch without a profile blocks egress and can be disabled", async (t
   assert.deepEqual(
     (await scopedRules()).map(({ resources }) => resources),
     [["**"]],
+  );
+  const execs = await readFile(join(fixture.state, "execs.log"), "utf8");
+  assert.match(
+    execs,
+    /printf 'nameserver %s\n' '1\.1\.1\.1' > \/etc\/resolv\.conf/,
   );
 
   await manager.stop(id);

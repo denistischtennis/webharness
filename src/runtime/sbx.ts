@@ -44,6 +44,7 @@ export interface SbxConfig {
   cpus: number;
   memory: string;
   vpnDns: string;
+  baseDns: string;
   toolArchivesRoot?: string;
   idleStopMs: number;
   modelGatewayUrl?: string;
@@ -126,6 +127,9 @@ export function parseSbxConfig(env: NodeJS.ProcessEnv): SbxConfig {
   const vpnDns = env.WH_SBX_VPN_DNS ?? "10.98.0.1";
   if (isIP(vpnDns) === 0)
     throw new Error("WH_SBX_VPN_DNS must be an IP address.");
+  const baseDns = env.WH_SBX_BASE_DNS ?? "1.1.1.1";
+  if (isIP(baseDns) === 0)
+    throw new Error("WH_SBX_BASE_DNS must be an IP address.");
   const toolArchivesRoot = env.WH_GLOBAL_TOOLS_ROOT;
   if (toolArchivesRoot && !isAbsolute(toolArchivesRoot))
     throw new Error("WH_GLOBAL_TOOLS_ROOT must be an absolute path.");
@@ -150,6 +154,7 @@ export function parseSbxConfig(env: NodeJS.ProcessEnv): SbxConfig {
     cpus: Number(rawCpus),
     memory,
     vpnDns,
+    baseDns,
     toolArchivesRoot,
     idleStopMs: idleMinutes * 60_000,
     modelGatewayUrl,
@@ -1064,7 +1069,7 @@ export class SbxWorkspaceManager implements WorkspaceRuntime {
       await execRaw(this.#config.sbxBin, name, [
         "sh",
         "-c",
-        `if [ -s ${pidFile} ]; then kill $(cat ${pidFile}) 2>/dev/null || true; rm -f ${pidFile}; fi; umount /etc/resolv.conf 2>/dev/null || true; grep -v 'webharness-vpn' /etc/hosts > /etc/hosts.wh || true; mv /etc/hosts.wh /etc/hosts`,
+        `if [ -s ${pidFile} ]; then kill $(cat ${pidFile}) 2>/dev/null || true; rm -f ${pidFile}; fi; umount /etc/resolv.conf 2>/dev/null || true; printf 'nameserver %s\n' '${this.#config.baseDns}' > /etc/resolv.conf 2>/dev/null || true; chmod 644 /etc/resolv.conf 2>/dev/null || true; grep -v 'webharness-vpn' /etc/hosts > /etc/hosts.wh || true; mv /etc/hosts.wh /etc/hosts`,
       ]).catch(() => undefined);
       return;
     }
