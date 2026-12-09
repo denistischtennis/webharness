@@ -42,8 +42,8 @@ corepack pnpm build
 docker build -t workspace-harness:local .
 ```
 
-The resulting workspace image provides the pinned OMP, Codex, Claude Code, and
-Grok Build clients plus Node and document-processing dependencies. The sandbox
+The resulting workspace image provides the pinned OMP and Grok Build clients
+plus Node and document-processing dependencies. The sandbox
 template does not inherit the image's apt tooling: only the runner bundle, the
 Node and Grok binaries, global `node_modules`, and CLI symlinks are copied, and
 OpenVPN is installed.
@@ -121,8 +121,8 @@ model before deployment:
 The catalog contains no provider credentials. Owners connect their own keys in
 **Settings → API Keys & Providers** after signing in.
 
-OMP, Codex, and Grok Build use OpenAI-compatible providers. Claude Code uses
-Anthropic Messages providers.
+OMP and Grok Build use OpenAI-compatible providers. The gateway also proxies
+Anthropic Messages providers when one is configured.
 
 Grok Build reads its models from the gateway catalog into a private
 `$GROK_HOME/config.toml`; the runner strips proxy environment variables for the
@@ -222,7 +222,7 @@ administrator can invite Owner accounts from **Administration → Accounts**.
    effort default. OMP and Grok Build apply it within each model's declared
    effort range; for example `max` selects `xhigh` on a model that tops out at
    `xhigh`.
-3. Create a workspace and choose OMP, Codex, Claude Code, or Grok Build.
+3. Create a workspace and choose OMP or Grok Build.
 4. Open its first session and send a prompt.
 
 The first prompt starts a stopped workspace automatically. Auto-stop is enabled

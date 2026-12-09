@@ -13,6 +13,7 @@ import { request } from "node:http";
 import { request as secureRequest } from "node:https";
 import { basename, dirname, join, sep } from "node:path";
 import { z } from "zod";
+import { type HarnessId, harnessId } from "../shared/harness.ts";
 import { inspectMcpArchive } from "../shared/mcp-archive.ts";
 import {
   type ManagedExtensions,
@@ -121,6 +122,19 @@ export async function configureGlobalMcps(
   );
   await rename(pendingConfig, bundle.mcpFile);
 }
+// Pinned manifests written before the Codex/Claude harnesses were removed can
+// still name them. Keep old workspace homes readable and drop dead harnesses.
+const bundleHarnesses = z
+  .array(z.enum(["omp", "codex", "claude", "grok"]))
+  .min(1)
+  .default(["omp"])
+  .transform((ids) => {
+    const supported = ids.filter(
+      (id): id is HarnessId => harnessId.safeParse(id).success,
+    );
+    return supported.length ? supported : (["omp"] as HarnessId[]);
+  });
+
 const manifest = z
   .object({
     version: z.string().min(1).max(100),
@@ -130,10 +144,7 @@ const manifest = z
           id: z.string().min(1).max(200),
           name: z.string().min(1).max(200),
           description: z.string().max(2_000).default(""),
-          harnesses: z
-            .array(z.enum(["omp", "codex", "claude"]))
-            .min(1)
-            .default(["omp", "codex", "claude"]),
+          harnesses: bundleHarnesses,
         }),
       )
       .default([]),
@@ -143,10 +154,7 @@ const manifest = z
           id: z.string().min(1).max(200),
           name: z.string().min(1).max(200),
           description: z.string().max(2_000).default(""),
-          harnesses: z
-            .array(z.enum(["omp", "claude"]))
-            .min(1)
-            .default(["omp", "claude"]),
+          harnesses: bundleHarnesses,
         }),
       )
       .default([]),
@@ -196,7 +204,7 @@ async function readCustomSkills(home: string) {
         name: metadata.name,
         kind: "skill",
         description: metadata.description,
-        harnesses: ["omp", "codex", "claude"],
+        harnesses: ["omp"],
         source: "custom",
         enabled: true,
       }),
@@ -220,9 +228,6 @@ async function installCustomSkills(home: string): Promise<void> {
 const skillTargets = (home: string) => [
   join(home, ".omp", "agent", "skills"),
   join(home, ".workspace-harness", "gateway-agent", "skills"),
-  join(home, ".agents", "skills"),
-  join(home, ".claude", "skills"),
-  join(home, ".workspace-harness", "claude-home", "skills"),
 ];
 async function refreshExtensions(bundle: DefaultBundle): Promise<void> {
   const custom = await readCustomSkills(bundle.home);

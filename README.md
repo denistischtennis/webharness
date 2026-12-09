@@ -4,7 +4,7 @@
 
 A self-hosted browser workspace for coding agents.
 
-webharness gives Oh My Pi, OpenAI Codex, Claude Code, and Grok Build a shared web interface
+webharness gives Oh My Pi and Grok Build a shared web interface
 without replacing their native sessions or history. Run it against one trusted
 project on your machine, or operate persistent Docker Sandboxes microVMs for a
 trusted team.
@@ -23,7 +23,7 @@ trusted team.
 - Streaming chat with thinking, tool calls, approvals, cancellation, and native
   history.
 - Multiple named workspaces and sessions from one responsive desktop/mobile UI.
-- Oh My Pi, OpenAI Codex, Claude Code, and Grok Build behind one capability-aware interface.
+- Oh My Pi and Grok Build behind one capability-aware interface.
 - File browsing and previews, Git status and diffs, and interactive workspace
   terminals.
 - Text, image, PDF, and document attachments when the selected harness and model
@@ -38,12 +38,10 @@ trusted team.
 
 ## Supported agents
 
-| Agent                                                         | Integration                 | Highlights                                                                                            |
-| ------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------- |
-| [Oh My Pi](https://omp.sh)                                    | Agent Client Protocol (ACP) | Live steering, native commands, model and effort controls, Skills, MCP, tasks, and subagents          |
-| [OpenAI Codex](https://github.com/openai/codex)               | Native App Server JSON-RPC  | Native threads, images, approvals, cancellation, model and effort controls, `/compact`, and `/review` |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | Official Agent SDK          | Native sessions, text/images/PDFs, approvals, cancellation, commands, and model/effort selection      |
-| [Grok Build](https://github.com/xai-org/grok-build)           | Agent Client Protocol (ACP) | Native sessions, approvals, cancellation, commands, and model/effort selection                        |
+| Agent                                               | Integration                 | Highlights                                                                                   |
+| --------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------- |
+| [Oh My Pi](https://omp.sh)                          | Agent Client Protocol (ACP) | Live steering, native commands, model and effort controls, Skills, MCP, tasks, and subagents |
+| [Grok Build](https://github.com/xai-org/grok-build) | Agent Client Protocol (ACP) | Native sessions, approvals, cancellation, commands, and model/effort selection               |
 
 The browser shows only features advertised by the active harness. Unsupported
 controls are disabled instead of being simulated.
@@ -134,7 +132,7 @@ Accounts mode adds:
 - invite-only Admin and Owner accounts;
 - persistent Docker Sandboxes workspaces and multiple named sessions;
 - per-workspace OpenVPN egress with a host-enforced kill switch;
-- OMP, Codex, Claude Code, and Grok Build workspace selection;
+- OMP and Grok Build workspace selection;
 - a private model gateway for OpenAI-compatible and Anthropic providers;
 - encrypted provider credentials, usage records, budgets, and diagnostics;
 - global Skills, MCPs, and Tools.
@@ -173,8 +171,7 @@ limitation, resolver behavior, and kill-switch details.
 ### Models and providers
 
 Owners connect API keys or custom endpoints under **Settings → API Keys &
-Providers**. OMP, Codex, and Grok Build use OpenAI-compatible providers; Claude
-Code uses Anthropic Messages providers. Provider keys are encrypted by the API and are
+Providers**. OMP and Grok Build use OpenAI-compatible providers. Provider keys are encrypted by the API and are
 resolved only inside the private model gateway. Workspace sandboxes receive a
 scoped gateway credential, not the upstream provider key.
 

@@ -21,7 +21,7 @@ const pubmed = (enabled: boolean) => ({
   id: "pubmed",
   name: "PubMed",
   description: "Search biomedical literature",
-  harnesses: ["omp", "claude"],
+  harnesses: ["omp"],
   preloaded: true,
   enabled,
 });
@@ -61,7 +61,7 @@ export function handleAccountCatalogRequest(
           id: "uploaded-mcp",
           name: "Uploaded MCP",
           description: "Uploaded server",
-          harnesses: ["omp", "claude"],
+          harnesses: ["omp"],
           preloaded: false,
           enabled: true,
         },

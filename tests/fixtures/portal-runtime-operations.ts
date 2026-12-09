@@ -18,7 +18,7 @@ function extensionItems(
       name: id.toUpperCase(),
       kind: "skill",
       description: `${id.toUpperCase()} documents`,
-      harnesses: ["omp", "codex", "claude"],
+      harnesses: ["omp"],
       enabled: enabled[`skill:${id}`] === true,
     })),
     {
@@ -26,7 +26,7 @@ function extensionItems(
       name: "Review",
       kind: "skill",
       description: "Review changes",
-      harnesses: ["omp", "codex", "claude"],
+      harnesses: ["omp"],
       enabled: enabled["skill:review"] === true,
     },
     {
@@ -34,7 +34,7 @@ function extensionItems(
       name: "Fixture MCP",
       kind: "mcp",
       description: "Fixture server",
-      harnesses: ["omp", "claude"],
+      harnesses: ["omp"],
       enabled: enabled["mcp:fixture"] === true,
     },
   ];
@@ -98,7 +98,7 @@ export function handleWorkspaceOperationRequest(
           name: "uploaded",
           kind: "skill",
           description: "Uploaded Skill",
-          harnesses: ["omp", "codex", "claude"],
+          harnesses: ["omp"],
           source: "custom",
           enabled: true,
         },

@@ -638,8 +638,7 @@ export async function registerPortal(
         )
       : null;
     const modern = query.data.schema === "2";
-    const legacyHarness = ({ id }: { id: HarnessId }) =>
-      id === "omp" || id === "codex";
+    const legacyHarness = ({ id }: { id: HarnessId }) => id === "omp";
     const workspaces = actor
       ? accounts
           .workspaces(actor)

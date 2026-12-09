@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import { stateDir } from "../shared/config.ts";
+import { type HarnessId, harnessId } from "../shared/harness.ts";
 import {
   archiveMcpDirectory,
   inspectMcpArchive,
@@ -20,12 +21,24 @@ import {
   globalMcp,
 } from "../shared/session.ts";
 
+// Metadata stored before the Codex/Claude harnesses were removed can still
+// name them. Keep those rows readable and drop harnesses that no longer exist.
+const storedHarnesses = z
+  .array(z.enum(["omp", "codex", "claude", "grok"]))
+  .min(1)
+  .transform((ids) => {
+    const supported = ids.filter(
+      (id): id is HarnessId => harnessId.safeParse(id).success,
+    );
+    return supported.length ? supported : (["omp"] as HarnessId[]);
+  });
+
 const storedPackage = z.object({
   metadata: z.object({
     id: globalMcp.shape.id,
     name: globalMcp.shape.name,
     description: globalMcp.shape.description,
-    harnesses: globalMcp.shape.harnesses,
+    harnesses: storedHarnesses,
     entry: z.string(),
   }),
   preloaded: z.boolean(),

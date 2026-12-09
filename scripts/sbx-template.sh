@@ -48,10 +48,6 @@ docker cp "$container:/usr/local/lib/node_modules" \
   "$bundle_dir/usr/local/lib/node_modules"
 ln -s ../lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js \
   "$bundle_dir/usr/local/bin/omp"
-ln -s ../lib/node_modules/@openai/codex/bin/codex.js \
-  "$bundle_dir/usr/local/bin/codex"
-ln -s ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe \
-  "$bundle_dir/usr/local/bin/claude"
 ln -s ../lib/node_modules/bun/bin/bun.exe "$bundle_dir/usr/local/bin/bun"
 tar -C "$bundle_dir" -cf "$bundle_tar" .
 rm -rf "$bundle_dir"
@@ -70,8 +66,6 @@ sbx exec -u root "$sandbox" -- sh -c '
   chmod 755 /usr/local/bin/node
   chmod 755 /usr/local/bin/grok
   ln -sf ../lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js /usr/local/bin/omp
-  ln -sf ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex
-  ln -sf ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
   ln -sf ../lib/node_modules/bun/bin/bun.exe /usr/local/bin/bun
   mkdir -p /home/node/workspace /home/node/.omp /home/node/.workspace-harness
   chown -R 1000:1000 /home/node

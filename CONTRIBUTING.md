@@ -39,7 +39,7 @@ The API opens on <http://127.0.0.1:4310> by default.
 - Keep browser, API, runtime, and runner responsibilities separate.
 - The browser imports public contracts only and never chooses a host command,
   executable path, workspace root, or sandbox option.
-- Let OMP, Codex, Claude Code, and Grok Build own their native session history. Do not add a
+- Let OMP and Grok Build own their native session history. Do not add a
   second durable transcript or automatically replay uncertain prompts.
 - Validate external input at process boundaries.
 - Keep controls capability-driven; do not present unsupported actions.

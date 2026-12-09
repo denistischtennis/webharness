@@ -708,7 +708,9 @@ app.post("/api/sessions/:sessionId/prompt", async (request, reply) => {
     case "unsupported":
       return reply
         .code(400)
-        .send(sendError("Codex accepts text files and images only."));
+        .send(
+          sendError("This harness does not support the submitted attachments."),
+        );
     default:
       return reply
         .code(503)

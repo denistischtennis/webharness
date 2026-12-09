@@ -12,8 +12,6 @@ RUN apt-get update \
  && npm install --global \
     bun@1.4.5 \
     @oh-my-pi/pi-coding-agent@19.2.1 \
-    @openai/codex@0.172.0 \
-    @anthropic-ai/claude-code@2.1.332 \
     @cyanheads/pubmed-mcp-server@2.12.4 \
     docx@9.5.1 \
     pdf-lib@1.17.1 \

@@ -23,7 +23,7 @@ export const mcpPackageMetadata = z
     id: packageId,
     name: z.string().min(1).max(200),
     description: z.string().min(1).max(2_000),
-    harnesses: z.array(harnessId).min(1).max(3),
+    harnesses: z.array(harnessId).min(1).max(2),
     entry: relativeEntry,
   })
   .strict();

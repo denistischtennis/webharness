@@ -67,12 +67,7 @@ test("pins the first default bundle and leaves existing workspaces unchanged", a
     ),
     /v1 review/,
   );
-  for (const path of [
-    [".workspace-harness", "gateway-agent", "skills"],
-    [".agents", "skills"],
-    [".claude", "skills"],
-    [".workspace-harness", "claude-home", "skills"],
-  ])
+  for (const path of [[".workspace-harness", "gateway-agent", "skills"]])
     assert.match(
       await readFile(join(home, ...path, "review", "SKILL.md"), "utf8"),
       /v1 review/,
@@ -99,16 +94,50 @@ test("pins the first default bundle and leaves existing workspaces unchanged", a
     readFile(join(home, ".omp", "agent", "skills", "review", "SKILL.md")),
     { code: "ENOENT" },
   );
-  for (const path of [
-    [".workspace-harness", "gateway-agent", "skills"],
-    [".agents", "skills"],
-    [".claude", "skills"],
-    [".workspace-harness", "claude-home", "skills"],
-  ])
+  for (const path of [[".workspace-harness", "gateway-agent", "skills"]])
     await assert.rejects(readFile(join(home, ...path, "review", "SKILL.md")), {
       code: "ENOENT",
     });
   assert.match(await readFile(pinned.mcpFile, "utf8"), /first/);
+});
+
+test("normalizes pinned manifests that name removed harnesses", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-defaults-legacy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, "home");
+  const source = join(root, "v1");
+  await bundle(source, "v1", "first");
+  await prepareDefaultBundle(source, home);
+  await writeFile(
+    join(home, ".workspace-harness", "defaults", "pinned.json"),
+    `${JSON.stringify({
+      version: "v1",
+      skills: [
+        {
+          id: "skill:review",
+          name: "Review",
+          description: "Review files",
+          harnesses: ["omp", "codex", "claude"],
+        },
+      ],
+      mcp: [
+        {
+          id: "mcp:first",
+          name: "first",
+          description: "Legacy fixture",
+          harnesses: ["claude"],
+        },
+      ],
+    })}\n`,
+  );
+  const prepared = await prepareDefaultBundle(source, home);
+  assert.deepEqual(
+    prepared.extensions.items.map(({ id, harnesses }) => ({ id, harnesses })),
+    [
+      { id: "skill:review", harnesses: ["omp"] },
+      { id: "mcp:first", harnesses: ["omp"] },
+    ],
+  );
 });
 
 test("ignores MCP catalog entries that are not server definitions", async (t) => {
@@ -147,7 +176,7 @@ test("ignores MCP catalog entries that are not server definitions", async (t) =>
   );
 });
 
-test("installs and removes a bounded custom Skill ZIP in every harness scope", async (t) => {
+test("installs and removes a bounded custom Skill ZIP in every OMP skill scope", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wh-custom-skill-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "v1");
@@ -170,7 +199,7 @@ test("installs and removes a bounded custom Skill ZIP in every harness scope", a
       name: "example",
       kind: "skill",
       description: "Example custom workflow",
-      harnesses: ["omp", "codex", "claude"],
+      harnesses: ["omp"],
       source: "custom",
       enabled: true,
     },
@@ -178,9 +207,6 @@ test("installs and removes a bounded custom Skill ZIP in every harness scope", a
   for (const path of [
     [".omp", "agent", "skills"],
     [".workspace-harness", "gateway-agent", "skills"],
-    [".agents", "skills"],
-    [".claude", "skills"],
-    [".workspace-harness", "claude-home", "skills"],
   ])
     assert.match(
       await readFile(
@@ -196,7 +222,7 @@ test("installs and removes a bounded custom Skill ZIP in every harness scope", a
   );
   await removeCustomSkill(reloaded, "custom:example");
   await assert.rejects(
-    stat(join(root, "home", ".agents", "skills", "example")),
+    stat(join(root, "home", ".omp", "agent", "skills", "example")),
     { code: "ENOENT" },
   );
 });
@@ -239,7 +265,7 @@ test("merges synchronized global MCP definitions with the pinned bundle", async 
       id: "pubmed",
       name: "PubMed",
       description: "Search PubMed",
-      harnesses: ["omp", "claude"],
+      harnesses: ["omp"],
       entry: "server.mjs",
     }),
   );

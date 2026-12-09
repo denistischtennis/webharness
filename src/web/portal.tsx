@@ -1984,8 +1984,7 @@ function SettingsPage({
                   <h2 id="providers-title">API Keys &amp; Providers</h2>
                   <p className="settings-subtitle">
                     Connect a listed provider or add an OpenAI-compatible or
-                    Anthropic Messages endpoint. Claude Code workspaces use only
-                    Anthropic Messages providers.
+                    Anthropic Messages endpoint.
                   </p>
                 </div>
                 <button
@@ -2790,7 +2789,7 @@ function useManagedExtensions(workspaceId: string) {
       );
       setNotice(
         action === "custom-skill-install"
-          ? "Custom Skill installed for OMP, Codex, and Claude Code."
+          ? "Custom Skill installed for OMP workspaces."
           : action === "custom-skill-remove"
             ? "Custom Skill removed."
             : "Workspace extensions updated. New sessions use this selection.",
@@ -3030,8 +3029,7 @@ function GlobalSkillsEditor() {
         <div>
           <strong>Drop a Skill ZIP</strong>
           <span>
-            Installed account-wide in every existing and future OMP, Codex, and
-            Claude Code workspace.
+            Installed account-wide in every existing and future OMP workspace.
           </span>
         </div>
         <input
@@ -3089,8 +3087,8 @@ function GlobalSkillsEditor() {
             <span>
               <strong>{item.name}</strong>
               <small>
-                {item.preloaded ? "PRELOADED ZIP" : "CUSTOM ZIP"} · OMP · Codex
-                · Claude Code · {item.description}
+                {item.preloaded ? "PRELOADED ZIP" : "CUSTOM ZIP"} · OMP ·{" "}
+                {item.description}
               </small>
             </span>
           </div>

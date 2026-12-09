@@ -423,76 +423,72 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
     ).toBeVisible();
     await expect(page.getByLabel("Harness")).toHaveValue("omp");
     await expect(page.getByLabel("Harness")).toContainText("Oh My Pi");
-    await expect(page.getByLabel("Harness")).toContainText("OpenAI Codex");
-    await expect(page.getByLabel("Harness")).toContainText("Claude Code");
-    await page.getByLabel("Harness").selectOption("codex");
-    await page.getByLabel("Workspace name").fill("Codex project");
+    await expect(page.getByLabel("Harness")).toContainText("Grok Build");
+    await page.getByLabel("Harness").selectOption("grok");
+    await page.getByLabel("Workspace name").fill("Grok project");
     await page.getByRole("button", { name: "New workspace" }).click();
     await expect(
-      page.getByRole("textbox", { name: "Message Codex" }),
+      page.getByRole("textbox", { name: "Message Grok" }),
     ).toBeVisible();
     await expect(page.getByLabel("Model")).toHaveValue("fixture/model");
     await page.getByLabel("Model").selectOption("fixture/second");
     await expect(page.getByLabel("Model")).toHaveValue("fixture/second");
     await expect(
-      page.getByRole("textbox", { name: "Message Codex" }),
+      page.getByRole("textbox", { name: "Message Grok" }),
     ).toHaveCount(1);
     await expect(
-      page.getByRole("article", { name: "Codex response" }).first(),
-    ).toContainText("Codex");
+      page.getByRole("article", { name: "Grok response" }).first(),
+    ).toContainText("Grok");
     await expect(
-      page.getByRole("button", { name: "Copy Codex response" }).first(),
+      page.getByRole("button", { name: "Copy Grok response" }).first(),
     ).toBeVisible();
-    const codexWorkspaceToggle = page.getByRole("button", {
-      name: "Collapse Codex project",
+    const grokWorkspaceToggle = page.getByRole("button", {
+      name: "Collapse Grok project",
     });
-    const codexWorkspaceGroup = page
+    const grokWorkspaceGroup = page
       .locator(".workspace-nav")
-      .filter({ has: codexWorkspaceToggle });
-    await expect(codexWorkspaceToggle).toHaveAttribute("aria-expanded", "true");
-    await codexWorkspaceToggle.click();
+      .filter({ has: grokWorkspaceToggle });
+    await expect(grokWorkspaceToggle).toHaveAttribute("aria-expanded", "true");
+    await grokWorkspaceToggle.click();
     await expect(
-      codexWorkspaceGroup.getByRole("link", {
+      grokWorkspaceGroup.getByRole("link", {
         name: "Session 1",
         exact: true,
       }),
     ).toBeHidden();
     await page.reload();
-    const codexWorkspaceExpand = page.getByRole("button", {
-      name: "Expand Codex project",
+    const grokWorkspaceExpand = page.getByRole("button", {
+      name: "Expand Grok project",
     });
-    await expect(codexWorkspaceExpand).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    await codexWorkspaceExpand.click();
+    await expect(grokWorkspaceExpand).toHaveAttribute("aria-expanded", "false");
+    await grokWorkspaceExpand.click();
     await expect(
       page
         .locator(".workspace-nav")
-        .filter({ has: page.getByText("Codex project", { exact: true }) })
+        .filter({ has: page.getByText("Grok project", { exact: true }) })
         .getByRole("link", { name: "Session 1", exact: true }),
     ).toBeVisible();
-    const codexHeading = page.getByRole("button", {
-      name: "Collapse Codex project",
+    const grokHeading = page.getByRole("button", {
+      name: "Collapse Grok project",
     });
-    const codexSessions = page.getByRole("group", {
-      name: "Codex project sessions",
+    const grokSessions = page.getByRole("group", {
+      name: "Grok project sessions",
     });
-    await expect(codexSessions).toContainText("Sessions");
-    const codexSessionLink = codexSessions.getByRole("link", {
+    await expect(grokSessions).toContainText("Sessions");
+    const grokSessionLink = grokSessions.getByRole("link", {
       name: "Session 1",
       exact: true,
     });
-    const codexSessionsLabel = codexSessions.getByText("Sessions", {
+    const grokSessionsLabel = grokSessions.getByText("Sessions", {
       exact: true,
     });
     await expect
       .poll(async () => {
         const [headingBox, groupBox, labelBox, sessionBox] = await Promise.all([
-          codexHeading.boundingBox(),
-          codexSessions.boundingBox(),
-          codexSessionsLabel.boundingBox(),
-          codexSessionLink.boundingBox(),
+          grokHeading.boundingBox(),
+          grokSessions.boundingBox(),
+          grokSessionsLabel.boundingBox(),
+          grokSessionLink.boundingBox(),
         ]);
         return Boolean(
           headingBox &&
@@ -529,19 +525,19 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       });
     await page.getByRole("button", { name: "All workspaces" }).click();
     await expect(
-      page.getByRole("listitem").getByText("OpenAI Codex", { exact: true }),
+      page.getByRole("listitem").getByText("Grok Build", { exact: true }),
     ).toBeVisible();
-    const codexCard = page
+    const grokCard = page
       .getByRole("listitem")
-      .filter({ hasText: "Codex project" });
-    await codexCard.getByRole("button", { name: "Settings" }).click();
-    const codexSettings = page.getByRole("dialog", { name: "Codex project" });
-    const codexAutoStop = codexSettings.getByRole("checkbox", {
+      .filter({ hasText: "Grok project" });
+    await grokCard.getByRole("button", { name: "Settings" }).click();
+    const grokSettings = page.getByRole("dialog", { name: "Grok project" });
+    const grokAutoStop = grokSettings.getByRole("checkbox", {
       name: "Auto-stop when idle",
     });
-    await expect(codexAutoStop).toBeChecked();
-    await codexAutoStop.uncheck();
-    await expect(codexAutoStop).not.toBeChecked();
+    await expect(grokAutoStop).toBeChecked();
+    await grokAutoStop.uncheck();
+    await expect(grokAutoStop).not.toBeChecked();
     await expect
       .poll(() =>
         runtime.forwarded.some(
@@ -551,31 +547,14 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         ),
       )
       .toBe(true);
-    await codexSettings.getByRole("button", { name: "Close settings" }).click();
-    await expect(codexSettings).toHaveCount(0);
-    await page.getByLabel("Harness").selectOption("claude");
-    await page.getByLabel("Workspace name").fill("Claude project");
-    await page.getByRole("button", { name: "New workspace" }).click();
-    await expect(
-      page.getByRole("textbox", { name: "Message Claude" }),
-    ).toBeVisible();
-    const stoppedPrompt = page.getByRole("textbox", { name: "Message Claude" });
-    await stoppedPrompt.fill("/");
-    await expect(
-      page.getByRole("listbox", { name: "Slash commands" }),
-    ).toBeVisible();
-    await expect(page.getByRole("option", { name: /\/review/ })).toBeVisible();
-    await stoppedPrompt.fill("");
-    await page.getByRole("button", { name: "All workspaces" }).click();
-    await expect(
-      page.getByRole("listitem").getByText("Claude Code", { exact: true }),
-    ).toBeVisible();
-    const reopenedCodex = page
+    await grokSettings.getByRole("button", { name: "Close settings" }).click();
+    await expect(grokSettings).toHaveCount(0);
+    const reopenedGrok = page
       .getByRole("listitem")
-      .filter({ hasText: "Codex project" });
-    await reopenedCodex.getByRole("button", { name: "Settings" }).click();
+      .filter({ hasText: "Grok project" });
+    await reopenedGrok.getByRole("button", { name: "Settings" }).click();
     const reopenedSettings = page.getByRole("dialog", {
-      name: "Codex project",
+      name: "Grok project",
     });
     await expect(
       reopenedSettings.getByRole("checkbox", {
@@ -992,7 +971,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       name: "Workspace bundle extensions",
     });
     await expect(extensions).toContainText("Pinned v1");
-    await expect(extensions).toContainText("MCP · omp · claude");
+    await expect(extensions).toContainText("MCP · omp");
     await extensions
       .getByRole("button", { name: "Test MCP connections" })
       .click();
@@ -1015,7 +994,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       await expect(
         globalSkillsPanel.getByText(name, { exact: true }),
       ).toBeVisible();
-    await expect(globalSkillsPanel).toContainText("OMP · Codex · Claude Code");
+    await expect(globalSkillsPanel).toContainText("PRELOADED ZIP · OMP");
     const uploadedZip = new JSZip();
     uploadedZip.file(
       "uploaded/SKILL.md",
@@ -1063,9 +1042,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       exact: true,
     });
     await expect(globalMcpsPanel).toContainText("PubMed");
-    await expect(globalMcpsPanel).toContainText(
-      "PRELOADED MCP ZIP · omp · claude",
-    );
+    await expect(globalMcpsPanel).toContainText("PRELOADED MCP ZIP · omp");
     const globalMcpUpdate = owner.waitForRequest(
       (request) =>
         request.url().endsWith("/api/account/mcps") &&
@@ -1088,7 +1065,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         id: "uploaded-mcp",
         name: "Uploaded MCP",
         description: "Uploaded server",
-        harnesses: ["omp", "claude"],
+        harnesses: ["omp"],
         entry: "server.mjs",
       }),
     );

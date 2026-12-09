@@ -91,7 +91,7 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     assert.ok(state.mode === "accounts" && state.account);
     assert.deepEqual(
       state.harnesses.map(({ id }) => id),
-      ["omp", "codex"],
+      ["omp"],
     );
     const modernState = portalState.parse(
       await (await call("portal?schema=2", cookie)).json(),
@@ -99,7 +99,7 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     assert.ok(modernState.mode === "accounts");
     assert.deepEqual(
       modernState.harnesses.map(({ id }) => id),
-      ["omp", "codex", "claude", "grok"],
+      ["omp", "grok"],
     );
     assert.deepEqual(
       modernState.providers.map(({ apiFormat }) => apiFormat),
@@ -203,14 +203,14 @@ test("invited accounts cannot access other workspaces; revocation closes live st
       .status,
     404,
   );
-  const codex = await call("workspaces", first.cookie, {
-    name: "Codex workspace",
-    harness: "codex",
+  const grok = await call("workspaces", first.cookie, {
+    name: "Grok workspace",
+    harness: "grok",
   });
-  assert.equal(codex.status, 202);
-  const codexWorkspace = publicWorkspace.parse(await codex.json());
-  assert.equal(codexWorkspace.harness, "codex");
-  await waitForProvisioning(codexWorkspace.id, first.cookie);
+  assert.equal(grok.status, 202);
+  const grokWorkspace = publicWorkspace.parse(await grok.json());
+  assert.equal(grokWorkspace.harness, "grok");
+  await waitForProvisioning(grokWorkspace.id, first.cookie);
   assert.equal(createdWorkspace.sessions[0]?.name, "Session 1");
   assert.equal(createdWorkspace.sessions[0]?.archivedAt, null);
   assert.equal(createdWorkspace.sessions[0]?.folder, "");
@@ -228,11 +228,10 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   );
   assert.ok(firstState.mode === "accounts");
   assert.deepEqual(firstState.workspaces.map(({ harness }) => harness).sort(), [
-    "codex",
     "omp",
     "omp",
   ]);
-  assert.equal(firstState.workspaces.length, 3);
+  assert.equal(firstState.workspaces.length, 2);
   const autoStop = await call(
     `workspaces/${createdWorkspace.id}/auto-stop`,
     first.cookie,

@@ -16,7 +16,7 @@ async function source(root: string) {
         id: "pubmed",
         name: "PubMed",
         description: "Search PubMed",
-        harnesses: ["omp", "claude"],
+        harnesses: ["omp"],
         entry: "server.mjs",
       })}\n`,
     ),
@@ -37,7 +37,7 @@ test("preloads PubMed as an MCP ZIP and persists selection", async (t) => {
         id: "pubmed",
         name: "PubMed",
         description: "Search PubMed",
-        harnesses: ["omp", "claude"],
+        harnesses: ["omp"],
         preloaded: true,
         enabled: true,
       },
@@ -60,6 +60,45 @@ test("preloads PubMed as an MCP ZIP and persists selection", async (t) => {
   );
 });
 
+test("normalizes stored metadata that names removed harnesses", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-global-mcps-legacy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const account = join(root, "state", "account");
+  await mkdir(account, { recursive: true });
+  await writeFile(join(account, ".preloaded-v1"), "ok\n");
+  const legacy = [
+    ["preloaded", ["omp", "claude"]],
+    ["claude-only", ["claude"]],
+    ["mixed", ["claude", "grok"]],
+  ] as const;
+  for (const [id, harnesses] of legacy)
+    await writeFile(
+      join(account, `${id}.json`),
+      `${JSON.stringify({
+        metadata: {
+          id,
+          name: id,
+          description: "Legacy fixture",
+          harnesses,
+          entry: "server.mjs",
+        },
+        preloaded: true,
+      })}\n`,
+    );
+  const store = new GlobalMcps(join(root, "state"), join(root, "packages"));
+  assert.deepEqual(
+    (await store.read("account", 1)).items.map(({ id, harnesses }) => ({
+      id,
+      harnesses,
+    })),
+    [
+      { id: "claude-only", harnesses: ["omp"] },
+      { id: "mixed", harnesses: ["grok"] },
+      { id: "preloaded", harnesses: ["omp"] },
+    ],
+  );
+});
+
 test("installs and removes custom global MCP ZIPs", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wh-global-mcps-custom-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -72,7 +111,7 @@ test("installs and removes custom global MCP ZIPs", async (t) => {
       id: "custom",
       name: "Custom MCP",
       description: "Fixture",
-      harnesses: ["omp", "claude"],
+      harnesses: ["omp"],
       entry: "server.mjs",
     }),
   );
