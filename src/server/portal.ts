@@ -106,7 +106,7 @@ const skillDownloadParams = z.object({
 });
 const mcpDownloadParams = z.object({ id: globalMcpRemoveInput.shape.id });
 const toolDownloadParams = z.object({ id: globalToolRemoveInput.shape.id });
-const settingsCacheVersion = 3;
+const settingsCacheVersion = 4;
 
 /**
  * Stored harness settings are a cache of the runner's controls. Bump the
