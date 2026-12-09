@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const argsFile = process.env.WH_ACP_ARGS_FILE;
+if (argsFile) writeFileSync(argsFile, JSON.stringify(process.argv.slice(2)));
 const rpc = process.argv.includes("rpc");
 let expiredSteering = false;
 
@@ -43,7 +46,9 @@ for await (const line of lines) {
         protocolVersion: 1,
         agentCapabilities: {
           loadSession: true,
-          sessionCapabilities: { delete: {} },
+          ...(process.env.WH_ACP_NO_DELETE
+            ? {}
+            : { sessionCapabilities: { delete: {} } }),
         },
         _meta: { steering: { supported: true } },
       };

@@ -99,7 +99,7 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     assert.ok(modernState.mode === "accounts");
     assert.deepEqual(
       modernState.harnesses.map(({ id }) => id),
-      ["omp", "codex", "claude"],
+      ["omp", "codex", "claude", "grok"],
     );
     assert.deepEqual(
       modernState.providers.map(({ apiFormat }) => apiFormat),

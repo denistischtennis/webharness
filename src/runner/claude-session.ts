@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import type {
   CanUseTool,
   Options as ClaudeQueryOptions,
+  EffortLevel,
   PermissionResult,
   PermissionUpdate,
   SDKUserMessage,
@@ -45,6 +46,7 @@ export type ClaudeSessionOptions = {
   executable?: string;
   model: string;
   models: string[];
+  efforts?: Record<string, string[]>;
   environment: NodeJS.ProcessEnv;
   mcpServers: {
     type?: "http" | "sse";
@@ -64,7 +66,11 @@ type Pending = {
   view: NonNullable<SessionSnapshot["permission"]>;
 };
 
-type SavedState = { sessionId: string; model: string };
+type SavedState = {
+  sessionId: string;
+  model: string;
+  effort?: string | null;
+};
 
 /** Native Claude Code adapter using the official Agent SDK and transcript store. */
 export class ClaudeSession implements HarnessSession {
@@ -76,6 +82,7 @@ export class ClaudeSession implements HarnessSession {
   readonly #permissions = new Map<string, Pending>();
   #sessionId: string | null = null;
   #model: string;
+  #effort: string | null = null;
   #query: ClaudeQuery | null = null;
   #turnId: string | null = null;
   #ready = false;
@@ -144,6 +151,28 @@ export class ClaudeSession implements HarnessSession {
             name: value,
           })),
         },
+        ...(this.#supportedEfforts(this.#model).length
+          ? [
+              {
+                type: "select" as const,
+                id: "effort",
+                name: "Effort",
+                category: "thought_level",
+                currentValue:
+                  this.#effort &&
+                  this.#supportedEfforts(this.#model).includes(this.#effort)
+                    ? this.#effort
+                    : "auto",
+                options: [
+                  { value: "auto", name: "Auto" },
+                  ...this.#supportedEfforts(this.#model).map((value) => ({
+                    value,
+                    name: `${value[0]?.toUpperCase() ?? ""}${value.slice(1)}`,
+                  })),
+                ],
+              },
+            ]
+          : []),
       ],
       commands: this.#commands,
       tasks: [],
@@ -204,6 +233,11 @@ export class ClaudeSession implements HarnessSession {
           this.#sessionId = state.sessionId;
           if (this.#options.models.includes(state.model))
             this.#model = state.model;
+          if (
+            typeof state.effort === "string" &&
+            this.#supportedEfforts(this.#model).includes(state.effort)
+          )
+            this.#effort = state.effort;
           await this.#hydrate();
         }
       }
@@ -325,6 +359,7 @@ export class ClaudeSession implements HarnessSession {
       ),
       mcpServersDelivery: "initialize",
       model: this.#model,
+      ...(this.#effort ? { effort: this.#effort as EffortLevel } : {}),
       pathToClaudeCodeExecutable: this.#options.executable,
       permissionMode: "default",
       permissionPrompts: "host",
@@ -363,14 +398,23 @@ export class ClaudeSession implements HarnessSession {
   }
 
   async configure(input: SessionConfigInput): Promise<boolean> {
-    if (
-      input.id !== "model" ||
-      typeof input.value !== "string" ||
-      !this.#options.models.includes(input.value) ||
-      this.busy
-    )
+    if (typeof input.value !== "string" || this.busy) return false;
+    if (input.id === "model") {
+      if (!this.#options.models.includes(input.value)) return false;
+      this.#model = input.value;
+      if (
+        this.#effort &&
+        !this.#supportedEfforts(this.#model).includes(this.#effort)
+      )
+        this.#effort = null;
+    } else if (input.id === "effort") {
+      const efforts = this.#supportedEfforts(this.#model);
+      if (input.value !== "auto" && !efforts.includes(input.value))
+        return false;
+      this.#effort = input.value === "auto" ? null : input.value;
+    } else {
       return false;
-    this.#model = input.value;
+    }
     if (this.#sessionId) await this.#writeState(this.#sessionId);
     this.#publish();
     return true;
@@ -616,6 +660,10 @@ export class ClaudeSession implements HarnessSession {
     this.#publish();
   }
 
+  #supportedEfforts(model: string): string[] {
+    return this.#options.efforts?.[model] ?? [];
+  }
+
   async #hydrate(): Promise<void> {
     const history = await this.history({ direction: "backward", limit: 150 });
     this.#projection.reset();
@@ -630,7 +678,11 @@ export class ClaudeSession implements HarnessSession {
     const pending = `${this.#options.stateFile}.${randomUUID()}.tmp`;
     await writeFile(
       pending,
-      `${JSON.stringify({ sessionId, model: this.#model } satisfies SavedState)}\n`,
+      `${JSON.stringify({
+        sessionId,
+        model: this.#model,
+        effort: this.#effort,
+      } satisfies SavedState)}\n`,
       { mode: 0o600, flag: "wx" },
     );
     await rename(pending, this.#options.stateFile);

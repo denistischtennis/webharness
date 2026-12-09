@@ -1491,6 +1491,7 @@ export function Conversation({
   // nested-update limit while a long transcript is still rendering.
   const [draftState, setDraftState] = useState(draftStore.read);
   const { text: draft, attachments, sentAttachments } = draftState;
+  const historyEnabled = harness.capabilities.includes("history");
   useEffect(
     () => draftStore.subscribe(() => setDraftState(draftStore.read())),
     [draftStore],
@@ -1656,6 +1657,12 @@ export function Conversation({
     // the effect that reloads history, also discards a stale write from a
     // previous session's request that resolved before this effect ran.
     forwardCursor.current = null;
+    if (!historyEnabled) {
+      setHistory([]);
+      setOlderCursor(null);
+      setHistoryBusy(false);
+      return () => abort.abort();
+    }
     setHistoryBusy(true);
     let retry: number | undefined;
     let attempts = 0;
@@ -1702,11 +1709,11 @@ export function Conversation({
       olderRequest.current?.abort();
       searchRequest.current?.abort();
     };
-  }, [base]);
+  }, [base, historyEnabled]);
   const turnRunning = Boolean(snapshot?.turn?.running);
   useEffect(() => {
     const start = forwardCursor.current;
-    if (turnRunning || start === null) return;
+    if (!historyEnabled || turnRunning || start === null) return;
     const abort = new AbortController();
     void (async () => {
       let cursor = start;
@@ -1739,7 +1746,7 @@ export function Conversation({
       }
     })();
     return () => abort.abort();
-  }, [base, turnRunning]);
+  }, [base, historyEnabled, turnRunning]);
   useEffect(() => {
     const match = /(?:^|\s)@([^\s@]*)$/.exec(draft);
     if (!match?.[1]) {
@@ -2383,42 +2390,44 @@ export function Conversation({
       ) : (
         <div className="conversation-ready">
           <div className="transcript-region">
-            <form
-              className="history-bar"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void runSearch();
-              }}
-            >
-              <label className="sr-only" htmlFor="history-search">
-                Search stored history
-              </label>
-              <input
-                id="history-search"
-                type="search"
-                value={query}
-                maxLength={512}
-                placeholder="Search stored history…"
-                onChange={(event) => {
-                  searchRequest.current?.abort();
-                  searchRequest.current = null;
-                  setSearchBusy(false);
-                  setQuery(event.target.value);
-                  if (results) {
-                    atBottom.current = true;
-                    setShowLatest(false);
-                    setResults(null);
-                  }
+            {historyEnabled && (
+              <form
+                className="history-bar"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void runSearch();
                 }}
-              />
-              <button
-                type="submit"
-                className="secondary"
-                disabled={!query.trim() || searchBusy}
               >
-                Search
-              </button>
-            </form>
+                <label className="sr-only" htmlFor="history-search">
+                  Search stored history
+                </label>
+                <input
+                  id="history-search"
+                  type="search"
+                  value={query}
+                  maxLength={512}
+                  placeholder="Search stored history…"
+                  onChange={(event) => {
+                    searchRequest.current?.abort();
+                    searchRequest.current = null;
+                    setSearchBusy(false);
+                    setQuery(event.target.value);
+                    if (results) {
+                      atBottom.current = true;
+                      setShowLatest(false);
+                      setResults(null);
+                    }
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="secondary"
+                  disabled={!query.trim() || searchBusy}
+                >
+                  Search
+                </button>
+              </form>
+            )}
             <div
               className="transcript"
               ref={scroller}

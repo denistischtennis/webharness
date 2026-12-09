@@ -123,16 +123,22 @@ test("atomically enforces one account budget across concurrent workspace credent
         ({
           id,
           architecture,
+          reasoning,
+          efforts,
           context_length,
           max_output_tokens,
         }: {
           id: string;
           architecture: { input_modalities: string[] };
+          reasoning: boolean;
+          efforts: string[];
           context_length?: number;
           max_output_tokens?: number;
         }) => ({
           id,
           input_modalities: architecture.input_modalities,
+          reasoning,
+          efforts,
           context_length,
           max_output_tokens,
         }),
@@ -141,12 +147,16 @@ test("atomically enforces one account budget across concurrent workspace credent
       {
         id: "fixture/model",
         input_modalities: ["text", "image"],
+        reasoning: true,
+        efforts: ["low", "high"],
         context_length: 131_072,
         max_output_tokens: 16_384,
       },
       {
         id: "fixture/other-model",
         input_modalities: ["text"],
+        reasoning: false,
+        efforts: [],
         context_length: undefined,
         max_output_tokens: undefined,
       },

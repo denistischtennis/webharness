@@ -42,10 +42,11 @@ corepack pnpm build
 docker build -t workspace-harness:local .
 ```
 
-The resulting workspace image provides the pinned OMP, Codex, and Claude Code
-clients plus Node and document-processing dependencies. The sandbox template
-does not inherit the image's apt tooling: only the runner bundle, Node, global
-`node_modules`, and CLI symlinks are copied, and OpenVPN is installed.
+The resulting workspace image provides the pinned OMP, Codex, Claude Code, and
+Grok Build clients plus Node and document-processing dependencies. The sandbox
+template does not inherit the image's apt tooling: only the runner bundle, the
+Node and Grok binaries, global `node_modules`, and CLI symlinks are copied, and
+OpenVPN is installed.
 
 Then prepare the Docker Sandboxes template. The runtime refuses to start
 workspaces unless the global egress policy denies by default:
@@ -59,8 +60,9 @@ scripts/sbx-template.sh workspace-harness-sbx:local
 The script starts from the official `shell` kit, which supplies the privileged
 microVM runtime the workspace needs: full capabilities (including
 `CAP_NET_ADMIN` for TUN), a running Docker engine, and persistent storage. It
-copies the webharness runner bundle, the Node binary, and global `node_modules`
-into the VM filesystem, installs OpenVPN, and snapshots the prepared template.
+copies the webharness runner bundle, the Node and Grok binaries, and global
+`node_modules` into the VM filesystem, installs OpenVPN, and snapshots the
+prepared template.
 Rebuild the template after runner, image, or template-script changes; existing
 sandboxes keep their own disk and are not migrated to a new template.
 
@@ -119,8 +121,13 @@ model before deployment:
 The catalog contains no provider credentials. Owners connect their own keys in
 **Settings → API Keys & Providers** after signing in.
 
-OMP and Codex use OpenAI-compatible providers. Claude Code uses Anthropic
-Messages providers.
+OMP, Codex, and Grok Build use OpenAI-compatible providers. Claude Code uses
+Anthropic Messages providers.
+
+Grok Build reads its models from the gateway catalog into a private
+`$GROK_HOME/config.toml`; the runner strips proxy environment variables for the
+Grok process so its request client reaches the gateway directly. The sandbox
+network policy still enforces egress.
 
 ## 4. Make the model gateway reachable
 
@@ -212,7 +219,7 @@ administrator can invite Owner accounts from **Administration → Accounts**.
 
 1. Connect a provider under **Settings → API Keys & Providers**.
 2. Select an account default model.
-3. Create a workspace and choose OMP, Codex, or Claude Code.
+3. Create a workspace and choose OMP, Codex, Claude Code, or Grok Build.
 4. Open its first session and send a prompt.
 
 The first prompt starts a stopped workspace automatically. Auto-stop is enabled

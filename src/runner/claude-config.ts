@@ -11,6 +11,7 @@ export async function prepareClaudeEnvironment(
   environment: NodeJS.ProcessEnv;
   model: string;
   models: string[];
+  efforts: Record<string, string[]>;
 }> {
   const baseUrl = new URL("/model-gateway", gatewayUrl).href.replace(/\/$/, "");
   const response = await fetch(`${baseUrl}/v1/models`, {
@@ -19,10 +20,25 @@ export async function prepareClaudeEnvironment(
   });
   if (!response.ok)
     throw new Error("Claude Code model catalog is unavailable.");
-  const payload = (await response.json()) as { data?: { id?: unknown }[] };
+  const payload = (await response.json()) as {
+    data?: { id?: unknown; efforts?: unknown }[];
+  };
   const models = (payload.data ?? []).flatMap(({ id }) =>
     typeof id === "string" && id ? [id] : [],
   );
+  const efforts: Record<string, string[]> = {};
+  for (const entry of payload.data ?? []) {
+    if (typeof entry.id !== "string" || !entry.id) continue;
+    if (!Array.isArray(entry.efforts)) continue;
+    const values = [
+      ...new Set(
+        entry.efforts.flatMap((effort) =>
+          typeof effort === "string" && effort.trim() ? [effort.trim()] : [],
+        ),
+      ),
+    ];
+    if (values.length) efforts[entry.id] = values;
+  }
   const model = models[0];
   if (!model)
     throw new Error("Claude Code requires an Anthropic Messages model.");
@@ -35,6 +51,7 @@ export async function prepareClaudeEnvironment(
     configDir,
     model,
     models,
+    efforts,
     environment: {
       ...process.env,
       ANTHROPIC_BASE_URL: baseUrl,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add Grok Build as a first-class ACP harness with `grok agent stdio`, gateway-derived model configuration, model selection, session rehydration, native deletion fallback, and a pinned `1.0.106` binary in the workspace image and sandbox template.
+- Expose reasoning-effort selection for Codex, Claude Code, and Grok Build from the account model catalog. Grok workspaces no longer poll an unavailable history endpoint and spam `404` responses.
 - Run every accounts-mode workspace as a Docker Sandboxes microVM: the runtime now always uses `sbx`, configured through `WH_SBX_TEMPLATE`, `WH_SBX_BIN`, `WH_SBX_MEMORY`, `WH_SBX_CPUS`, and `WH_SBX_VPN_DNS`, and enforces workspace egress on the host for the VPN kill switch. This replaces the previously configured container backend; build the template with `scripts/sbx-template.sh` after `docker build -t workspace-harness:local .`.
 - Remove custom per-workspace Dockerfile builds, image activation, rollback, and reset, along with the **Workspaces → Image** editor. The workspace environment is now the operator-prepared sandbox template; each sandbox still keeps a persistent `/home/node` disk.
 - The workspace image adds the CLI tooling agents expect: `curl`, `wget`, `jq`, `file`, `strace`, `gdb`, `sudo`, `iproute2`, `iputils-ping`, `net-tools`, `rsync`, `unzip`, `zip`, `vim-tiny`, `less`, `openssh-client`; this image-only apt tooling is not copied into the Docker Sandboxes template.

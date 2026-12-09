@@ -151,6 +151,8 @@ export function registerGateway(
               id,
               object: "model",
               owned_by: "workspace-harness",
+              reasoning: configured?.model.reasoning ?? false,
+              efforts: configured?.model.efforts ?? [],
               ...(configured?.model.contextWindow
                 ? { context_length: configured.model.contextWindow }
                 : {}),

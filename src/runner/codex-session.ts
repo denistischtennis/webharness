@@ -35,6 +35,7 @@ type Options = {
   codexHome: string;
   model: string;
   models: string[];
+  efforts?: Record<string, string[]>;
   environment?: NodeJS.ProcessEnv;
 };
 type Pending = {
@@ -261,10 +262,23 @@ export class CodexSession implements HarnessSession {
       if (generation !== this.#generation) return false;
       this.#threadId = response.thread.id;
       this.#projection.hydrate(response.thread.turns ?? []);
-      this.#setConfig(
-        response.model ?? this.#options.model,
-        response.reasoningEffort,
-      );
+      const model = response.model ?? this.#options.model;
+      let effort = response.reasoningEffort ?? null;
+      if (!effort) {
+        const preferred = this.#defaultEffort(model);
+        if (preferred) {
+          try {
+            await rpc.request("thread/settings/update", {
+              threadId: this.#threadId,
+              effort: preferred,
+            });
+            effort = preferred;
+          } catch (failure) {
+            logAdapterFailure("codex.start.effort", failure);
+          }
+        }
+      }
+      this.#setConfig(model, effort);
       if (!saved.trim()) await this.#writeState(response.thread.id);
       this.#ready = true;
       return true;
@@ -455,9 +469,7 @@ export class CodexSession implements HarnessSession {
 
   async configure(input: SessionConfigInput): Promise<boolean> {
     if (
-      input.id !== "model" ||
       typeof input.value !== "string" ||
-      !this.#options.models.includes(input.value) ||
       !this.#ready ||
       !this.#rpc ||
       !this.#threadId ||
@@ -465,17 +477,36 @@ export class CodexSession implements HarnessSession {
     )
       return false;
     try {
-      await this.#rpc.request("thread/settings/update", {
-        threadId: this.#threadId,
-        model: input.value,
-      });
-      this.#setConfig(input.value, this.#effort());
+      if (input.id === "model") {
+        if (!this.#options.models.includes(input.value)) return false;
+        const current = this.#effort();
+        const next = this.#supportedEfforts(input.value).includes(current ?? "")
+          ? current
+          : this.#defaultEffort(input.value);
+        await this.#rpc.request("thread/settings/update", {
+          threadId: this.#threadId,
+          model: input.value,
+          ...(next ? { effort: next } : current ? { effort: null } : {}),
+        });
+        this.#setConfig(input.value, next);
+      } else if (input.id === "effort") {
+        const model = this.#currentModel();
+        if (!model || !this.#supportedEfforts(model).includes(input.value))
+          return false;
+        await this.#rpc.request("thread/settings/update", {
+          threadId: this.#threadId,
+          effort: input.value,
+        });
+        this.#setConfig(model, input.value);
+      } else {
+        return false;
+      }
       this.#notice = null;
       this.#publish();
       return true;
     } catch (failure) {
       logAdapterFailure("codex.configure", failure);
-      this.#notice = "Codex could not change the model.";
+      this.#notice = "Codex could not change the session settings.";
       this.#publish();
       return false;
     }
@@ -770,7 +801,27 @@ export class CodexSession implements HarnessSession {
     return effort?.type === "select" ? effort.currentValue : null;
   }
 
+  #currentModel(): string | null {
+    const model = this.#configOptions.find(({ id }) => id === "model");
+    return model?.type === "select" ? model.currentValue : null;
+  }
+
+  #supportedEfforts(model: string): string[] {
+    return this.#options.efforts?.[model] ?? [];
+  }
+
+  #defaultEffort(model: string): string | null {
+    const efforts = this.#supportedEfforts(model);
+    return efforts.includes("medium") ? "medium" : (efforts[0] ?? null);
+  }
+
   #setConfig(model: string, effort: string | null | undefined): void {
+    const supported = this.#supportedEfforts(model);
+    const efforts =
+      effort && !supported.includes(effort)
+        ? [effort, ...supported]
+        : supported;
+    const current = effort ?? efforts[0] ?? null;
     this.#configOptions = [
       {
         type: "select",
@@ -780,15 +831,18 @@ export class CodexSession implements HarnessSession {
         currentValue: model,
         options: this.#options.models.map((value) => ({ value, name: value })),
       },
-      ...(effort
+      ...(current
         ? [
             {
               type: "select" as const,
               id: "effort",
               name: "Effort",
               category: "thought_level",
-              currentValue: effort,
-              options: [{ value: effort, name: effort }],
+              currentValue: current,
+              options: efforts.map((value) => ({
+                value,
+                name: `${value[0]?.toUpperCase() ?? ""}${value.slice(1)}`,
+              })),
             },
           ]
         : []),

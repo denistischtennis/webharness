@@ -9,6 +9,7 @@ const harnessDefinitions = {
       "attachments",
       "files",
       "harness-settings",
+      "history",
       "notifications",
       "permissions",
       "session-config",
@@ -23,6 +24,7 @@ const harnessDefinitions = {
     capabilities: [
       "attachments",
       "files",
+      "history",
       "notifications",
       "permissions",
       "session-config",
@@ -37,12 +39,21 @@ const harnessDefinitions = {
     capabilities: [
       "attachments",
       "files",
+      "history",
       "notifications",
       "permissions",
       "session-config",
     ],
     modelApiFormat: "anthropic",
     version: "2.1.332",
+  },
+  grok: {
+    name: "Grok Build",
+    agentName: "Grok",
+    protocol: "ACP",
+    capabilities: ["files", "notifications", "permissions", "session-config"],
+    modelApiFormat: "openai",
+    version: "1.0.106",
   },
 } as const;
 
@@ -60,6 +71,7 @@ export type ModelApiFormat = z.infer<typeof modelApiFormat>;
 export const harnessCapability = z.enum([
   "attachments",
   "files",
+  "history",
   "notifications",
   "harness-settings",
   "permissions",

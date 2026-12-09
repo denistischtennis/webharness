@@ -15,6 +15,11 @@ import { prepareCodexHome } from "./codex-config.ts";
 import { CodexSession } from "./codex-session.ts";
 import { readCommandCategories } from "./command-catalog.ts";
 import { gatewayModelsConfig } from "./gateway.ts";
+import {
+  deleteGrokSession,
+  grokEnvironment,
+  prepareGrokHome,
+} from "./grok-config.ts";
 import type { HarnessSession } from "./harness-session.ts";
 import {
   readHarnessSettings,
@@ -179,6 +184,7 @@ const prepareCodex: PrepareHarness = async (context) => {
         codexHome: prepared.home,
         model: prepared.model,
         models: prepared.models,
+        efforts: prepared.efforts,
         environment: context.environment,
       }),
     readSettings: async () => ({ groups: [] }),
@@ -232,8 +238,50 @@ const prepareClaude: PrepareHarness = async (context) => {
         executable: context.environment.WH_CLAUDE_BIN,
         model: prepared.model,
         models: prepared.models,
+        efforts: prepared.efforts,
         environment: prepared.environment,
         mcpServers: context.mcpServers,
+      }),
+    readSettings: async () => ({ groups: [] }),
+  };
+};
+
+const prepareGrok: PrepareHarness = async (context) => {
+  let environment: NodeJS.ProcessEnv;
+  let home: string;
+  if (!context.gatewayUrl && !context.gatewayKey) {
+    home = resolve(
+      context.environment.WH_GROK_HOME ??
+        context.environment.GROK_HOME ??
+        join(context.environment.HOME ?? "/home/node", ".grok"),
+    );
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    environment = grokEnvironment(home, context.environment);
+  } else {
+    const { url, key } = gateway("grok", context);
+    ({ home, environment } = await prepareGrokHome(
+      context.stateDir,
+      url,
+      key,
+      context.environment,
+    ));
+  }
+  return {
+    id: "grok",
+    version: sharedHarnessRegistry.grok.version,
+    createSession: (stateFile, sessionCwd) =>
+      new Session({
+        cwd: sessionCwd ?? context.cwd,
+        command: context.environment.WH_GROK_BIN || "grok",
+        commandArgs: ["agent", "stdio"],
+        agentName: sharedHarnessRegistry.grok.agentName,
+        stateFile,
+        mcpServers: context.mcpServers,
+        environment,
+        deleteMethod: "x.ai/session/delete",
+        deleteFallback: (sessionId) => deleteGrokSession(home, sessionId),
+        turnStallMs: Number(context.environment.WH_TURN_STALL_MS) || undefined,
+        commandCategories: async () => new Map<string, string>(),
       }),
     readSettings: async () => ({ groups: [] }),
   };
@@ -244,4 +292,5 @@ export const runnerHarnessRegistry = {
   omp: prepareOmp,
   codex: prepareCodex,
   claude: prepareClaude,
+  grok: prepareGrok,
 } satisfies Record<HarnessId, PrepareHarness>;

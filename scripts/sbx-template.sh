@@ -43,6 +43,7 @@ container="$(docker create "$image")"
 mkdir -p "$bundle_dir/opt" "$bundle_dir/usr/local/bin" "$bundle_dir/usr/local/lib"
 docker cp "$container:/opt/workspace-harness" "$bundle_dir/opt/workspace-harness"
 docker cp "$container:/usr/local/bin/node" "$bundle_dir/usr/local/bin/node"
+docker cp "$container:/usr/local/bin/grok" "$bundle_dir/usr/local/bin/grok"
 docker cp "$container:/usr/local/lib/node_modules" \
   "$bundle_dir/usr/local/lib/node_modules"
 ln -s ../lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js \
@@ -67,6 +68,7 @@ sbx exec -u root "$sandbox" -- sh -c '
   tar -C / -xf /tmp/webharness-bundle.tar
   rm -f /tmp/webharness-bundle.tar
   chmod 755 /usr/local/bin/node
+  chmod 755 /usr/local/bin/grok
   ln -sf ../lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js /usr/local/bin/omp
   ln -sf ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex
   ln -sf ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude

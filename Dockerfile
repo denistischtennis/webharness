@@ -4,7 +4,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
    ca-certificates chromium chromium-driver fonts-liberation fonts-noto-color-emoji git \
    curl file gdb iproute2 iptables iputils-ping jq less net-tools openvpn openssh-client procps \
-   rsync strace sudo unzip vim-tiny wget zip \
+   rsync strace sudo unzip vim-tiny wget zip zstd \
    imagemagick libreoffice-calc libreoffice-impress libreoffice-writer \
    make pandoc poppler-utils python3 python3-defusedxml python3-lxml python3-openpyxl \
    python3-pandas python3-pip python3-pypdf python3-reportlab qpdf tesseract-ocr g++ \
@@ -31,6 +31,13 @@ RUN apt-get update \
     pypdfium2==5.1.0 \
     python-pptx==1.0.2 \
     pytesseract==0.3.13
+
+ARG GROK_VERSION=1.0.106
+RUN curl -fsSL "https://x.ai/cli/grok-${GROK_VERSION}-linux-x86_64.zst" \
+    -o /tmp/grok.zst \
+ && zstd -dc /tmp/grok.zst > /usr/local/bin/grok \
+ && chmod 755 /usr/local/bin/grok \
+ && rm /tmp/grok.zst
 
 RUN for name in chromium-browser chrome google-chrome google-chrome-stable; do \
     printf '#!/bin/sh\n# Workspace containers drop all capabilities, so the Chromium setuid/userns\n# sandbox cannot work and the Docker 64 MiB /dev/shm default is too small:\n# always pass both flags.\nexec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage "$@"\n' > "/usr/local/bin/$name"; \

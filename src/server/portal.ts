@@ -605,10 +605,12 @@ export async function registerPortal(
         )
       : null;
     const modern = query.data.schema === "2";
+    const legacyHarness = ({ id }: { id: HarnessId }) =>
+      id === "omp" || id === "codex";
     const workspaces = actor
       ? accounts
           .workspaces(actor)
-          .filter(({ harness }) => modern || harness !== "claude")
+          .filter(({ harness }) => modern || legacyHarness({ id: harness }))
       : [];
     if (actor)
       await Promise.all(
@@ -628,9 +630,7 @@ export async function registerPortal(
       mode: "accounts",
       account,
       workspaces,
-      harnesses: modern
-        ? harnessCatalog
-        : harnessCatalog.filter(({ id }) => id !== "claude"),
+      harnesses: modern ? harnessCatalog : harnessCatalog.filter(legacyHarness),
       models: modern
         ? catalogs.models
         : catalogs.models.filter(({ apiFormat }) => apiFormat === "openai"),

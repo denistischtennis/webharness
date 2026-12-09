@@ -40,6 +40,10 @@ type Options = {
   mcpServers: McpServer[];
   agentDir?: string;
   environment?: NodeJS.ProcessEnv;
+  agentName?: string;
+  commandArgs?: readonly string[];
+  deleteMethod?: string;
+  deleteFallback?: (sessionId: string) => Promise<boolean>;
   turnStallMs?: number;
   commandCategories: (
     names: readonly string[],
@@ -200,12 +204,13 @@ export class Session implements HarnessSession {
     if (this.#turnId) this.#armTurnStall(generation);
   }
 
-  /** The omp-native session id once the ACP handshake completed. */
+  /** The native session id once the ACP handshake completed. */
   get nativeSessionId(): string | null {
     return this.#sessionId;
   }
 
   snapshot(): SessionSnapshot {
+    const agentName = this.#options.agentName ?? "omp";
     return {
       workspace: basename(this.#options.cwd) || this.#options.cwd,
       status: this.#permissions.size
@@ -219,10 +224,10 @@ export class Session implements HarnessSession {
       entries: this.#projection.entries,
       permission: this.#permissions.values().next().value?.view ?? null,
       notice: this.#starting
-        ? "Connecting to omp…"
+        ? `Connecting to ${agentName}…`
         : (this.#notice ??
           (this.#projection.clipped
-            ? "Showing recent entries. The full history is stored by omp."
+            ? `Showing recent entries. The full history is stored by ${agentName}.`
             : null)),
       capabilities: { steer: this.#steerSupported },
       configOptions: this.#configOptions,
@@ -299,6 +304,8 @@ export class Session implements HarnessSession {
       agentDir,
       environment = globalThis.process.env,
     } = this.#options;
+    const agentName = this.#options.agentName ?? "omp";
+    const commandArgs = this.#options.commandArgs ?? ["acp"];
     let connected = false;
     try {
       const saved = await readFile(stateFile, "utf8").catch(
@@ -308,7 +315,7 @@ export class Session implements HarnessSession {
         },
       );
       if (generation !== this.#generation) return false;
-      const process = spawn(command, ["acp"], {
+      const process = spawn(command, commandArgs, {
         cwd,
         env: agentDir
           ? { ...environment, PI_CODING_AGENT_DIR: agentDir }
@@ -329,7 +336,7 @@ export class Session implements HarnessSession {
       process.once("error", () =>
         this.#disconnect(
           generation,
-          "Could not start omp. Check the runner configuration.",
+          `Could not start ${agentName}. Check the runner configuration.`,
         ),
       );
       const link = client()
@@ -410,14 +417,14 @@ export class Session implements HarnessSession {
         () =>
           this.#disconnect(
             generation,
-            "omp did not finish its startup handshake.",
+            `${agentName} did not finish its startup handshake.`,
           ),
         30_000,
       );
       void link.closed.then(() =>
         this.#disconnect(
           generation,
-          "The omp process disconnected. No prompt was replayed.",
+          `The ${agentName} process disconnected. No prompt was replayed.`,
         ),
       );
       try {
@@ -436,7 +443,7 @@ export class Session implements HarnessSession {
           steering.supported === true;
         if (saved.trim()) {
           if (!init.agentCapabilities?.loadSession)
-            throw new Error("omp does not support session/load");
+            throw new Error(`${agentName} does not support session/load`);
           this.#sessionId = saved.trim();
           const response = await link.agent.request("session/load", {
             sessionId: this.#sessionId,
@@ -469,7 +476,7 @@ export class Session implements HarnessSession {
     } catch {
       this.#disconnect(
         generation,
-        "Could not open the omp session. Check the configured workspace and provider setup.",
+        `Could not open the ${agentName} session. Check the configured workspace and provider setup.`,
       );
     } finally {
       if (generation === this.#generation) {
@@ -806,20 +813,23 @@ export class Session implements HarnessSession {
     if (this.#turnId || this.#permissions.size) return false;
     const nativeSessionId = this.#sessionId;
     let deletedRemotely = false;
-    if (
-      removeNative &&
-      nativeSessionId !== null &&
-      this.#deleteSupported &&
-      this.#connection
-    ) {
-      try {
-        await this.#connection.agent.request("session/delete", {
-          sessionId: nativeSessionId,
-        });
-        deletedRemotely = true;
-      } catch {
-        return false;
+    if (removeNative && nativeSessionId !== null) {
+      const method =
+        this.#connection &&
+        (this.#deleteSupported ? "session/delete" : this.#options.deleteMethod);
+      if (method) {
+        try {
+          await this.#connection?.agent.request<unknown, { sessionId: string }>(
+            method,
+            { sessionId: nativeSessionId },
+          );
+          deletedRemotely = true;
+        } catch {
+          if (!this.#options.deleteFallback) return false;
+        }
       }
+      if (!deletedRemotely && this.#options.deleteFallback)
+        deletedRemotely = await this.#options.deleteFallback(nativeSessionId);
     }
     this.#disconnect(this.#generation, "The session was deleted.");
     // A disconnected or older agent cannot delete through ACP; remove the

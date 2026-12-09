@@ -125,6 +125,10 @@ test("Codex sessions isolate approvals, persist threads, and hydrate native hist
     codexHome: join(root, "codex-home"),
     model: "fixture/model",
     models: ["fixture/model", "fixture/second"],
+    efforts: {
+      "fixture/model": ["low", "medium", "high"],
+      "fixture/second": ["low", "high"],
+    },
     environment: { ...process.env },
   });
   const first = new CodexSession(options("first"));
@@ -143,6 +147,23 @@ test("Codex sessions isolate approvals, persist threads, and hydrate native hist
     { value: "fixture/model", name: "fixture/model" },
     { value: "fixture/second", name: "fixture/second" },
   ]);
+  const effortOption = first
+    .snapshot()
+    .configOptions.find(({ id }) => id === "effort");
+  assert.equal(effortOption?.type, "select");
+  assert.equal(effortOption?.currentValue, "high");
+  assert.deepEqual(
+    effortOption?.type === "select"
+      ? effortOption.options.map(({ value }) => value)
+      : [],
+    ["low", "medium", "high"],
+  );
+  assert.equal(await first.configure({ id: "effort", value: "low" }), true);
+  assert.equal(
+    first.snapshot().configOptions.find(({ id }) => id === "effort")
+      ?.currentValue,
+    "low",
+  );
   assert.deepEqual(first.snapshot().commands, [
     {
       name: "compact",
@@ -165,6 +186,11 @@ test("Codex sessions isolate approvals, persist threads, and hydrate native hist
     first.snapshot().configOptions.find(({ id }) => id === "model")
       ?.currentValue,
     "fixture/second",
+  );
+  assert.equal(
+    first.snapshot().configOptions.find(({ id }) => id === "effort")
+      ?.currentValue,
+    "low",
   );
   assert.equal(
     await first.prompt({ id: randomUUID(), text: "first", files: [] }),

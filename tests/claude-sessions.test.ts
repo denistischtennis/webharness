@@ -225,6 +225,10 @@ test("Claude sessions resume native history, isolate approval, cancel, and delet
     configDir: join(root, "config"),
     model: "anthropic/model",
     models: ["anthropic/model", "anthropic/second"],
+    efforts: {
+      "anthropic/model": ["low", "medium", "high"],
+      "anthropic/second": ["low", "high"],
+    },
     environment: { ...process.env },
     mcpServers: [],
     native,
@@ -252,6 +256,17 @@ test("Claude sessions resume native history, isolate approval, cancel, and delet
     JSON.parse(await readFile(stateFile, "utf8")).sessionId,
     nativeSessionId,
   );
+  const effortOption = first
+    .snapshot()
+    .configOptions.find(({ id }) => id === "effort");
+  assert.equal(effortOption?.type, "select");
+  assert.equal(effortOption?.currentValue, "auto");
+  assert.equal(await first.configure({ id: "effort", value: "high" }), true);
+  assert.equal(
+    first.snapshot().configOptions.find(({ id }) => id === "effort")
+      ?.currentValue,
+    "high",
+  );
   assert.equal(
     await first.configure({ id: "model", value: "anthropic/second" }),
     true,
@@ -261,6 +276,7 @@ test("Claude sessions resume native history, isolate approval, cancel, and delet
     await first.prompt({ id: randomUUID(), text: "stop", files: [] }),
     "accepted",
   );
+  assert.equal(native.turns.at(-1)?.options.effort, "high");
   await waitFor(
     () => first.snapshot().permission !== null,
     "Claude stop approval",
@@ -290,6 +306,11 @@ test("Claude sessions resume native history, isolate approval, cancel, and delet
     resumed.snapshot().configOptions.find(({ id }) => id === "model")
       ?.currentValue,
     "anthropic/second",
+  );
+  assert.equal(
+    resumed.snapshot().configOptions.find(({ id }) => id === "effort")
+      ?.currentValue,
+    "high",
   );
   const history = await resumed.history({ direction: "backward", limit: 20 });
   assert.ok(

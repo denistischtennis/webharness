@@ -283,3 +283,71 @@ test("rejects incomplete Claude gateway configuration and catalogs", async (t) =
     /Claude Code requires an Anthropic Messages model/,
   );
 });
+
+test("prepares Grok through the gateway model catalog", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "wh-harness-grok-gateway-"));
+  const catalog = await gateway(200, {
+    data: [{ id: "grok-first", context_length: 128000 }, { id: "grok-second" }],
+  });
+  t.after(async () => {
+    await catalog.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const prepared = await runnerHarnessRegistry.grok({
+    cwd: dir,
+    stateDir: join(dir, "state"),
+    environment: {
+      HTTP_PROXY: "http://proxy.invalid",
+      WH_MODEL_GATEWAY_KEY: "gateway-key",
+    },
+    mcpServers: [],
+    gatewayUrl: catalog.url,
+    gatewayKey: "gateway-key",
+  });
+  assert.equal(prepared.id, "grok");
+  assert.equal(prepared.version, "1.0.106");
+  assert.deepEqual(await prepared.readSettings(), { groups: [] });
+  assert.ok(prepared.createSession(join(dir, "grok.state")) instanceof Session);
+  const config = await readFile(
+    join(dir, "state", "grok-home", "config.toml"),
+    "utf8",
+  );
+  assert.match(config, /^default = "grok-first"$/m);
+  assert.match(config, /^context_window = 128000$/m);
+  assert.equal(
+    (await stat(join(dir, "state", "grok-home"))).mode & 0o777,
+    0o700,
+  );
+  assert.deepEqual(catalog.requests, [
+    "GET /model-gateway/v1/models Bearer gateway-key",
+  ]);
+  await assert.rejects(
+    runnerHarnessRegistry.grok({
+      cwd: dir,
+      stateDir: join(dir, "missing-key"),
+      environment: {},
+      mcpServers: [],
+      gatewayUrl: catalog.url,
+    }),
+    /requires the model gateway/,
+  );
+});
+
+test("uses the native Grok home without a gateway", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "wh-harness-grok-native-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const home = join(dir, "grok-home");
+  const prepared = await runnerHarnessRegistry.grok({
+    cwd: dir,
+    stateDir: join(dir, "state"),
+    environment: {
+      WH_GROK_HOME: home,
+      WH_GROK_BIN: "/usr/local/bin/grok",
+      HTTP_PROXY: "http://proxy.invalid",
+    },
+    mcpServers: [],
+  });
+  assert.equal(prepared.id, "grok");
+  assert.equal((await stat(home)).mode & 0o777, 0o700);
+  assert.ok(prepared.createSession(join(dir, "grok.state")) instanceof Session);
+});
