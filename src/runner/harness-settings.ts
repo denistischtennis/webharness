@@ -43,7 +43,8 @@ const definitions = [
     key: "defaultThinkingLevel",
     group: "AI Model Defaults",
     label: "Reasoning",
-    description: "Default effort level for thinking-capable models.",
+    description:
+      "Default effort level for thinking-capable models. A model without it uses the closest supported level.",
     scope: "global",
     type: "select",
     options: reasoningEffortValues.map((value) => [

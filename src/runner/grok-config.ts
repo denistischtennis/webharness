@@ -81,11 +81,47 @@ function effortLabel(value: string): string {
 
 const defaultEffortFile = "default-effort";
 
+const effortRank = new Map(
+  reasoningEffortValues.map((value, index) => [value, index]),
+);
+
+/**
+ * Grok rejects reasoning efforts its model does not declare, so an account
+ * default outside the model's range is clamped to the closest declared level:
+ * levels above the range fall to its highest effort (`max` -> `xhigh` on a
+ * model that tops out at `xhigh`), levels below rise to its lowest. Unknown
+ * free-form efforts keep the `medium`/first fallback.
+ */
 function preferredEffort(
   values: string[],
   preferred: string | null,
 ): string | undefined {
+  if (!values.length) return undefined;
   if (preferred && values.includes(preferred)) return preferred;
+  const target =
+    preferred === null || preferred === "auto"
+      ? undefined
+      : effortRank.get(preferred);
+  if (target !== undefined) {
+    let below: string | undefined;
+    let belowRank = -1;
+    let above: string | undefined;
+    let aboveRank = Number.POSITIVE_INFINITY;
+    for (const value of values) {
+      const rank = effortRank.get(value);
+      if (rank === undefined) continue;
+      if (rank <= target && rank > belowRank) {
+        below = value;
+        belowRank = rank;
+      }
+      if (rank >= target && rank < aboveRank) {
+        above = value;
+        aboveRank = rank;
+      }
+    }
+    if (below !== undefined) return below;
+    if (above !== undefined) return above;
+  }
   return values.includes("medium") ? "medium" : values[0];
 }
 
@@ -145,7 +181,8 @@ export function grokSettings(defaultEffort: string): HarnessSettingsResponse {
           {
             id: "reasoning",
             label: "Reasoning",
-            description: "Default effort level for thinking-capable models.",
+            description:
+              "Default effort level for thinking-capable models. A model without it uses the closest supported level.",
             scope: "global",
             type: "select",
             value: defaultEffort,

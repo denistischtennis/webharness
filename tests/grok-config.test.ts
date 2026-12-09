@@ -153,6 +153,50 @@ test("keeps the account default reasoning effort across Grok restarts", async (t
   );
 });
 
+test("clamps the account default to the closest declared effort", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "wh-grok-clamp-"));
+  const catalog = await gateway(200, {
+    data: [
+      { id: "local/halogen", efforts: ["low", "medium", "high", "xhigh"] },
+      { id: "airouter/high-only", efforts: ["high", "xhigh"] },
+    ],
+  });
+  t.after(async () => {
+    await catalog.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const prepared = await prepareGrokHome(dir, catalog.url, "gateway-key", {});
+  await prepared.setDefaultEffort("max");
+  const config = await readFile(join(prepared.home, "config.toml"), "utf8");
+  assert.equal(
+    config.match(/default = true/g)?.length,
+    2,
+    "every Grok model marks one default effort",
+  );
+  assert.doesNotMatch(
+    config,
+    /value = "medium", label = "Medium Effort", default = true/,
+  );
+  assert.equal(
+    config.match(
+      /value = "xhigh", label = "Extra High Effort", default = true/g,
+    )?.length,
+    2,
+    "max clamps down to xhigh on models that top out at xhigh",
+  );
+  await prepared.setDefaultEffort("low");
+  const clampedUp = await readFile(join(prepared.home, "config.toml"), "utf8");
+  assert.match(
+    clampedUp,
+    /value = "low", label = "Low Effort", default = true/,
+  );
+  assert.match(
+    clampedUp,
+    /value = "high", label = "High Effort", default = true/,
+  );
+  assert.equal(await prepared.readDefaultEffort(), "low");
+});
+
 test("rejects unavailable and empty Grok catalogs", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "wh-grok-errors-"));
   const unavailable = await gateway(503, {});

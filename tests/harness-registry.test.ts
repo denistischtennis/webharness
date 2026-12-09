@@ -312,7 +312,8 @@ test("prepares Grok through the gateway model catalog", async (t) => {
     {
       id: "reasoning",
       label: "Reasoning",
-      description: "Default effort level for thinking-capable models.",
+      description:
+        "Default effort level for thinking-capable models. A model without it uses the closest supported level.",
       scope: "global",
       type: "select",
       value: "auto",
