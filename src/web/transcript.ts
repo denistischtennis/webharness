@@ -98,8 +98,17 @@ export function mergeTranscript(
     return candidate ? preferLive(entry, candidate) : entry;
   });
   const ids = new Set(mergedHistory.map(({ id }) => id));
+  // Entries beyond the matched run can still duplicate a history entry whose
+  // projection id differs; drop every live entry whose content already
+  // renders in mergedHistory instead of appending a second bubble.
   return [
     ...mergedHistory,
-    ...live.slice(overlap).filter(({ id }) => !ids.has(id)),
+    ...live
+      .slice(overlap)
+      .filter(
+        (entry) =>
+          !ids.has(entry.id) &&
+          !mergedHistory.some((candidate) => compatible(candidate, entry)),
+      ),
   ];
 }

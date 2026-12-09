@@ -221,3 +221,14 @@ test("returns the visible transcript unchanged without a pending prompt", () => 
   const entries: SessionEntry[] = [assistant("one", "first")];
   assert.equal(pendingTranscriptEntries(entries, null), entries);
 });
+
+test("drops a live entry whose content exists at another history position", () => {
+  const first = assistant("native-1", "one");
+  const second = assistant("native-2", "two");
+  const liveFirst = assistant("projection-a", "two");
+  const liveSecond = assistant("projection-b", "one");
+  assert.deepEqual(mergeTranscript([first, second], [liveFirst, liveSecond]), [
+    first,
+    second,
+  ]);
+});
