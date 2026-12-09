@@ -46,7 +46,7 @@ The resulting workspace image provides the pinned OMP and Grok Build clients
 plus Node and document-processing dependencies. The sandbox
 template does not inherit the image's apt tooling: only the runner bundle, the
 Node and Grok binaries, global `node_modules`, and CLI symlinks are copied, and
-OpenVPN is installed.
+OpenVPN, `python3-dev`, and IDA's X/GL/font runtime libraries are installed.
 
 Then prepare the Docker Sandboxes template. The runtime refuses to start
 workspaces unless the global egress policy denies by default:
