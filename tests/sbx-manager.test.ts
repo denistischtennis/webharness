@@ -253,6 +253,50 @@ test("kill switch without a profile blocks egress and can be disabled", async (t
   await manager.delete(id);
 });
 
+test("a VPN profile allows every destination through the tunnel", async (t) => {
+  const fixture = await createFixture();
+  const manager = new SbxWorkspaceManager(config(fixture.fake));
+  t.after(async () => {
+    manager.close();
+    await rm(fixture.root, { recursive: true, force: true });
+  });
+  await manager.verify();
+  const id = randomUUID();
+  await manager.register(
+    workspaceRegistrationInput.parse({
+      id,
+      accountId: randomUUID(),
+      harness: "omp",
+      autoStop: true,
+      ports: [],
+      vpnEnabled: true,
+      vpnConfig: "client\nremote 203.0.113.9 1194 tcp\n",
+      vpnAuth: "user\npass\n",
+    }),
+  );
+  await manager.start(id);
+  let rules: {
+    applies_to?: string;
+    decision?: string;
+    resources?: string[];
+  }[] = [];
+  try {
+    rules = JSON.parse(
+      await readFile(join(fixture.state, "policy.json"), "utf8"),
+    ) as typeof rules;
+  } catch {}
+  assert.deepEqual(
+    rules
+      .filter(
+        (rule) =>
+          rule.applies_to === `sandbox:wh-${id}` && rule.decision === "allow",
+      )
+      .map(({ resources }) => resources),
+    [["**"]],
+  );
+  await manager.delete(id);
+});
+
 test("idle sweep does not stop a busy runner and stops an idle one", async (t) => {
   const fixture = await createFixture();
   let now = Date.now();

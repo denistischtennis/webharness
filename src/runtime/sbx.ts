@@ -940,10 +940,12 @@ export class SbxWorkspaceManager implements WorkspaceRuntime {
   }
 
   /**
-   * With the kill switch enabled, only the VPN remotes and model gateway are
-   * allowed. Without a profile, the gateway is the only exception; without the
-   * kill switch, the workspace is an ordinary internet client. The policy lives
-   * on the host, so a root agent cannot widen it.
+   * With a VPN profile attached, the whole address space is allowed and
+   * routing decides the path: internet through the tunnel, local networks
+   * direct. Without a profile the kill switch keeps only the model control
+   * plane reachable, and a disabled kill switch makes the workspace an
+   * ordinary internet client. The policy lives on the host, so a root agent
+   * cannot widen it.
    */
   async #syncNetworkPolicy(id: string): Promise<void> {
     if (process.env.WH_SBX_ALLOW_DEFAULT_EGRESS === "1") return;
@@ -956,12 +958,11 @@ export class SbxWorkspaceManager implements WorkspaceRuntime {
     if (tunneled && endpoints.length === 0)
       throw new ConflictError("The VPN profile has no remote endpoint.");
     let targets: string[];
-    if (!enabled) {
-      // The global policy stays deny-all; this scoped allow makes the ordinary
-      // non-VPN case work.
+    if (tunneled || !enabled) {
+      // Tunnel or plain client: every destination is reachable. Restricting
+      // a tunneled workspace to the VPN endpoints turned every other site
+      // into a per-domain approval prompt even though the route exists.
       targets = ["**"];
-    } else if (tunneled) {
-      targets = await this.#vpnTargets(endpoints);
     } else {
       // Kill switch without a profile: keep the local model control plane
       // reachable, but block all internet egress.
