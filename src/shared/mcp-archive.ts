@@ -2,7 +2,7 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import JSZip from "jszip";
 import { z } from "zod";
-import { harnessId } from "./harness.ts";
+import { type HarnessId, harnessId } from "./harness.ts";
 import { readZipEntry } from "./zip-entry.ts";
 
 const packageId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
@@ -18,12 +18,24 @@ const relativeEntry = z
     "MCP entry must be a safe relative path.",
   );
 
+// Archives created before the Codex/Claude harnesses were removed can still
+// name them. Keep stored packages readable and drop harnesses that no longer exist.
+const archiveHarnesses = z
+  .array(z.enum(["omp", "codex", "claude", "grok"]))
+  .min(1)
+  .transform((ids) => {
+    const supported = ids.filter(
+      (id): id is HarnessId => harnessId.safeParse(id).success,
+    );
+    return supported.length ? supported : (["omp"] as HarnessId[]);
+  });
+
 export const mcpPackageMetadata = z
   .object({
     id: packageId,
     name: z.string().min(1).max(200),
     description: z.string().min(1).max(2_000),
-    harnesses: z.array(harnessId).min(1).max(2),
+    harnesses: archiveHarnesses,
     entry: relativeEntry,
   })
   .strict();
