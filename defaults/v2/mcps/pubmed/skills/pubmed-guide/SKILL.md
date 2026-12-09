@@ -1,10 +1,11 @@
 ---
+
 name: pubmed-guide
 description: PubMed query syntax, identifier crosswalks, and gates for the pubmed_* tools over PubMed, PubMed Central, Europe PMC, and NIH iCite. Use when building a MeSH-based or systematic search, resolving a reference list or DOIs to PMIDs, judging how cited an article is, getting full text, or finding preprints and records PubMed lacks.
 license: Apache-2.0
 metadata:
-  author: cyanheads
-  version: "1.1"
+author: cyanheads
+version: "1.1"
 ---
 
 ## Scope
@@ -17,14 +18,14 @@ Biomedical literature: PubMed records (MEDLINE, PubMed Central, NCBI Bookshelf),
 
 ## Identifiers
 
-| ID | Form | Comes from |
-|:--|:--|:--|
-| PMID | digits | `pubmed_search_articles`, `pubmed_lookup_citation`, a `MED` hit of `pubmed_europepmc_search` (its `epmcId` is the PMID) |
-| PMCID | `PMC` + digits | `pmcId` on `pubmed_fetch_articles` records, search summaries, and `pubmed_find_related` rows; `pubmed_convert_ids` |
-| DOI | `10.…/…`; `pubmed_convert_ids` and `pubmed_fetch_fulltext` also read its `https://doi.org/…` link or `doi:` form as the bare DOI | `doi` on `pubmed_fetch_articles` records, search summaries, `pubmed_find_related` rows, and Europe PMC hits |
-| Europe PMC `source` + `epmcId` | `PPR1306463` | `pubmed_europepmc_search` hits only; preprints and patents often carry no PMID or DOI |
-| MeSH record | descriptor name, or the clause in `searchTerm` | `name` and `searchTerm` on `pubmed_lookup_mesh` results |
-| ORCID | `0000-0002-5446-9969` | `orcid` on `pubmed_fetch_articles` authors, when the record carries one |
+| ID                             | Form                                                                                                                             | Comes from                                                                                                              |
+| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| PMID                           | digits                                                                                                                           | `pubmed_search_articles`, `pubmed_lookup_citation`, a `MED` hit of `pubmed_europepmc_search` (its `epmcId` is the PMID) |
+| PMCID                          | `PMC` + digits                                                                                                                   | `pmcId` on `pubmed_fetch_articles` records, search summaries, and `pubmed_find_related` rows; `pubmed_convert_ids`      |
+| DOI                            | `10.…/…`; `pubmed_convert_ids` and `pubmed_fetch_fulltext` also read its `https://doi.org/…` link or `doi:` form as the bare DOI | `doi` on `pubmed_fetch_articles` records, search summaries, `pubmed_find_related` rows, and Europe PMC hits             |
+| Europe PMC `source` + `epmcId` | `PPR1306463`                                                                                                                     | `pubmed_europepmc_search` hits only; preprints and patents often carry no PMID or DOI                                   |
+| MeSH record                    | descriptor name, or the clause in `searchTerm`                                                                                   | `name` and `searchTerm` on `pubmed_lookup_mesh` results                                                                 |
+| ORCID                          | `0000-0002-5446-9969`                                                                                                            | `orcid` on `pubmed_fetch_articles` authors, when the record carries one                                                 |
 
 Crosswalks:
 
@@ -36,20 +37,20 @@ Crosswalks:
 
 ### Building a PubMed search
 
-| Syntax | Matches |
-|:--|:--|
-| `term[tiab]`, `term[ti]` | title and abstract words; title only |
-| `"a b"[tiab:~3]` | both words within 3 of each other |
-| `"Name"[mh]`, `[mh:noexp]`, `[majr]` | MeSH heading plus every narrower heading; the heading alone; as a major topic |
-| `"Name"[pa]` | records indexed with any substance that has that pharmacological action |
-| `"Name"[nm]` | records indexed with that supplementary concept (a drug or chemical with no descriptor; a `chemicals` entry on `pubmed_fetch_articles` with a `C` UI); no `[mh]` clause matches one |
-| `"Heading/qualifier"[mh]` | the heading restricted to one subheading, the qualifier taken from the exact match's `subheadings` |
-| `"Randomized Controlled Trial"[pt]` | publication type |
-| `McMurray JJ[au]`, `<orcid>[auid]` | author name; author ORCID |
-| `"N Engl J Med"[ta]` | journal abbreviation |
-| `2019[dp]`, `2026/10/20:2026/10/31[edat]` | publication date; date added to PubMed (ranges as `start:end`) |
-| `<doi>[doi]` | DOI |
-| `pubmed pmc[sb]` | records with a PMC copy |
+| Syntax                                    | Matches                                                                                                                                                                             |
+| :---------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `term[tiab]`, `term[ti]`                  | title and abstract words; title only                                                                                                                                                |
+| `"a b"[tiab:~3]`                          | both words within 3 of each other                                                                                                                                                   |
+| `"Name"[mh]`, `[mh:noexp]`, `[majr]`      | MeSH heading plus every narrower heading; the heading alone; as a major topic                                                                                                       |
+| `"Name"[pa]`                              | records indexed with any substance that has that pharmacological action                                                                                                             |
+| `"Name"[nm]`                              | records indexed with that supplementary concept (a drug or chemical with no descriptor; a `chemicals` entry on `pubmed_fetch_articles` with a `C` UI); no `[mh]` clause matches one |
+| `"Heading/qualifier"[mh]`                 | the heading restricted to one subheading, the qualifier taken from the exact match's `subheadings`                                                                                  |
+| `"Randomized Controlled Trial"[pt]`       | publication type                                                                                                                                                                    |
+| `McMurray JJ[au]`, `<orcid>[auid]`        | author name; author ORCID                                                                                                                                                           |
+| `"N Engl J Med"[ta]`                      | journal abbreviation                                                                                                                                                                |
+| `2019[dp]`, `2026/10/20:2026/10/31[edat]` | publication date; date added to PubMed (ranges as `start:end`)                                                                                                                      |
+| `<doi>[doi]`                              | DOI                                                                                                                                                                                 |
+| `pubmed pmc[sb]`                          | records with a PMC copy                                                                                                                                                             |
 
 - **Read `notice` before using a count.** It flags a field tag PubMed did not recognize and searched as free text (`heart failure[xyz]` returned 385,186 unrestricted records) and a clause that matched nothing, with advice by the clause's field: resolve a MeSH-vocabulary clause with `pubmed_lookup_mesh` and search its `searchTerm`, give a journal as its NLM abbreviation (`N Engl J Med`) or ISSN, and a language as its English name or three-letter code (`english`, `eng`; `en` matches nothing). Fix the query; never report that count. A page that reaches PubMed's 9,999-record window says how many matches no `offset` reaches; split the query by `dateRange`.
 - **Screen by language from the results.** Search summaries and `pubmed_find_related` rows carry `languages` (NLM codes such as `ger`), so `pubmed_fetch_articles` is not needed for it. A record in another language that NLM has indexed has an English `title`, usually in square brackets; a recent one not yet indexed can still show its original-language title, so screen on `languages`, not on the title.

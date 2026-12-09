@@ -288,7 +288,7 @@ test("persists and renders the Grok approval mode", async (t) => {
     await rm(dir, { recursive: true, force: true });
   });
   const prepared = await prepareGrokHome(dir, catalog.url, "gateway-key", {});
-  assert.equal(await prepared.readApprovalMode(), "ask");
+  assert.equal(await prepared.readApprovalMode(), "always-ask");
   assert.match(
     await readFile(join(prepared.home, "config.toml"), "utf8"),
     /^\[ui\]$/m,
@@ -300,11 +300,11 @@ test("persists and renders the Grok approval mode", async (t) => {
   assert.equal(
     await writeGrokSetting(prepared, {
       id: "approval-mode",
-      value: "always-approve",
+      value: "yolo",
     }),
     true,
   );
-  assert.equal(await prepared.readApprovalMode(), "always-approve");
+  assert.equal(await prepared.readApprovalMode(), "yolo");
   assert.equal(
     (await stat(join(prepared.home, "approval-mode"))).mode & 0o777,
     0o600,
@@ -322,10 +322,10 @@ test("persists and renders the Grok approval mode", async (t) => {
     false,
   );
   const restarted = await prepareGrokHome(dir, catalog.url, "gateway-key", {});
-  assert.equal(await restarted.readApprovalMode(), "always-approve");
+  assert.equal(await restarted.readApprovalMode(), "yolo");
   const group = grokSettings(
     await restarted.readDefaultEffort(),
     await restarted.readApprovalMode(),
   ).groups.find(({ id }) => id === "Tool Safety & Approvals");
-  assert.equal(group?.settings[0]?.value, "always-approve");
+  assert.equal(group?.settings[0]?.value, "yolo");
 });

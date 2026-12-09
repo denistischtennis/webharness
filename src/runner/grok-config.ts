@@ -168,7 +168,14 @@ export interface GrokHome {
 
 /** The account-global Grok controls, persisted next to the Grok home. */
 const approvalModeFile = "approval-mode";
-const grokApprovalModes = ["ask", "always-approve"];
+const approvalModeValues = ["always-ask", "always-ask-cached", "write", "yolo"];
+
+/** Maps shared approval-mode values onto Grok's native permission modes. */
+function grokPermissionMode(value: string): string {
+  if (value === "yolo") return "always-approve";
+  if (value === "write") return "acceptEdits";
+  return "ask";
+}
 
 export function grokSettings(
   defaultEffort: string,
@@ -207,8 +214,10 @@ export function grokSettings(
             type: "select",
             value: approvalMode,
             options: [
-              { value: "ask", label: "Always ask" },
-              { value: "always-approve", label: "Auto approve (YOLO)" },
+              { value: "always-ask", label: "Always ask" },
+              { value: "always-ask-cached", label: "Ask and remember" },
+              { value: "write", label: "Approve workspace writes" },
+              { value: "yolo", label: "Auto approve (YOLO)" },
             ],
           },
         ],
@@ -228,7 +237,7 @@ export async function writeGrokSetting(
     return true;
   }
   if (input.id === "approval-mode") {
-    if (!grokApprovalModes.includes(input.value)) return false;
+    if (!approvalModeValues.includes(input.value)) return false;
     await home.setApprovalMode(input.value);
     return true;
   }
@@ -279,12 +288,19 @@ export async function prepareGrokHome(
   const stored = (await readFile(marker, "utf8").catch(() => "")).trim();
   const approvalMarker = join(home, approvalModeFile);
   const readApproval = async (): Promise<string> =>
-    (await readFile(approvalMarker, "utf8").catch(() => "")).trim() || "ask";
+    (await readFile(approvalMarker, "utf8").catch(() => "")).trim() ||
+    "always-ask";
   const writeConfig = async (
     preferred: string | null,
     approval: string,
   ): Promise<void> => {
-    const config = configText(catalog, baseUrl, model, preferred, approval);
+    const config = configText(
+      catalog,
+      baseUrl,
+      model,
+      preferred,
+      grokPermissionMode(approval),
+    );
     const target = join(home, "config.toml");
     const pending = `${target}.${randomUUID()}.pending`;
     await writeFile(pending, config, { mode: 0o600 });
@@ -311,7 +327,7 @@ export async function prepareGrokHome(
       return await readApproval();
     },
     async setApprovalMode(value: string) {
-      if (!grokApprovalModes.includes(value))
+      if (!approvalModeValues.includes(value))
         throw new Error("Unsupported Grok approval mode.");
       const pending = `${approvalMarker}.${randomUUID()}.pending`;
       await writeFile(pending, `${value}\n`, { mode: 0o600 });
