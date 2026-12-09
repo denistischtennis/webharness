@@ -33,6 +33,7 @@ trusted team.
 - Account-global Skills, MCP servers, and executable Tool packages.
 - Docker Sandboxes microVM workspaces built from an operator-prepared template,
   with a persistent `/home/node` disk and host-side egress policy.
+- Per-workspace OpenVPN egress with a host-enforced, fail-closed kill switch.
 - An installable app shell, browser notifications, and explicit idle shutdown.
 
 ## Supported agents
@@ -56,6 +57,17 @@ controls are disabled instead of being simulated.
 
 Start with local mode if you want to evaluate the UI. Use accounts mode when
 you need persistent workspaces, multiple users, or provider management.
+
+### How it runs
+
+The browser talks only to the web API. The API stores accounts, settings,
+providers, budgets, and usage, and delegates workspace lifecycle to a private
+runtime over a Unix socket. The runtime starts one Docker Sandboxes microVM per
+workspace from the operator-prepared template and proxies chat, file, and
+terminal traffic into the VM with `sbx exec`; the runner inside the VM owns the
+native agent processes. A private model gateway outside the VM holds provider
+credentials and exposes only scoped workspace models. The host, not the guest,
+owns egress policy — including the per-workspace VPN kill switch.
 
 ## Quick start: local mode
 
@@ -121,6 +133,7 @@ Accounts mode adds:
 
 - invite-only Admin and Owner accounts;
 - persistent Docker Sandboxes workspaces and multiple named sessions;
+- per-workspace OpenVPN egress with a host-enforced kill switch;
 - OMP, Codex, Claude Code, and Grok Build workspace selection;
 - a private model gateway for OpenAI-compatible and Anthropic providers;
 - encrypted provider credentials, usage records, budgets, and diagnostics;
@@ -147,6 +160,16 @@ bookmarked, and opened in tabs. Deleting an active session stops its native turn
 before removing history. Auto-stop pauses idle workspace sandboxes without
 deleting their disks or native history.
 
+### Workspace VPN
+
+Manage profiles under **VPN**: create one with a name, an `.ovpn` client config,
+and optional `auth-user-pass` credentials, then attach it to workspaces and
+enable it per workspace. The host runtime resolves the profile's `remote`
+endpoints and admits only those plus the model gateway; the policy stays in
+place if OpenVPN dies, so egress fails closed. TCP profiles on port 443 are
+preferred. See [Workspace VPN](docs/deployment.md#workspace-vpn) for the UDP
+limitation, resolver behavior, and kill-switch details.
+
 ### Models and providers
 
 Owners connect API keys or custom endpoints under **Settings → API Keys &
@@ -154,6 +177,15 @@ Providers**. OMP, Codex, and Grok Build use OpenAI-compatible providers; Claude
 Code uses Anthropic Messages providers. Provider keys are encrypted by the API and are
 resolved only inside the private model gateway. Workspace sandboxes receive a
 scoped gateway credential, not the upstream provider key.
+
+**Settings → AI Model Defaults** selects the account default model and, under
+**Reasoning**, the account-wide effort default. Effort levels are declared per
+model in the provider editor; the conversation composer offers only the selected
+model's levels (plus the harness's native `auto`/`off` values). OMP and Grok
+Build apply the account Reasoning default, clamping an unsupported level to the
+closest declared effort — for example `max` → `xhigh` on a model that tops out
+at `xhigh`. Grok Build labels efforts with the canonical values (`xhigh`
+instead of `Extra High Effort`), matching OMP and the account setting.
 
 The checked-in `models.gateway.json` is an example catalog, not a promise that
 every listed model or price is current. Review model IDs, capabilities, token
@@ -216,7 +248,7 @@ boundaries explicit; let each harness own its native session history.
 
 ## Documentation
 
-- [Accounts-mode deployment](docs/deployment.md)
+- [Accounts-mode deployment, template, and workspace VPN](docs/deployment.md)
 - [Architecture and protocol](docs/architecture.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)

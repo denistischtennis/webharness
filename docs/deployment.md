@@ -218,7 +218,10 @@ administrator can invite Owner accounts from **Administration → Accounts**.
 ## 7. Create a workspace
 
 1. Connect a provider under **Settings → API Keys & Providers**.
-2. Select an account default model.
+2. Select an account default model and, under **Reasoning**, the account-wide
+   effort default. OMP and Grok Build apply it within each model's declared
+   effort range; for example `max` selects `xhigh` on a model that tops out at
+   `xhigh`.
 3. Create a workspace and choose OMP, Codex, Claude Code, or Grok Build.
 4. Open its first session and send a prompt.
 
@@ -264,9 +267,10 @@ template, and template changes require recreating the workspace. Rotating
 ## Workspace VPN
 
 Workspaces can tunnel their egress through OpenVPN while the manager enforces
-the kill switch on the host. On the workspace card, enable **VPN** under the
-ports field and paste an `.ovpn` client config plus the username/password for
-`auth-user-pass`.
+the kill switch on the host. Create a profile under **VPN** with a name, an
+`.ovpn` client config, and the username/password for `auth-user-pass` when the
+profile requires it, then attach it to one or more workspaces and enable it per
+workspace. A profile must be detached from every workspace before deletion.
 
 The `sbx` network proxy forwards TCP but not UDP. The runtime therefore converts
 UDP profiles to TCP, probes remote port 443 first, and ignores `remote-random`;
