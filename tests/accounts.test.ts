@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
   activityReport,
+  adminAccounts,
   auditEntries,
   diagnosticReport,
   inviteResult,
@@ -277,6 +278,83 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   assert.equal(
     afterWorkspaceDelete.workspaces.some(({ id }) => id === lifecycleId),
     false,
+  );
+  const listed = adminAccounts.parse(
+    await (await call("admin/accounts", admin)).json(),
+  );
+  const firstAccount = listed.find(({ username }) => username === "first");
+  assert.ok(firstAccount);
+  assert.equal(firstAccount.workspaceCount, 3);
+  assert.equal(firstAccount.workspaceLimit, null);
+  assert.equal(
+    (
+      await call(`admin/accounts/${first.owner}/workspace-limit`, admin, {
+        workspaceLimit: 3,
+      })
+    ).status,
+    204,
+  );
+  const blocked = await call("workspaces", first.cookie, {
+    name: "Over quota",
+    harness: "omp",
+  });
+  assert.equal(blocked.status, 409);
+  const blockedBody = await blocked.json();
+  const blockedError =
+    blockedBody &&
+    typeof blockedBody === "object" &&
+    "error" in blockedBody &&
+    typeof blockedBody.error === "string"
+      ? blockedBody.error
+      : "";
+  assert.match(blockedError, /limit reached \(3\)/);
+  const capped = adminAccounts.parse(
+    await (await call("admin/accounts", admin)).json(),
+  );
+  assert.equal(
+    capped.find(({ username }) => username === "first")?.workspaceLimit,
+    3,
+  );
+  assert.equal(
+    capped.find(({ username }) => username === "first")?.workspaceCount,
+    3,
+  );
+  assert.equal(
+    (
+      await call(`admin/accounts/${first.owner}/workspace-limit`, admin, {
+        workspaceLimit: 4,
+      })
+    ).status,
+    204,
+  );
+  const quotaWorkspace = await call("workspaces", first.cookie, {
+    name: "Quota workspace",
+    harness: "omp",
+  });
+  assert.equal(quotaWorkspace.status, 202);
+  const quotaId = publicWorkspace.parse(await quotaWorkspace.json()).id;
+  await waitForProvisioning(quotaId, first.cookie);
+  assert.equal(
+    (await call(`workspaces/${quotaId}/stop`, first.cookie, {})).status,
+    204,
+  );
+  assert.equal(
+    (await call(`workspaces/${quotaId}/delete`, first.cookie, {})).status,
+    204,
+  );
+  assert.equal(
+    (
+      await call(`admin/accounts/${first.owner}/workspace-limit`, admin, {
+        workspaceLimit: null,
+      })
+    ).status,
+    204,
+  );
+  assert.equal(
+    adminAccounts
+      .parse(await (await call("admin/accounts", admin)).json())
+      .find(({ username }) => username === "first")?.workspaceLimit,
+    null,
   );
   const secondState = portalState.parse(
     await (await call("portal", second.cookie)).json(),

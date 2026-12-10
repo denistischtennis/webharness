@@ -1407,6 +1407,15 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
 
     await page.getByRole("button", { name: "Accounts", exact: true }).click();
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const ownerRow = page.getByRole("row").filter({ hasText: ownerUsername });
+    await expect(
+      ownerRow.getByRole("spinbutton", {
+        name: `Workspace limit for ${ownerUsername}`,
+      }),
+    ).toBeVisible();
+    await expect(
+      ownerRow.getByRole("button", { name: "Save limit" }),
+    ).toBeVisible();
     // The last active owner is protected from disablement. Add a second
     // owner through the admin API so the UI guard is exercised on a
     // disposable account instead of the only workspace owner.

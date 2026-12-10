@@ -59,6 +59,9 @@ function derive(password: string, salt: string): Promise<Buffer> {
 }
 
 export type Actor = PublicAccount & { session: string; expiresAt: number };
+export type CreateWorkspaceResult =
+  | { workspace: PublicWorkspace }
+  | { limit: number };
 type Outcome = "success" | "denied" | "failed";
 type AccountRow = PublicAccount & {
   salt: string;
@@ -241,7 +244,8 @@ export class Accounts {
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS accounts (
         id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('admin', 'owner')),
-        salt TEXT NOT NULL, password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0, 1))
+        salt TEXT NOT NULL, password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0, 1)),
+        workspace_limit INTEGER CHECK(workspace_limit IS NULL OR workspace_limit >= 0)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS workspaces (
         id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id),
@@ -284,6 +288,11 @@ export class Accounts {
         target TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('success', 'denied', 'failed'))
       ) STRICT;
     `);
+    const workspaceLimitColumns = db
+      .prepare("PRAGMA table_info(accounts)")
+      .all() as { name: string }[];
+    if (!workspaceLimitColumns.some(({ name }) => name === "workspace_limit"))
+      db.exec("ALTER TABLE accounts ADD COLUMN workspace_limit INTEGER");
     db.exec("DROP TABLE IF EXISTS workspace_image_builds");
     this.#migrateLegacyVpn(db);
   }
@@ -464,11 +473,49 @@ export class Accounts {
   listAccounts() {
     return (
       this.#db
-        .prepare(
-          "SELECT id, username, role, disabled FROM accounts ORDER BY username",
-        )
-        .all() as Pick<AccountRow, "id" | "username" | "role" | "disabled">[]
-    ).map((row) => ({ ...row, disabled: row.disabled === 1 }));
+        .prepare(`
+        SELECT accounts.id, accounts.username, accounts.role, accounts.disabled,
+               accounts.workspace_limit AS workspaceLimit,
+               (SELECT COUNT(*) FROM workspaces WHERE owner_id = accounts.id) AS workspaceCount
+        FROM accounts ORDER BY username
+      `)
+        .all() as {
+        id: string;
+        username: string;
+        role: PublicAccount["role"];
+        disabled: number;
+        workspaceLimit: number | null;
+        workspaceCount: number;
+      }[]
+    ).map((row) => ({
+      ...row,
+      disabled: row.disabled === 1,
+      workspaceLimit: row.workspaceLimit,
+      workspaceCount: row.workspaceCount,
+    }));
+  }
+
+  setWorkspaceLimit(
+    actor: Actor,
+    id: string,
+    limit: number | null,
+  ): "ok" | "not-found" {
+    return this.#transaction(() => {
+      const target = this.#db
+        .prepare("SELECT role FROM accounts WHERE id = ?")
+        .get(id) as { role: string } | undefined;
+      if (target?.role !== "owner") return "not-found";
+      this.#db
+        .prepare("UPDATE accounts SET workspace_limit = ? WHERE id = ?")
+        .run(limit, id);
+      this.audit(
+        actor.username,
+        "account.workspace_limit.configure",
+        id,
+        "success",
+      );
+      return "ok";
+    });
   }
 
   disable(actor: Actor, id: string): "ok" | "not-found" | "last-owner" {
@@ -734,8 +781,24 @@ export class Accounts {
     actor: Actor,
     name: string,
     harness: HarnessId,
-  ): PublicWorkspace {
+  ): CreateWorkspaceResult {
     return this.#transaction(() => {
+      const owner = this.#db
+        .prepare(
+          "SELECT role, workspace_limit AS workspaceLimit FROM accounts WHERE id = ?",
+        )
+        .get(actor.id) as
+        | { role: PublicAccount["role"]; workspaceLimit: number | null }
+        | undefined;
+      if (owner?.role === "owner" && owner.workspaceLimit !== null) {
+        const count = this.#db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM workspaces WHERE owner_id = ?",
+          )
+          .get(actor.id) as { count: number };
+        if (count.count >= owner.workspaceLimit)
+          return { limit: owner.workspaceLimit };
+      }
       const id = randomUUID();
       this.#db
         .prepare(
@@ -755,17 +818,19 @@ export class Accounts {
         .run(workspaceSession.id, id, workspaceSession.name, Date.now(), "");
       this.audit(actor.username, "workspace.create", id, "success");
       return {
-        id,
-        name,
-        ownerUsername: actor.username,
-        harness,
-        autoStop: true,
-        ports: [],
-        vpnEnabled: true,
-        vpnId: null,
-        vpnName: "",
-        provisioning: workspaceProvisioningValue("provisioning", "database"),
-        sessions: [workspaceSession],
+        workspace: {
+          id,
+          name,
+          ownerUsername: actor.username,
+          harness,
+          autoStop: true,
+          ports: [],
+          vpnEnabled: true,
+          vpnId: null,
+          vpnName: "",
+          provisioning: workspaceProvisioningValue("provisioning", "database"),
+          sessions: [workspaceSession],
+        },
       };
     });
   }

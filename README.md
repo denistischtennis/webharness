@@ -156,7 +156,10 @@ Skills, MCP, and Tool provisioning; the workspace opens only after those phases
 are complete. Sessions can be renamed, stopped, archived, restored, deleted,
 bookmarked, and opened in tabs. Deleting an active session stops its native turn
 before removing history. Auto-stop pauses idle workspace sandboxes without
-deleting their disks or native history.
+deleting their disks or native history. Administrators can cap each owner's
+workspace count under **Administration → Accounts**; the count includes existing
+workspaces, an empty limit means unlimited, and lowering a limit never deletes
+workspaces.
 
 ### Workspace VPN
 

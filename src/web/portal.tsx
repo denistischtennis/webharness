@@ -3721,6 +3721,7 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [modelBusy, setModelBusy] = useState<string | null>(null);
+  const [limitBusy, setLimitBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -3852,6 +3853,45 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     }
   }
 
+  async function configureWorkspaceLimit(
+    event: FormEvent<HTMLFormElement>,
+    accountId: string,
+  ) {
+    event.preventDefault();
+    if (busy) return;
+    const rawLimit = String(
+      new FormData(event.currentTarget).get("workspaceLimit") ?? "",
+    ).trim();
+    const workspaceLimit = rawLimit === "" ? null : Number(rawLimit);
+    if (
+      workspaceLimit !== null &&
+      (!Number.isInteger(workspaceLimit) || workspaceLimit < 0)
+    ) {
+      setError(
+        "Enter a whole workspace limit of 0 or more, or leave it empty.",
+      );
+      return;
+    }
+    setBusy(true);
+    setLimitBusy(accountId);
+    setError(null);
+    try {
+      await request("POST", `/admin/accounts/${accountId}/workspace-limit`, {
+        workspaceLimit,
+      });
+      await load();
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "The request could not be sent.",
+      );
+    } finally {
+      setBusy(false);
+      setLimitBusy(null);
+    }
+  }
+
   return (
     <Page
       title="Accounts"
@@ -3920,6 +3960,7 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
                 <th>Role</th>
                 <th>Model</th>
                 <th>Spend / budget</th>
+                <th>Workspaces</th>
                 <th>Status</th>
                 <th>
                   <span className="sr-only">Actions</span>
@@ -3940,6 +3981,48 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
                     {entry.role === "owner"
                       ? `$${entry.spendUsd.toFixed(4)} / ${entry.budgetUsd === null ? "unlimited" : `$${entry.budgetUsd.toFixed(2)}`}`
                       : "—"}
+                  </td>
+                  <td>
+                    {entry.role === "owner" ? (
+                      <div className="account-actions">
+                        <span>
+                          {entry.workspaceCount} /{" "}
+                          {entry.workspaceLimit === null
+                            ? "unlimited"
+                            : entry.workspaceLimit}
+                        </span>
+                        <form
+                          className="model-form"
+                          onSubmit={(event) =>
+                            void configureWorkspaceLimit(event, entry.id)
+                          }
+                        >
+                          <label>
+                            <span className="sr-only">
+                              Workspace limit for {entry.username}
+                            </span>
+                            <input
+                              name="workspaceLimit"
+                              type="number"
+                              min="0"
+                              max="1000"
+                              step="1"
+                              defaultValue={entry.workspaceLimit ?? ""}
+                              placeholder="Unlimited"
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="secondary"
+                            disabled={busy}
+                          >
+                            {limitBusy === entry.id ? "Saving…" : "Save limit"}
+                          </button>
+                        </form>
+                      </div>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                   <td>
                     {entry.disabled

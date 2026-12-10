@@ -65,6 +65,12 @@ test("migrates legacy email identities to unique usernames", () => {
       ).some(({ name }) => name.includes("email")),
       false,
     );
+  const workspaceLimitColumns = db
+    .prepare("PRAGMA table_info(accounts)")
+    .all() as { name: string }[];
+  assert.ok(
+    workspaceLimitColumns.some(({ name }) => name === "workspace_limit"),
+  );
   accounts.close();
 });
 

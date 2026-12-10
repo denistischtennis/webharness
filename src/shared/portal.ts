@@ -158,7 +158,18 @@ export const publicAccount = z.preprocess(
 export const adminAccounts = z.array(
   z.preprocess(
     normalizeLegacyAccount,
-    z.object({ ...publicAccountFields, disabled: z.boolean() }),
+    z.object({
+      ...publicAccountFields,
+      disabled: z.boolean(),
+      workspaceLimit: z
+        .number()
+        .int()
+        .min(0)
+        .max(1000)
+        .nullable()
+        .default(null),
+      workspaceCount: z.number().int().min(0).default(0),
+    }),
   ),
 );
 export const reasoningEffort = z
@@ -198,6 +209,9 @@ export const providerCatalog = z.array(
 );
 export const accountModelInput = z.object({ model: modelId }).strict();
 export const accountBudgetInput = z.object({ budgetUsd }).strict();
+export const accountWorkspaceLimitInput = z
+  .object({ workspaceLimit: z.number().int().min(0).max(1000).nullable() })
+  .strict();
 export const providerConnectInput = z
   .object({
     providerId: z.string().min(1).max(100),

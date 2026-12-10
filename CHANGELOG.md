@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Let administrators cap each owner's workspace count under **Administration → Accounts**. The limit is enforced in the workspace-creation transaction, counts existing workspaces, treats an empty value as unlimited, and never deletes workspaces when lowered.
 - Install the shared libraries for OMP's downloaded Puppeteer Chrome in the sbx template (`libnss3`, `libnspr4`, `libasound2t64`, `libatk*`, `libatspi2.0-0t64`, `libcairo2`, `libpango*`, `libcups2t64`, `libgbm1`). OMP fetches Chrome itself, but the shell kit lacked these libraries, so `browser.open` exited with code 127; per-workspace apt workarounds are no longer required.
 - Remove the OpenAI Codex App Server and Claude Code Agent SDK harnesses together with their runner adapters, workspace CLIs, pinned dependencies, extension targets, CI smoke jobs, and tests. OMP and Grok Build remain; the model gateway's generic OpenAI and Anthropic provider-format support is unchanged.
 - Keep DNS working when a workspace has no VPN tunnel: the runtime's VPN teardown now writes a base `/etc/resolv.conf` (`WH_SBX_BASE_DNS`, default `1.1.1.1`) instead of only unmounting the tunnel resolver, so VPN-off workspaces keep name resolution (the DHI shell image ships none). Verified in a live VPN-off sandbox: `getent hosts example.org` resolves and proxied HTTPS returns 200.

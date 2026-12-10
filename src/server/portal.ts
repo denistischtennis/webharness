@@ -8,6 +8,7 @@ import {
   accountBudgetInput,
   accountId,
   accountModelInput,
+  accountWorkspaceLimitInput,
   activityReport,
   createVpnInput,
   createWorkspaceInput,
@@ -838,11 +839,18 @@ export async function registerPortal(
         400,
         "Enter a workspace name and supported harness.",
       );
-    const workspace = accounts.createWorkspace(
+    const creation = accounts.createWorkspace(
       actor,
       input.data.name,
       input.data.harness,
     );
+    if ("limit" in creation)
+      return responseError(
+        reply,
+        409,
+        `Workspace limit reached (${creation.limit}). Delete a workspace or ask an administrator to raise the limit.`,
+      );
+    const workspace = creation.workspace;
     const created = publicWorkspace.parse(workspace);
     let currentPhase: z.infer<typeof workspaceProvisioning>["phase"] =
       "database";
@@ -1784,8 +1792,8 @@ export async function registerPortal(
     if (!authenticate(request, reply, true)) return reply;
     const accountsList = accounts.listAccounts();
     const profiles = await models.profiles(accountsList.map(({ id }) => id));
-    return accountsList.map((account) =>
-      models.account(
+    return accountsList.map((account) => ({
+      ...models.account(
         account,
         profiles[account.id] ?? {
           model: null,
@@ -1794,7 +1802,10 @@ export async function registerPortal(
           credentialsActive: false,
         },
       ),
-    );
+      disabled: account.disabled,
+      workspaceLimit: account.workspaceLimit,
+      workspaceCount: account.workspaceCount,
+    }));
   });
   app.get("/api/admin/audit", async (request, reply) => {
     if (authenticate(request, reply, true)) return accounts.recentAudit();
@@ -1999,6 +2010,26 @@ export async function registerPortal(
     );
     return configured;
   });
+  app.post(
+    "/api/admin/accounts/:id/workspace-limit",
+    async (request, reply) => {
+      const actor = authenticate(request, reply, true);
+      if (!actor) return reply;
+      const params = accountParams.safeParse(request.params);
+      const input = accountWorkspaceLimitInput.safeParse(request.body);
+      if (!params.success || !input.success)
+        return responseError(reply, 400, "Invalid workspace limit.");
+      if (
+        accounts.setWorkspaceLimit(
+          actor,
+          params.data.id,
+          input.data.workspaceLimit,
+        ) === "not-found"
+      )
+        return responseError(reply, 404, "Owner account not found.");
+      return reply.code(204).send();
+    },
+  );
   app.post("/api/account/providers/:id/disconnect", async (request, reply) => {
     const actor = authenticate(request, reply);
     if (!actor) return reply;
