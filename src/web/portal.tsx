@@ -1234,7 +1234,6 @@ function AccountHome({
         )}
         {view.kind === "settings" && (
           <SettingsPage
-            account={account}
             models={models}
             providers={providers}
             menuButton={menuButton}
@@ -1280,7 +1279,6 @@ function AccountHome({
                   workspace={workspace}
                   sessionId={view.sessionId}
                   harnesses={harnesses}
-                  accountModel={account.model}
                   models={models}
                   menuButton={menuButton}
                   onOpenFiles={() => showPanel("explorer")}
@@ -1391,14 +1389,12 @@ function ArchivePage({
 }
 
 function SettingsPage({
-  account,
   models,
   providers,
   menuButton,
   initialTab = "interface",
   onRefresh,
 }: {
-  account: PublicAccount;
   models: ModelCatalog;
   providers: ProviderCatalog;
   menuButton: ReactNode;
@@ -1486,26 +1482,6 @@ function SettingsPage({
 
   const globalGroups = (...ids: string[]): HarnessSettingsResponse["groups"] =>
     agentSettings?.global.filter(({ id }) => ids.includes(id)) ?? [];
-
-  async function selectModel(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const model = String(new FormData(event.currentTarget).get("model") ?? "");
-    setBusy(true);
-    setError(null);
-    try {
-      await request("POST", "/account/model", { model });
-      await onRefresh();
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "The request could not be sent.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function disconnectProvider(id: string) {
     if (busy) return;
@@ -1706,7 +1682,7 @@ function SettingsPage({
       "Shared approval policy",
       ShieldCheck,
     ],
-    ["models", "AI Model Defaults", "Default model and reasoning", Cpu],
+    ["models", "Reasoning Defaults", "Account-wide effort default", Cpu],
     ["agent", "Agent & Intelligence", "Compaction, memory, and retry", Brain],
     [
       "providers",
@@ -1808,53 +1784,14 @@ function SettingsPage({
           ) : tab === "extensions" ? (
             <GlobalExtensionsSettings />
           ) : tab === "models" ? (
-            <div className="settings-stack">
-              <section
-                className="settings-panel"
-                aria-labelledby="model-defaults-title"
-              >
-                <h2 id="model-defaults-title">AI Model Defaults</h2>
-                <p className="settings-subtitle">
-                  Choose the account default model. You can still switch model
-                  and effort for each conversation in the chat composer.
-                </p>
-                <form
-                  className="settings-card settings-model-card"
-                  onSubmit={selectModel}
-                >
-                  <div className="settings-card-text">
-                    <strong>Default model</strong>
-                    <span>Used when a new harness session starts.</span>
-                  </div>
-                  <div className="settings-card-control model-form">
-                    <label>
-                      <span className="sr-only">Default model</span>
-                      <select name="model" defaultValue={account.model ?? ""}>
-                        <option value="" disabled>
-                          Choose a model
-                        </option>
-                        {models.map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button type="submit" className="primary" disabled={busy}>
-                      Save
-                    </button>
-                  </div>
-                </form>
-              </section>
-              <NativeSettingsGroups
-                title="Reasoning Defaults"
-                description="Default effort level for thinking-capable models across harnesses."
-                groups={globalGroups("AI Model Defaults")}
-                harness={null}
-                busy={settingBusy}
-                onChange={(input) => void updateAgentSetting(input)}
-              />
-            </div>
+            <NativeSettingsGroups
+              title="Reasoning Defaults"
+              description="Default effort level for thinking-capable models across harnesses."
+              groups={globalGroups("Reasoning Defaults")}
+              harness={null}
+              busy={settingBusy}
+              onChange={(input) => void updateAgentSetting(input)}
+            />
           ) : customDraft ? (
             <CustomProviderEditor
               draft={customDraft}
@@ -2575,7 +2512,6 @@ function WorkspacePage({
   sessionId,
   drafts,
   harnesses,
-  accountModel,
   models,
   menuButton,
   onOpenFiles,
@@ -2590,7 +2526,6 @@ function WorkspacePage({
   sessionId: string;
   drafts: ConversationDrafts;
   harnesses: HarnessDescriptor[];
-  accountModel: string | null;
   models: ModelCatalog;
   menuButton: ReactNode;
   onOpenFiles: () => void;
@@ -2637,7 +2572,6 @@ function WorkspacePage({
       drafts={drafts}
       workspace={workspace.name}
       harness={harness}
-      accountModel={accountModel}
       models={models}
       extensionsPanel={<ManagedExtensionsSummary workspaceId={workspace.id} />}
       usage={usage}
@@ -3958,7 +3892,6 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
               <tr>
                 <th>Username</th>
                 <th>Role</th>
-                <th>Model</th>
                 <th>Spend / budget</th>
                 <th>Workspaces</th>
                 <th>Status</th>
@@ -3972,11 +3905,6 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
                 <tr key={entry.id}>
                   <td>{entry.username}</td>
                   <td>{entry.role}</td>
-                  <td>
-                    {entry.role === "owner"
-                      ? (entry.model ?? "Not configured")
-                      : "—"}
-                  </td>
                   <td>
                     {entry.role === "owner"
                       ? `$${entry.spendUsd.toFixed(4)} / ${entry.budgetUsd === null ? "unlimited" : `$${entry.budgetUsd.toFixed(2)}`}`
@@ -4027,11 +3955,9 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
                   <td>
                     {entry.disabled
                       ? "Disabled"
-                      : entry.role === "owner" && entry.model === null
-                        ? "No model"
-                        : entry.role === "owner" && !entry.credentialsActive
-                          ? "Revoked"
-                          : "Active"}
+                      : entry.role === "owner" && !entry.credentialsActive
+                        ? "Revoked"
+                        : "Active"}
                   </td>
                   <td>
                     {entry.role === "owner" && entry.disabled && (
@@ -4075,7 +4001,7 @@ function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
                             {modelBusy === entry.id ? "Saving…" : "Save budget"}
                           </button>
                         </form>
-                        {entry.model && entry.credentialsActive === false && (
+                        {entry.credentialsActive === false && (
                           <button
                             type="button"
                             className="secondary"

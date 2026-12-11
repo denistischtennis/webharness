@@ -42,7 +42,6 @@ test("username portal accepts pre-update email identity fields", () => {
       id: account,
       email: "Owner.Name@example.test",
       role: "owner",
-      model: null,
       budgetUsd: null,
       spendUsd: 0,
       credentialsActive: false,

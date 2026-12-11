@@ -184,8 +184,8 @@ export function grokSettings(
   return {
     groups: [
       {
-        id: "AI Model Defaults",
-        label: "AI Model Defaults",
+        id: "Reasoning Defaults",
+        label: "Reasoning Defaults",
         settings: [
           {
             id: "reasoning",

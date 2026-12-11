@@ -60,9 +60,14 @@ ln -s ../lib/node_modules/npm/bin/npm-cli.js "$bundle_dir/usr/local/bin/npm"
 ln -s ../lib/node_modules/npm/bin/npx-cli.js "$bundle_dir/usr/local/bin/npx"
 ln -s ../lib/node_modules/corepack/dist/corepack.js \
   "$bundle_dir/usr/local/bin/corepack"
-# Pack only the copied trees. Packing "." would apply the mktemp root's 0700
-# mode to / during extraction, locking the workspace user out of the image.
-tar -C "$bundle_dir" -cf "$bundle_tar" opt usr
+# Pack only the copied trees. Extraction into / applies the archive's entries
+# to /opt and /usr, so their mode and owner must be safe: mktemp and mkdir
+# leave user-owned 0700 parents, which would make /usr inaccessible to the
+# _apt user and break signature verification (apt reports "Cannot find gpgv").
+# Packing "." would additionally apply the mktemp root's mode to / itself.
+chmod -R a+rX "$bundle_dir"
+tar --owner=0 --group=0 --numeric-owner \
+  -C "$bundle_dir" -cf "$bundle_tar" opt usr
 rm -rf "$bundle_dir"
 
 echo "creating $sandbox from the official shell kit"

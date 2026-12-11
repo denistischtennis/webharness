@@ -85,9 +85,6 @@ test("atomically enforces one account budget across concurrent workspace credent
     "api_key",
     "provider-secret",
   );
-  await models.configure(account, {
-    model: "fixture/model",
-  });
   await models.setBudget(account, 0.25);
   await Promise.all([
     models.registerWorkspace(account, first),
@@ -282,7 +279,6 @@ test("streams provider SSE bytes and bills their usage", async (t) => {
       },
     ],
   });
-  await models.configure(account, { model: "stream/model" });
   await models.registerWorkspace(account, workspace);
   const app = Fastify();
   registerGateway(app, models, gateway);
@@ -357,7 +353,6 @@ test("refunds a reservation when a non-stream body is truncated", async (t) => {
       },
     ],
   });
-  await models.configure(account, { model: "truncate/model" });
   await models.setBudget(account, 0.25);
   await models.registerWorkspace(account, workspace);
   const app = Fastify();
@@ -427,7 +422,6 @@ test("settles a non-stream JSON response without usage at the reservation", asyn
       },
     ],
   });
-  await models.configure(account, { model: "nousage/model" });
   await models.registerWorkspace(account, workspace);
   const app = Fastify();
   registerGateway(app, models, gateway);

@@ -223,12 +223,12 @@ administrator can invite Owner accounts from **Administration → Accounts**.
 ## 7. Create a workspace
 
 1. Connect a provider under **Settings → API Keys & Providers**.
-2. Select an account default model and, under **Reasoning**, the account-wide
-   effort default. OMP and Grok Build apply it within each model's declared
-   effort range; for example `max` selects `xhigh` on a model that tops out at
-   `xhigh`.
+2. Optionally set the account-wide **Reasoning** default. All models from the
+   connected providers are available in every conversation; OMP and Grok Build
+   apply the default within each model's declared effort range, for example
+   `max` selects `xhigh` on a model that tops out at `xhigh`.
 3. Create a workspace and choose OMP or Grok Build.
-4. Open its first session and send a prompt.
+4. Open its first session, pick a model in the composer, and send a prompt.
 
 The first prompt starts a stopped workspace automatically. Auto-stop is enabled
 for new workspaces and defaults to 30 idle minutes. A running turn, pending

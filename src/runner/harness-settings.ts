@@ -24,24 +24,9 @@ const definitions = [
     ],
   },
   {
-    id: "bash-override",
-    key: "tools.approval",
-    group: "Tool Safety & Approvals",
-    label: "Bash Override",
-    description: "Override the default approval policy for terminal commands.",
-    scope: "harness",
-    type: "select",
-    options: [
-      ["default", "Use approval mode"],
-      ["allow", "Always allow"],
-      ["prompt", "Always ask"],
-      ["deny", "Always deny"],
-    ],
-  },
-  {
     id: "reasoning",
     key: "defaultThinkingLevel",
-    group: "AI Model Defaults",
+    group: "Reasoning Defaults",
     label: "Reasoning",
     description:
       "Default effort level for thinking-capable models. A model without it uses the closest supported level.",
@@ -217,15 +202,6 @@ function valueFrom(
   settings: Record<string, OmpSetting>,
 ): SettingValue {
   const result = settings[definition.key];
-  if (definition.id === "bash-override") {
-    const policy = result?.value;
-    if (!policy || typeof policy !== "object" || Array.isArray(policy))
-      return "default";
-    const value = (policy as Record<string, unknown>).bash;
-    return value === "allow" || value === "prompt" || value === "deny"
-      ? value
-      : "default";
-  }
   const value = result?.value;
   if (
     typeof value === "boolean" ||
@@ -325,25 +301,7 @@ export async function writeHarnessSetting(
 ): Promise<boolean> {
   const definition = byId.get(input.id);
   if (!definition || !accepts(definition, input.value)) return false;
-  let value: unknown = input.value;
-  if (definition.id === "bash-override") {
-    const current = JSON.parse(
-      await runOmp(
-        command,
-        ["config", "get", definition.key, "--json"],
-        agentDir,
-      ),
-    ) as OmpSetting;
-    const policy =
-      current.value &&
-      typeof current.value === "object" &&
-      !Array.isArray(current.value)
-        ? { ...(current.value as Record<string, unknown>) }
-        : {};
-    if (input.value === "default") delete policy.bash;
-    else policy.bash = input.value;
-    value = policy;
-  }
+  const value: unknown = input.value;
   await runOmp(
     command,
     ["config", "set", definition.key, JSON.stringify(value)],

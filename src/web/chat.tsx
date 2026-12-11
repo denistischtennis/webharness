@@ -1430,8 +1430,6 @@ export interface ConversationProps {
   imageModels?: readonly string[];
   /** Account model catalog used for selected-model token capacities. */
   models?: ModelCatalog;
-  /** Account default model used before a native session reports selection. */
-  accountModel?: string | null;
   /** Optional mobile navigation toggle rendered first in the top bar. */
   menuButton?: ReactNode;
   /** Opens the workspace file panel. */
@@ -1464,7 +1462,6 @@ export function Conversation({
   imageInput,
   imageModels,
   models,
-  accountModel,
   onOpenFiles,
   onOpenChanges,
   onOpenTerminal,
@@ -1856,8 +1853,7 @@ export function Conversation({
         )
         .map(({ id, name }) => ({ value: id, name }));
   const desiredModelId =
-    (currentModel?.type === "select" ? currentModel.currentValue : undefined) ??
-    accountModel;
+    currentModel?.type === "select" ? currentModel.currentValue : undefined;
   const selectedModelId =
     (desiredModelId &&
       modelOptions.find(

@@ -80,7 +80,7 @@ test("prepares Grok through the gateway model catalog", async (t) => {
   assert.equal(prepared.id, "grok");
   assert.equal(prepared.version, "1.0.106");
   const settings = await prepared.readSettings();
-  assert.equal(settings.groups[0]?.id, "AI Model Defaults");
+  assert.equal(settings.groups[0]?.id, "Reasoning Defaults");
   assert.deepEqual(settings.groups[0]?.settings, [
     {
       id: "reasoning",

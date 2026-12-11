@@ -7,7 +7,6 @@ import { type HarnessId, harnessCatalog } from "../shared/harness.ts";
 import {
   accountBudgetInput,
   accountId,
-  accountModelInput,
   accountWorkspaceLimitInput,
   activityReport,
   createVpnInput,
@@ -632,6 +631,7 @@ export async function registerPortal(
     if (!query.success)
       return responseError(reply, 400, "Invalid portal schema version.");
     const actor = identify(request);
+    if (actor) await models.ensureAccount(actor.id);
     const account = actor
       ? models.account(
           { id: actor.id, username: actor.username, role: actor.role },
@@ -1791,12 +1791,12 @@ export async function registerPortal(
   app.get("/api/admin/accounts", async (request, reply) => {
     if (!authenticate(request, reply, true)) return reply;
     const accountsList = accounts.listAccounts();
+    await Promise.all(accountsList.map(({ id }) => models.ensureAccount(id)));
     const profiles = await models.profiles(accountsList.map(({ id }) => id));
     return accountsList.map((account) => ({
       ...models.account(
         account,
         profiles[account.id] ?? {
-          model: null,
           budgetUsd: null,
           spendUsd: 0,
           credentialsActive: false,
@@ -1962,35 +1962,6 @@ export async function registerPortal(
       return reply.code(204).send();
     },
   );
-  app.post("/api/account/model", async (request, reply) => {
-    const actor = authenticate(request, reply);
-    if (!actor) return reply;
-    const input = accountModelInput.safeParse(request.body);
-    if (!input.success)
-      return responseError(reply, 400, "Invalid account model configuration.");
-    try {
-      const configured = await models.configure(actor.id, input.data);
-      if (!configured.credentialsActive)
-        return responseError(
-          reply,
-          403,
-          "Model access was revoked by an administrator.",
-        );
-      accounts.audit(
-        actor.username,
-        "account.model.configure",
-        actor.id,
-        "success",
-      );
-      return configured;
-    } catch {
-      return responseError(
-        reply,
-        400,
-        "Choose a model from a connected provider.",
-      );
-    }
-  });
   app.post("/api/admin/accounts/:id/budget", async (request, reply) => {
     const actor = authenticate(request, reply, true);
     if (!actor) return reply;

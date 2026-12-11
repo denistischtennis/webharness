@@ -402,7 +402,6 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   );
   await waitForProvisioning(defaultsWorkspace.id, second.cookie);
   assert.equal(secondState.providers[0]?.connected, false);
-  assert.equal(secondState.account?.credentialsActive, false);
   const connectedResponse = await call("account/providers", second.cookie, {
     providerId: "fixture",
     apiKey: "second-provider-secret",
@@ -413,10 +412,6 @@ test("invited accounts cannot access other workspaces; revocation closes live st
   );
   assert.ok(connectedState.mode === "accounts");
   assert.equal(connectedState.providers[0]?.connected, true);
-  const configured = await call("account/model", second.cookie, {
-    model: "fixture/model",
-  });
-  assert.equal(configured.status, 200);
   const customProvider = await call("account/custom-providers", second.cookie, {
     id: "local",
     name: "Local provider",
@@ -495,7 +490,6 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     await (await call("portal", second.cookie)).json(),
   );
   assert.ok(configuredState.mode === "accounts");
-  assert.equal(configuredState.account?.model, "fixture/model");
   assert.equal(configuredState.account?.budgetUsd, 1.5);
   assert.equal(configuredState.account?.credentialsActive, true);
   assert.equal(
@@ -786,14 +780,6 @@ test("invited accounts cannot access other workspaces; revocation closes live st
       ),
     );
   }
-  assert.ok(
-    audit.some(
-      (entry) =>
-        entry.actorUsername === "second" &&
-        entry.action === "account.model.configure" &&
-        entry.outcome === "success",
-    ),
-  );
   assert.ok(
     audit.some(
       (entry) =>

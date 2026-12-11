@@ -141,7 +141,6 @@ const publicAccountFields = {
   id: accountId,
   username: usernameInput,
   role: z.enum(["admin", "owner"]),
-  model: modelId.nullable(),
   budgetUsd,
   spendUsd: z.number().finite().min(0),
   credentialsActive: z.boolean(),
@@ -207,7 +206,6 @@ export const providerCatalog = z.array(
     custom: z.boolean(),
   }),
 );
-export const accountModelInput = z.object({ model: modelId }).strict();
 export const accountBudgetInput = z.object({ budgetUsd }).strict();
 export const accountWorkspaceLimitInput = z
   .object({ workspaceLimit: z.number().int().min(0).max(1000).nullable() })
@@ -464,7 +462,6 @@ export type PublicWorkspace = z.infer<typeof publicWorkspace>;
 export type PublicWorkspaceSession = z.infer<typeof publicWorkspaceSession>;
 export type PublicVpn = z.infer<typeof publicVpn>;
 export type CreateVpnInput = z.infer<typeof createVpnInput>;
-export type AccountModelInput = z.infer<typeof accountModelInput>;
 export type ModelCatalog = z.infer<typeof modelCatalog>;
 export type ProviderCatalog = z.infer<typeof providerCatalog>;
 export type CustomProviderInput = z.infer<typeof customProviderInput>;

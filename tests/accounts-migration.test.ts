@@ -104,7 +104,6 @@ test("migrates legacy per-workspace VPN configs into shared profiles", () => {
     id: "a1",
     username: "admin",
     role: "admin",
-    model: null,
     budgetUsd: null,
     spendUsd: 0,
     credentialsActive: false,

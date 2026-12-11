@@ -2,7 +2,6 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { type HarnessId, harnessRegistry } from "../shared/harness.ts";
 import {
-  type AccountModelInput,
   type CustomProviderInput,
   customModelInput,
   type ModelCatalog,
@@ -20,21 +19,18 @@ import type { Postgres, Transaction } from "./postgres.ts";
 import type { SecretBox } from "./secrets.ts";
 
 interface ModelRow {
-  model: string | null;
   budget_usd: string | null;
   spend_usd: string;
   credentials_active: boolean;
 }
 
 export interface ModelState {
-  model: string | null;
   budgetUsd: number | null;
   spendUsd: number;
   credentialsActive: boolean;
 }
 
 const emptyState: ModelState = {
-  model: null,
   budgetUsd: null,
   spendUsd: 0,
   credentialsActive: false,
@@ -71,7 +67,6 @@ export interface AccountResolvedModel {
 function state(row: ModelRow | undefined): ModelState {
   if (!row) return emptyState;
   return {
-    model: row.model,
     budgetUsd: row.budget_usd === null ? null : Number(row.budget_usd),
     spendUsd: Number(row.spend_usd),
     credentialsActive: row.credentials_active,
@@ -193,15 +188,17 @@ export class ModelAccounts {
   }
 
   async ensureAccount(id: string): Promise<void> {
+    // Model access is active from the start; only an explicit administrator
+    // revocation turns it off. A default model is not needed for that.
     await this.#db.query(
-      "INSERT INTO account_models (account_id) VALUES ($1) ON CONFLICT DO NOTHING",
+      "INSERT INTO account_models (account_id, credentials_active) VALUES ($1, true) ON CONFLICT DO NOTHING",
       [id],
     );
   }
 
   async profile(id: string): Promise<ModelState> {
     const result = await this.#db.query<ModelRow>(
-      "SELECT model, budget_usd, spend_usd, credentials_active FROM account_models WHERE account_id = $1",
+      "SELECT budget_usd, spend_usd, credentials_active FROM account_models WHERE account_id = $1",
       [id],
     );
     return state(result.rows[0]);
@@ -286,41 +283,12 @@ export class ModelAccounts {
   async profiles(ids: string[]): Promise<Record<string, ModelState>> {
     if (!ids.length) return {};
     const result = await this.#db.query<ModelRow & { account_id: string }>(
-      "SELECT account_id, model, budget_usd, spend_usd, credentials_active FROM account_models WHERE account_id = ANY($1::uuid[])",
+      "SELECT account_id, budget_usd, spend_usd, credentials_active FROM account_models WHERE account_id = ANY($1::uuid[])",
       [ids],
     );
     return Object.fromEntries(
       result.rows.map((row) => [row.account_id, state(row)]),
     );
-  }
-
-  async configure(
-    accountId: string,
-    input: AccountModelInput,
-  ): Promise<ModelState> {
-    const configured = await this.resolveAccountModel(accountId, input.model);
-    if (!configured) throw new Error("Unknown model.");
-    if (
-      configured.provider.auth !== "none" &&
-      !(await this.hasProvider(accountId, configured.provider.id))
-    ) {
-      throw new Error("Provider is not connected for this account.");
-    }
-    const result = await this.#db.query<ModelRow>(
-      `INSERT INTO account_models (account_id, model, credentials_active)
-       VALUES ($1, $2, true)
-       ON CONFLICT (account_id) DO UPDATE
-       SET model = EXCLUDED.model,
-           credentials_active = CASE
-             WHEN account_models.credentials_active = false
-              AND account_models.model IS NOT NULL
-             THEN false
-             ELSE true
-           END
-       RETURNING model, budget_usd, spend_usd, credentials_active`,
-      [accountId, input.model],
-    );
-    return state(result.rows[0]);
   }
 
   async setBudget(
@@ -330,7 +298,7 @@ export class ModelAccounts {
     const result = await this.#db.query<ModelRow>(
       `INSERT INTO account_models (account_id, budget_usd) VALUES ($1, $2)
        ON CONFLICT (account_id) DO UPDATE SET budget_usd = EXCLUDED.budget_usd
-       RETURNING model, budget_usd, spend_usd, credentials_active`,
+       RETURNING budget_usd, spend_usd, credentials_active`,
       [accountId, budgetUsd],
     );
     return state(result.rows[0]);
@@ -365,11 +333,6 @@ export class ModelAccounts {
       const deleted = await tx.query(
         "DELETE FROM provider_connections WHERE account_id = $1 AND provider_id = $2",
         [accountId, providerId],
-      );
-      await tx.query(
-        `UPDATE account_models SET model = NULL, credentials_active = false
-         WHERE account_id = $1 AND model LIKE $2`,
-        [accountId, `${providerId}/%`],
       );
       return deleted.affectedRows > 0;
     });
@@ -496,11 +459,6 @@ export class ModelAccounts {
         "DELETE FROM provider_connections WHERE account_id = $1 AND provider_id = $2",
         [accountId, providerId],
       );
-      await tx.query(
-        `UPDATE account_models SET model = NULL, credentials_active = false
-         WHERE account_id = $1 AND model LIKE $2`,
-        [accountId, `${providerId}/%`],
-      );
       const deleted = await tx.query(
         "DELETE FROM custom_providers WHERE account_id = $1 AND provider_id = $2",
         [accountId, providerId],
@@ -588,10 +546,10 @@ export class ModelAccounts {
     return result.affectedRows > 0;
   }
 
-  /** Undo an administrator model revocation without changing the model. */
+  /** Undo an administrator model revocation. */
   async restore(accountId: string): Promise<boolean> {
     const result = await this.#db.query(
-      "UPDATE account_models SET credentials_active = true WHERE account_id = $1 AND model IS NOT NULL",
+      "UPDATE account_models SET credentials_active = true WHERE account_id = $1",
       [accountId],
     );
     return result.affectedRows > 0;
@@ -615,17 +573,16 @@ export class ModelAccounts {
     const result = await this.#db.query<{
       workspace_id: string;
       account_id: string;
-      model: string | null;
       credentials_active: boolean;
       harness: HarnessId;
     }>(
-      `SELECT w.workspace_id, w.account_id, w.harness, a.model, a.credentials_active
+      `SELECT w.workspace_id, w.account_id, w.harness, a.credentials_active
        FROM model_workspaces w JOIN account_models a ON a.account_id = w.account_id
        WHERE w.workspace_id = $1`,
       [match[1]],
     );
     const row = result.rows[0];
-    if (!row?.credentials_active || !row.model) {
+    if (!row?.credentials_active) {
       throw new Error("Model access is not active for this account.");
     }
     const requiredFormat = harnessRegistry[row.harness].modelApiFormat;
@@ -633,24 +590,22 @@ export class ModelAccounts {
     const allowed = catalogs.models
       .filter(({ apiFormat }) => apiFormat === requiredFormat)
       .map(({ id }) => id);
-    if (!allowed.length) {
+    const [model] = allowed;
+    if (!model) {
       throw new Error("No model supports this workspace harness.");
     }
-    const model = allowed.includes(row.model) ? row.model : allowed[0];
-    if (!model)
-      throw new Error("No connected model supports this workspace harness.");
     return {
       workspaceId: row.workspace_id,
       accountId: row.account_id,
       model,
-      models: [model, ...allowed.filter((candidate) => candidate !== model)],
+      models: allowed,
     };
   }
 
   async reserve(accountId: string, amount: number): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
       const row = await locked(tx, accountId);
-      if (!row?.credentials_active || !row.model) return false;
+      if (!row?.credentials_active) return false;
       const budget = row.budget_usd === null ? null : Number(row.budget_usd);
       const committed = Number(row.spend_usd) + Number(row.reserved_usd);
       if (budget !== null && committed + amount > budget) return false;
@@ -709,7 +664,7 @@ export class ModelAccounts {
 
 async function locked(tx: Transaction, accountId: string) {
   const result = await tx.query<ModelRow & { reserved_usd: string }>(
-    `SELECT model, budget_usd, spend_usd, reserved_usd, credentials_active
+    `SELECT budget_usd, spend_usd, reserved_usd, credentials_active
      FROM account_models WHERE account_id = $1 FOR UPDATE`,
     [accountId],
   );

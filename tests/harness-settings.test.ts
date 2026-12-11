@@ -51,7 +51,7 @@ test("OMP adapter exposes only declared settings and preserves unrelated tool po
     settings.groups.map(({ label }) => label),
     [
       "Tool Safety & Approvals",
-      "AI Model Defaults",
+      "Reasoning Defaults",
       "Context Compaction",
       "Memory & Auto-Learn",
       "Automatic Retry",
@@ -68,6 +68,13 @@ test("OMP adapter exposes only declared settings and preserves unrelated tool po
       { id: "bash-override", value: "prompt" },
       command,
     ),
+    false,
+  );
+  assert.equal(
+    await writeHarnessSetting(
+      { id: "memory-backend", value: "local" },
+      command,
+    ),
     true,
   );
   assert.equal(
@@ -79,5 +86,6 @@ test("OMP adapter exposes only declared settings and preserves unrelated tool po
     false,
   );
   const saved = JSON.parse(await readFile(file, "utf8"));
-  assert.deepEqual(saved["tools.approval"], { edit: "allow", bash: "prompt" });
+  assert.equal(saved["memory.backend"], "local");
+  assert.deepEqual(saved["tools.approval"], { edit: "allow" });
 });

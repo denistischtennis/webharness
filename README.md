@@ -181,14 +181,16 @@ Providers**. OMP and Grok Build use OpenAI-compatible providers. Provider keys a
 resolved only inside the private model gateway. Workspace sandboxes receive a
 scoped gateway credential, not the upstream provider key.
 
-**Settings → AI Model Defaults** selects the account default model and, under
-**Reasoning**, the account-wide effort default. Effort levels are declared per
-model in the provider editor; the conversation composer offers only the selected
-model's levels (plus the harness's native `auto`/`off` values). OMP and Grok
-Build apply the account Reasoning default, clamping an unsupported level to the
-closest declared effort — for example `max` → `xhigh` on a model that tops out
-at `xhigh`. Grok Build labels efforts with the canonical values (`xhigh`
-instead of `Extra High Effort`), matching OMP and the account setting.
+**Settings → Reasoning Defaults** sets the account-wide effort default. There is
+no account default model: every model from the connected providers appears in
+the conversation composer, and each session keeps its own selection. Effort
+levels are declared per model in the provider editor; the conversation composer
+offers only the selected model's levels (plus the harness's native `auto`/`off`
+values). OMP and Grok Build apply the account Reasoning default, clamping an
+unsupported level to the closest declared effort — for example `max` selects
+`xhigh` on a model that tops out at `xhigh`. Grok Build labels efforts with the
+canonical values (`xhigh` instead of `Extra High Effort`), matching OMP and the
+account setting.
 
 The checked-in `models.gateway.json` is an example catalog, not a promise that
 every listed model or price is current. Review model IDs, capabilities, token

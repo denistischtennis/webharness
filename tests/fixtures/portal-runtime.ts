@@ -344,18 +344,6 @@ export async function createPortalRuntime(options?: {
                       { value: "yolo", label: "Auto approve (YOLO)" },
                     ],
                   },
-                  {
-                    id: "bash-override",
-                    label: "Bash Override",
-                    description: "Override terminal command approvals.",
-                    scope: "harness",
-                    type: "select",
-                    value: "default",
-                    options: [
-                      { value: "default", label: "Use approval mode" },
-                      { value: "prompt", label: "Always ask" },
-                    ],
-                  },
                 ],
               },
             ],

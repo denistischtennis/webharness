@@ -699,7 +699,8 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
     await owner.getByRole("button", { name: "Oh My Pi" }).click();
     await expect(
       owner.getByRole("combobox", { name: "Bash Override" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(owner.getByLabel("Default model")).toHaveCount(0);
     await owner.getByRole("button", { name: "API Keys & Providers" }).click();
     const settingsNavigation = owner.getByRole("navigation", {
       name: "Settings",
@@ -771,12 +772,6 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
       .filter({ hasText: ownerUsername })
       .getByRole("button", { name: "Save budget" })
       .click();
-    await owner.getByRole("button", { name: "AI Model Defaults" }).click();
-    await owner.getByLabel("Default model").selectOption("fixture/model");
-    await owner.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(owner.getByLabel("Default model")).toHaveValue(
-      "fixture/model",
-    );
     await expect(
       page.getByRole("row").filter({ hasText: ownerUsername }),
     ).toContainText("$0.0000 / $2.50");
@@ -1313,6 +1308,7 @@ test("admin invites an owner who can reopen their own workspace on mobile", asyn
         },
       ]);
     await expect(owner.getByLabel("Model")).toHaveValue("fixture/model");
+    await expect(owner.getByLabel("Model").locator("option")).toHaveCount(3);
     await expect(owner.getByLabel("Effort")).toHaveValue("high");
     await owner.getByRole("button", { name: "Show Git changes" }).click();
     await expect(
