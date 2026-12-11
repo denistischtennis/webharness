@@ -47,7 +47,11 @@ plus Node and document-processing dependencies. The sandbox
 template does not inherit the image's apt tooling: only the runner bundle, the
 Node and Grok binaries, global `node_modules`, and CLI symlinks are copied, and
 OpenVPN, `python3-dev`, IDA's X/GL/font runtime libraries, and the shared
-libraries required by OMP's downloaded Chrome are installed.
+libraries required by OMP's downloaded Chrome are installed. The copied CLI
+symlinks include `npm`, `npx`, and `corepack`. The script also preloads the
+pinned pnpm release into Corepack's cache for the workspace user while the
+temporary template sandbox still has egress, so the runner's test, typecheck,
+lint, and build actions work when the workspace later runs with egress closed.
 
 Then prepare the Docker Sandboxes template. The runtime refuses to start
 workspaces unless the global egress policy denies by default:
@@ -61,9 +65,9 @@ scripts/sbx-template.sh workspace-harness-sbx:local
 The script starts from the official `shell` kit, which supplies the privileged
 microVM runtime the workspace needs: full capabilities (including
 `CAP_NET_ADMIN` for TUN), a running Docker engine, and persistent storage. It
-copies the webharness runner bundle, the Node and Grok binaries, and global
-`node_modules` into the VM filesystem, installs OpenVPN, and snapshots the
-prepared template.
+copies the webharness runner bundle, the Node and Grok binaries, global
+`node_modules`, and the npm-family CLI symlinks into the VM filesystem, preloads
+the pinned pnpm release, installs OpenVPN, and snapshots the prepared template.
 Rebuild the template after runner, image, or template-script changes; existing
 sandboxes keep their own disk and are not migrated to a new template.
 

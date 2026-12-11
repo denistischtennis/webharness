@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ship `npm`, `npx`, and `corepack` in the sbx template and preload the pinned pnpm release into Corepack's workspace-user cache. The selective image copy previously left the npm packages in `node_modules` without their CLI symlinks, so workspace agents had no npm-family commands and the runner's test, typecheck, lint, and build actions could not spawn `corepack`.
 - Let administrators cap each owner's workspace count under **Administration → Accounts**. The limit is enforced in the workspace-creation transaction, counts existing workspaces, treats an empty value as unlimited, and never deletes workspaces when lowered.
 - Install the shared libraries for OMP's downloaded Puppeteer Chrome in the sbx template (`libnss3`, `libnspr4`, `libasound2t64`, `libatk*`, `libatspi2.0-0t64`, `libcairo2`, `libpango*`, `libcups2t64`, `libgbm1`). OMP fetches Chrome itself, but the shell kit lacked these libraries, so `browser.open` exited with code 127; per-workspace apt workarounds are no longer required.
 - Remove the OpenAI Codex App Server and Claude Code Agent SDK harnesses together with their runner adapters, workspace CLIs, pinned dependencies, extension targets, CI smoke jobs, and tests. OMP and Grok Build remain; the model gateway's generic OpenAI and Anthropic provider-format support is unchanged.

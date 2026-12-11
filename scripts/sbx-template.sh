@@ -12,6 +12,11 @@ set -euo pipefail
 
 template="${1:-workspace-harness-sbx:local}"
 image="${WH_SBX_IMAGE:-workspace-harness:local}"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pnpm_version="$(
+  node -p 'require(process.argv[1]).packageManager.split("@").pop()' \
+    "$script_dir/../package.json"
+)"
 sandbox="wh-template-$$"
 bundle_dir="$(mktemp -d)"
 bundle_tar="$(mktemp --suffix=.tar)"
@@ -49,7 +54,15 @@ docker cp "$container:/usr/local/lib/node_modules" \
 ln -s ../lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js \
   "$bundle_dir/usr/local/bin/omp"
 ln -s ../lib/node_modules/bun/bin/bun.exe "$bundle_dir/usr/local/bin/bun"
-tar -C "$bundle_dir" -cf "$bundle_tar" .
+# The Node distribution ships these as symlinks outside node_modules; a
+# selective docker cp leaves the packages present but the CLIs unusable.
+ln -s ../lib/node_modules/npm/bin/npm-cli.js "$bundle_dir/usr/local/bin/npm"
+ln -s ../lib/node_modules/npm/bin/npx-cli.js "$bundle_dir/usr/local/bin/npx"
+ln -s ../lib/node_modules/corepack/dist/corepack.js \
+  "$bundle_dir/usr/local/bin/corepack"
+# Pack only the copied trees. Packing "." would apply the mktemp root's 0700
+# mode to / during extraction, locking the workspace user out of the image.
+tar -C "$bundle_dir" -cf "$bundle_tar" opt usr
 rm -rf "$bundle_dir"
 
 echo "creating $sandbox from the official shell kit"
@@ -85,8 +98,19 @@ sbx exec -u root "$sandbox" -- sh -c '
 '
 sbx exec -u root "$sandbox" -- rm -f /tmp/webharness-bundle.tar
 
+# The runner's task buttons spawn `corepack pnpm`. Egress is closed after the
+# template is saved, so resolve the pinned pnpm release now and keep the cache
+# on the workspace home disk for later offline runs.
+sbx exec -u 1000 -e HOME=/home/node -w /opt/workspace-harness "$sandbox" \
+  -- corepack prepare "pnpm@$pnpm_version" --activate
+
 sbx policy rm network --force --sandbox "$sandbox" --resource '**' \
   >/dev/null 2>&1 || true
+# Verify the CLIs and the cached pnpm release with egress closed, matching a
+# normal workspace start.
+sbx exec -u 1000 -e HOME=/home/node -w /opt/workspace-harness "$sandbox" \
+  -- sh -c 'npm --version >/dev/null && npx --version >/dev/null \
+    && corepack pnpm --version >/dev/null'
 
 sbx stop "$sandbox" >/dev/null
 echo "saving $template"

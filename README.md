@@ -63,9 +63,12 @@ providers, budgets, and usage, and delegates workspace lifecycle to a private
 runtime over a Unix socket. The runtime starts one Docker Sandboxes microVM per
 workspace from the operator-prepared template and proxies chat, file, and
 terminal traffic into the VM with `sbx exec`; the runner inside the VM owns the
-native agent processes. A private model gateway outside the VM holds provider
-credentials and exposes only scoped workspace models. The host, not the guest,
-owns egress policy — including the per-workspace VPN kill switch.
+native agent processes. The template ships Node's `npm`, `npx`, and `corepack`
+CLIs and a preloaded pinned pnpm cache, so the runner's test, typecheck, lint,
+and build actions work without workspace egress. A private model gateway
+outside the VM holds provider credentials and exposes only scoped workspace
+models. The host, not the guest, owns egress policy — including the
+per-workspace VPN kill switch.
 
 ## Quick start: local mode
 
