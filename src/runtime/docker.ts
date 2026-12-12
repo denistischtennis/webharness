@@ -1,13 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { HarnessId } from "../shared/harness.ts";
-import { workspaceId } from "../shared/portal.ts";
+import { workspaceId, workspacePortMapping } from "../shared/portal.ts";
 import type {
   RuntimeDiagnostic,
   WorkspaceRegistrationInput,
@@ -31,9 +31,9 @@ export class DockerUnavailableError extends Error {
 export class DockerCommandError extends Error {
   override readonly name = "DockerCommandError";
   readonly exitCode: number | null;
-  constructor(command: string, exitCode: number | null) {
+  constructor(exitCode: number | null) {
     super(
-      `docker ${command} failed${exitCode === null ? "" : ` (exit ${exitCode})`}.`,
+      `The Docker command failed${exitCode === null ? "" : ` (exit ${exitCode})`}.`,
     );
     this.exitCode = exitCode;
   }
@@ -48,6 +48,7 @@ export interface DockerConfig {
   pidsLimit: number;
   shmMb: number;
   user: string;
+  vpnDns?: string;
   capAdd: string[];
   devices: string[];
   securityOpts: string[];
@@ -76,6 +77,10 @@ interface ContainerInspect {
     CapAdd?: string[] | null;
     CapDrop?: string[] | null;
     Devices?: { PathOnHost: string; PathInContainer: string }[] | null;
+    Memory?: number;
+    NanoCpus?: number;
+    PidsLimit?: number | null;
+    ShmSize?: number;
     PortBindings?: Record<
       string,
       { HostIp?: string; HostPort?: string }[] | null
@@ -105,7 +110,23 @@ interface IdleState {
   connections: number;
 }
 
+interface InspectCache {
+  at: number;
+  value: ContainerInspect | undefined;
+}
+
+const inspectCacheMs = 10_000;
+
 const maxOutput = 4 * 1024 * 1024;
+const defaultCommandTimeoutMs = 120_000;
+
+/** Bound every Docker CLI call so one hung command cannot stall a workspace. */
+function commandTimeoutMs(): number {
+  const raw = Number(process.env.WH_CONTAINER_COMMAND_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 100 && raw <= 600_000
+    ? raw
+    : defaultCommandTimeoutMs;
+}
 
 /**
  * Docker's default capability set plus SYS_PTRACE for debuggers. NET_ADMIN and
@@ -164,10 +185,13 @@ export function parseDockerConfig(env: NodeJS.ProcessEnv): DockerConfig {
     .min(64)
     .max(65_536)
     .parse(env.WH_CONTAINER_SHM_MB ?? "1024");
-  const user = env.WH_CONTAINER_USER ?? "0:0";
+  const user = env.WH_CONTAINER_USER?.trim() || "0:0";
   if (!/^\d+(:\d+)?$/.test(user))
     throw new Error("WH_CONTAINER_USER must be `uid` or `uid:gid`.");
-  const capAdd = (env.WH_CONTAINER_CAP_ADD ?? defaultCapAdd.join(","))
+  const vpnDns = env.WH_CONTAINER_VPN_DNS?.trim() || undefined;
+  if (vpnDns && isIP(vpnDns) !== 4)
+    throw new Error("WH_CONTAINER_VPN_DNS must be an IPv4 address.");
+  const capAdd = (env.WH_CONTAINER_CAP_ADD?.trim() || defaultCapAdd.join(","))
     .split(",")
     .map((entry) => entry.trim().toUpperCase().replace(/^CAP_/, ""))
     .filter(Boolean);
@@ -197,7 +221,7 @@ export function parseDockerConfig(env: NodeJS.ProcessEnv): DockerConfig {
   if (devices.some((entry) => !entry.startsWith("/")))
     throw new Error("WH_CONTAINER_DEVICES entries must be absolute paths.");
   const securityOpts = (
-    env.WH_CONTAINER_SECURITY_OPTS ?? "no-new-privileges=true"
+    env.WH_CONTAINER_SECURITY_OPTS?.trim() || "no-new-privileges=true"
   )
     .split(",")
     .map((entry) => entry.trim())
@@ -233,6 +257,7 @@ export function parseDockerConfig(env: NodeJS.ProcessEnv): DockerConfig {
     pidsLimit,
     shmMb,
     user,
+    vpnDns,
     capAdd,
     devices,
     securityOpts,
@@ -266,17 +291,24 @@ function runDocker(
   let size = 0;
   let stderr = "";
   let settled = false;
+  let deadline: NodeJS.Timeout | undefined;
   const fail = () => {
     if (settled) return false;
     settled = true;
+    clearTimeout(deadline);
     return true;
   };
+  deadline = setTimeout(() => {
+    if (!fail()) return;
+    child.kill("SIGKILL");
+    reject(new DockerUnavailableError("The Docker daemon did not respond."));
+  }, commandTimeoutMs());
   child.on("error", (error: NodeJS.ErrnoException) => {
     if (!fail()) return;
     reject(
       error.code === "ENOENT"
         ? new DockerUnavailableError("The Docker command is not available.")
-        : new DockerCommandError(args.join(" "), null),
+        : new DockerCommandError(null),
     );
   });
   child.stdout.on("data", (chunk: Buffer) => {
@@ -284,7 +316,7 @@ function runDocker(
     if (size > maxOutput) {
       if (fail()) {
         child.kill("SIGKILL");
-        reject(new DockerCommandError(args.join(" "), null));
+        reject(new DockerCommandError(null));
       }
       return;
     }
@@ -309,7 +341,7 @@ function runDocker(
       reject(new DockerUnavailableError("The Docker daemon is not reachable."));
       return;
     }
-    reject(new DockerCommandError(args.join(" "), code));
+    reject(new DockerCommandError(code));
   });
   if (input === undefined) child.stdin.end();
   else {
@@ -335,17 +367,24 @@ function runDockerCapture(
   const chunks: Buffer[] = [];
   let size = 0;
   let settled = false;
+  let deadline: NodeJS.Timeout | undefined;
   const fail = () => {
     if (settled) return false;
     settled = true;
+    clearTimeout(deadline);
     return true;
   };
+  deadline = setTimeout(() => {
+    if (!fail()) return;
+    child.kill("SIGKILL");
+    reject(new DockerUnavailableError("The Docker daemon did not respond."));
+  }, commandTimeoutMs());
   child.on("error", (error: NodeJS.ErrnoException) => {
     if (!fail()) return;
     reject(
       error.code === "ENOENT"
         ? new DockerUnavailableError("The Docker command is not available.")
-        : new DockerCommandError(args.join(" "), null),
+        : new DockerCommandError(null),
     );
   });
   child.stdout.on("data", (chunk: Buffer) => {
@@ -395,8 +434,7 @@ async function findImage(dockerBin: string, image: string): Promise<string> {
   ]);
   const raw = result.stdout.toString("utf8").trim();
   const id = raw.startsWith("sha256:") ? raw : `sha256:${raw}`;
-  if (!/^sha256:[0-9a-f]{64}$/.test(id))
-    throw new DockerCommandError(`image inspect ${image}`, null);
+  if (!/^sha256:[0-9a-f]{64}$/.test(id)) throw new DockerCommandError(null);
   return id;
 }
 
@@ -533,14 +571,20 @@ async function copyInto(
   try {
     const file = join(dir, basename(path));
     await writeFile(file, content, { mode: 0o644 });
+    // The service umask may be 077; the sidecar drops DAC_OVERRIDE, so the
+    // root process must still be able to traverse and read these files.
+    await chmod(file, 0o644);
     try {
       await runDocker(dockerBin, ["cp", file, `${container}:${path}`]);
     } catch (error) {
       if (!(error instanceof DockerCommandError)) throw error;
       const staged = join(dir, basename(dirname(path)));
-      await mkdir(staged);
+      await mkdir(staged, { mode: 0o755 });
+      await chmod(staged, 0o755);
       await rm(file, { force: true });
-      await writeFile(join(staged, basename(path)), content, { mode: 0o644 });
+      const copied = join(staged, basename(path));
+      await writeFile(copied, content, { mode: 0o644 });
+      await chmod(copied, 0o644);
       await runDocker(dockerBin, [
         "cp",
         staged,
@@ -554,6 +598,23 @@ async function copyInto(
 
 async function startContainer(dockerBin: string, name: string): Promise<void> {
   await runDocker(dockerBin, ["start", name]);
+}
+
+/** Point a running workspace at the resolver served through its VPN tunnel. */
+async function writeResolver(
+  dockerBin: string,
+  name: string,
+  nameserver: string,
+): Promise<void> {
+  await runDocker(dockerBin, [
+    "exec",
+    "--user",
+    "0:0",
+    name,
+    "sh",
+    "-c",
+    `printf 'nameserver ${nameserver}\\n' > /etc/resolv.conf`,
+  ]);
 }
 
 async function stopContainer(dockerBin: string, name: string): Promise<void> {
@@ -658,6 +719,38 @@ function containerLabels(
   ];
 }
 
+function sizeBytes(value: string | undefined): number {
+  if (value === undefined) return 0;
+  const match = /^([1-9][0-9]*)([bkmg]?)$/i.exec(value);
+  if (match === null) return 0;
+  const unit = (match[2] ?? "b").toLowerCase();
+  const multiplier =
+    unit === "g"
+      ? 1024 ** 3
+      : unit === "m"
+        ? 1024 ** 2
+        : unit === "k"
+          ? 1024
+          : 1;
+  return Number(match[1]) * multiplier;
+}
+
+function capKey(list: readonly string[]): string {
+  return [...list]
+    .map((capability) => capability.replace(/^CAP_/, "").toUpperCase())
+    .sort()
+    .join(",");
+}
+
+function userMatches(configured: string, reported: string): boolean {
+  const [wantUid, wantGid] = configured.split(":");
+  const [haveUid, haveGid] = reported.split(":");
+  return (
+    wantUid === haveUid &&
+    (wantGid === undefined || wantGid === "" || wantGid === haveGid)
+  );
+}
+
 function matchesConfig(
   container: ContainerInspect,
   imageId: string,
@@ -666,8 +759,13 @@ function matchesConfig(
   accountId: string,
   envHash: string,
   capAdd: readonly string[],
+  securityOpts: readonly string[],
   devices: readonly string[],
   user: string,
+  shmMb: number,
+  pidsLimit: number,
+  memory: string | undefined,
+  cpus: number | undefined,
   volumes: readonly string[],
   ports: readonly string[],
 ): boolean {
@@ -676,40 +774,40 @@ function matchesConfig(
   if (labelOf(labels, "wh.harness") !== harness) return false;
   if (labelOf(labels, "wh.account") !== accountId) return false;
   if (labelOf(labels, "wh.envhash") !== envHash) return false;
-  const reportedUser = container.Config?.User ?? "";
-  const wantUser = user.includes(":") ? user : `${user}:0`;
-  const haveUser = reportedUser.includes(":")
-    ? reportedUser
-    : `${reportedUser}:0`;
-  if (haveUser !== wantUser) return false;
+  if (!userMatches(user, container.Config?.User ?? "")) return false;
   const reportedMode =
     container.HostConfig?.NetworkMode ??
     Object.keys(container.NetworkSettings?.Networks ?? {})[0] ??
     "";
   if (reportedMode !== network) return false;
-  const capKey = (list: readonly string[]): string =>
-    [...list]
-      .map((capability) => capability.replace(/^CAP_/, "").toUpperCase())
-      .sort()
-      .join(",");
   if (capKey(container.HostConfig?.CapAdd ?? []) !== capKey(capAdd))
     return false;
-  const actualDevices = (container.HostConfig?.Devices ?? []).map(
-    ({ PathOnHost, PathInContainer }) => PathInContainer ?? PathOnHost,
-  );
+  if (capKey(container.HostConfig?.CapDrop ?? []) !== capKey(["ALL"]))
+    return false;
+  if (capKey(container.HostConfig?.SecurityOpt ?? []) !== capKey(securityOpts))
+    return false;
+  const actualDevices = (container.HostConfig?.Devices ?? [])
+    .map(({ PathOnHost }) => PathOnHost)
+    .sort();
+  const expectedDevices = [...devices].sort();
   if (
-    devices.length > 0 &&
-    actualDevices.length > 0 &&
-    (actualDevices.length !== devices.length ||
-      devices.some((device) => !actualDevices.includes(device)))
+    actualDevices.length !== expectedDevices.length ||
+    actualDevices.some((device, index) => device !== expectedDevices[index])
   )
     return false;
-  const bindKey = (entry: string) => entry.split(":").slice(0, 2).join(":");
-  const actualBinds = (container.HostConfig?.Binds ?? []).map(bindKey);
-  const expectedBinds = volumes.map(bindKey);
+  if (
+    (container.HostConfig?.Memory ?? 0) !== sizeBytes(memory) ||
+    (container.HostConfig?.NanoCpus ?? 0) !==
+      Math.round((cpus ?? 0) * 1_000_000_000) ||
+    (container.HostConfig?.PidsLimit ?? 0) !== pidsLimit ||
+    (container.HostConfig?.ShmSize ?? 0) !== shmMb * 1024 * 1024
+  )
+    return false;
+  const actualBinds = [...(container.HostConfig?.Binds ?? [])].sort();
+  const expectedBinds = [...volumes].sort();
   if (
     actualBinds.length !== expectedBinds.length ||
-    !expectedBinds.every((mount) => actualBinds.includes(mount))
+    actualBinds.some((mount, index) => mount !== expectedBinds[index])
   )
     return false;
   const actualPorts = new Set(
@@ -734,17 +832,11 @@ function matchesConfig(
 /** Parse and bound-check host port mappings without trusting registration. */
 function parsePorts(ports: readonly string[]): string[] {
   return ports.map((mapping) => {
-    const match = /^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})(?:\/(tcp|udp))?$/.exec(
-      mapping,
-    );
-    if (
-      match === null ||
-      Number(match[1]) > 65_535 ||
-      Number(match[2]) > 65_535
-    )
-      throw new ConflictError("Invalid workspace port.");
-    const protocol = match[3] ?? "tcp";
-    return `${match[1]}:${match[2]}/${protocol}`;
+    const parsed = workspacePortMapping.safeParse(mapping);
+    if (!parsed.success) throw new ConflictError("Invalid workspace port.");
+    const [host = "", rest = ""] = parsed.data.split(":");
+    const [target = "", protocol = "tcp"] = rest.split("/");
+    return `${host}:${target}/${protocol}`;
   });
 }
 
@@ -753,6 +845,8 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #idle = new Map<string, IdleState>();
   readonly #autoStop = new Map<string, boolean>();
+  readonly #containerCache = new Map<string, InspectCache>();
+  readonly #sidecarCache = new Map<string, InspectCache>();
   #verifyPromise: Promise<void> | undefined;
   #imageId: string | undefined;
   #idleTimer: NodeJS.Timeout | undefined;
@@ -819,6 +913,7 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
         "This workspace does not use the container runtime.",
       );
     await this.verify();
+    this.#invalidate(id);
     this.#config.harnesses.set(id, input.harness);
     this.#config.accounts.set(id, input.accountId);
     if (input.ports.length) this.#config.workspacePorts.set(id, input.ports);
@@ -905,28 +1000,63 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
     this.#queues.clear();
     this.#idle.clear();
     this.#autoStop.clear();
+    this.#containerCache.clear();
+    this.#sidecarCache.clear();
+    this.#config.harnesses.clear();
+    this.#config.accounts.clear();
+    this.#config.workspacePorts.clear();
+    this.#config.workspaceVpn.clear();
     this.#verifyPromise = undefined;
     this.#imageId = undefined;
   }
 
-  async #inspect(id: string): Promise<ContainerInspect | undefined> {
-    const container = await lookupContainer(
-      this.#config.dockerBin,
-      containerName(id),
-    );
-    if (container === undefined) return undefined;
-    assertOwned("container", id, container.Config?.Labels);
-    return container;
+  #invalidate(id: string): void {
+    this.#containerCache.delete(id);
+    this.#sidecarCache.delete(id);
   }
 
-  async #sidecar(id: string): Promise<ContainerInspect | undefined> {
-    const container = await lookupContainer(
-      this.#config.dockerBin,
-      sidecarName(id),
-    );
-    if (container === undefined) return undefined;
-    assertOwned("container", id, container.Config?.Labels);
-    return container;
+  async #inspect(
+    id: string,
+    fresh = false,
+  ): Promise<ContainerInspect | undefined> {
+    const cached = this.#containerCache.get(id);
+    if (
+      fresh ||
+      cached === undefined ||
+      Date.now() - cached.at >= inspectCacheMs
+    ) {
+      const value = await lookupContainer(
+        this.#config.dockerBin,
+        containerName(id),
+      );
+      if (value !== undefined)
+        assertOwned("container", id, value.Config?.Labels);
+      this.#containerCache.set(id, { at: Date.now(), value });
+      return value;
+    }
+    return cached.value;
+  }
+
+  async #sidecar(
+    id: string,
+    fresh = false,
+  ): Promise<ContainerInspect | undefined> {
+    const cached = this.#sidecarCache.get(id);
+    if (
+      fresh ||
+      cached === undefined ||
+      Date.now() - cached.at >= inspectCacheMs
+    ) {
+      const value = await lookupContainer(
+        this.#config.dockerBin,
+        sidecarName(id),
+      );
+      if (value !== undefined)
+        assertOwned("container", id, value.Config?.Labels);
+      this.#sidecarCache.set(id, { at: Date.now(), value });
+      return value;
+    }
+    return cached.value;
   }
 
   /** A workspace sharing a stopped sidecar's namespace is not usable. */
@@ -987,6 +1117,7 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
   }
 
   async #start(id: string): Promise<WorkspaceStatusValue> {
+    this.#invalidate(id);
     const imageId = await this.#ensureImage();
     const harness = this.#config.harnesses.get(id) ?? "omp";
     const accountId = this.#config.accounts.get(id);
@@ -998,24 +1129,41 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
     const vpn = this.#config.workspaceVpn.get(id);
     const killSwitch = vpn?.enabled ?? false;
     const tunneled = killSwitch && (vpn?.config.trim() ?? "") !== "";
+    const vpnDns = tunneled ? this.#vpnResolver(vpn?.config) : undefined;
     const ports = parsePorts(this.#config.workspacePorts.get(id) ?? []);
-    const existingWorkspace = await this.#inspect(id);
     const envHash = this.#envHash(id, harness);
+    let existing = await this.#inspect(id, true);
+    const existingSidecar = await this.#sidecar(id, true);
     let sidecar: ContainerInspect | undefined;
     if (!killSwitch) {
-      await this.#removeStaleSidecar(id);
+      if (existingSidecar !== undefined) {
+        // The workspace borrows the sidecar's network namespace. Stop it first
+        // so removing that namespace cannot tear down a live workspace.
+        if (existing?.State?.Status === "running") {
+          await stopContainer(this.#config.dockerBin, name);
+          existing.State.Status = "stopped";
+        }
+        await this.#removeStaleSidecar(id, existingSidecar);
+      }
     } else {
-      const reusable = await this.#reusableSidecar(
-        id,
-        imageId,
-        tunneled,
-        ports,
-      );
+      const reusable =
+        existingSidecar === undefined
+          ? undefined
+          : await this.#reusableSidecar(
+              id,
+              existingSidecar,
+              imageId,
+              tunneled,
+              ports,
+              vpnDns,
+            );
       if (reusable === undefined) {
-        if (existingWorkspace !== undefined) {
-          if (existingWorkspace.State?.Status === "running")
+        if (existing !== undefined) {
+          if (existing.State?.Status === "running")
             await stopContainer(this.#config.dockerBin, name);
           await removeContainer(this.#config.dockerBin, name);
+          this.#invalidate(id);
+          existing = undefined;
         }
         sidecar = await this.#createSidecar(
           id,
@@ -1025,6 +1173,8 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
           network,
           ports,
           tunneled,
+          vpnDns,
+          existingSidecar,
         );
       } else {
         sidecar = reusable;
@@ -1033,7 +1183,6 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
     const attach = sidecar === undefined ? network : `container:${sidecar.Id}`;
     const volumes = await this.#volumes(id, accountId);
     const containerPorts = sidecar === undefined ? ports : [];
-    const existing = await this.#inspect(id);
     if (existing !== undefined) {
       if (
         await matchesConfig(
@@ -1044,19 +1193,30 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
           accountId,
           envHash,
           this.#config.capAdd,
+          this.#config.securityOpts,
           this.#config.devices,
           this.#config.user,
+          this.#config.shmMb,
+          this.#config.pidsLimit,
+          this.#config.memory,
+          this.#config.cpus,
           volumes,
           containerPorts,
         )
       ) {
-        if (existing.State?.Status !== "running")
+        if (existing.State?.Status !== "running") {
           await startContainer(this.#config.dockerBin, name);
+          this.#invalidate(id);
+        }
+        if (vpnDns !== undefined)
+          await writeResolver(this.#config.dockerBin, name, vpnDns);
         return "running";
       }
       if (existing.State?.Status === "running")
         await stopContainer(this.#config.dockerBin, name);
       await removeContainer(this.#config.dockerBin, name);
+      this.#invalidate(id);
+      existing = undefined;
     }
     await createContainer(this.#config.dockerBin, {
       name,
@@ -1081,19 +1241,36 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
       },
     });
     await startContainer(this.#config.dockerBin, name);
+    this.#invalidate(id);
+    if (vpnDns !== undefined)
+      await writeResolver(this.#config.dockerBin, name, vpnDns);
     return "running";
+  }
+
+  /** Resolve the provider DNS address, preferring the explicit container setting. */
+  #vpnResolver(config: string | undefined): string | undefined {
+    if (this.#config.vpnDns !== undefined) return this.#config.vpnDns;
+    const match = /^\s*dhcp-option\s+DNS\s+(\S+)\s*$/im.exec(config ?? "");
+    const address = match?.[1];
+    return address !== undefined && isIP(address) === 4 ? address : undefined;
   }
 
   /** Replace a sidecar that no longer matches its profile, image, or ports. */
   async #reusableSidecar(
     id: string,
+    existing: ContainerInspect,
     imageId: string,
     tunneled: boolean,
     ports: readonly string[],
+    vpnDns: string | undefined,
   ): Promise<ContainerInspect | undefined> {
-    const existing = await this.#sidecar(id);
-    if (existing === undefined) return undefined;
-    const expected = await this.#sidecarHash(id, imageId, tunneled, ports);
+    const expected = await this.#sidecarHash(
+      id,
+      imageId,
+      tunneled,
+      ports,
+      vpnDns,
+    );
     if (
       labelOf(existing.Config?.Labels, "wh.vpnhash") !== expected ||
       existing.State?.Status === "removing"
@@ -1110,9 +1287,10 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
     imageId: string,
     tunneled: boolean,
     ports: readonly string[],
+    vpnDns: string | undefined,
   ): Promise<string> {
     const vpn = this.#config.workspaceVpn.get(id);
-    const pins = await this.#gatewayAddresses();
+    const pins = await this.#gatewayAddresses(true);
     return createHash("sha256")
       .update(
         [
@@ -1122,6 +1300,7 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
           vpn?.auth ?? "",
           this.#config.vpnLanSubnets,
           this.#config.modelGatewayUrl ?? "",
+          vpnDns ?? "",
           pins.join(","),
           ...ports,
         ].join("\n"),
@@ -1130,7 +1309,7 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
       .slice(0, 16);
   }
 
-  async #gatewayAddresses(): Promise<string[]> {
+  async #gatewayAddresses(requireIpv4 = false): Promise<string[]> {
     if (
       this.#config.modelGatewayUrl === undefined ||
       this.#config.modelGatewaySecret === undefined
@@ -1141,13 +1320,22 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
       "",
     );
     if (isIP(host) === 4) return [host];
-    return [
+    if (isIP(host) === 6 && requireIpv4)
+      throw new ConflictError(
+        "VPN workspaces require an IPv4 model gateway address.",
+      );
+    const addresses = [
       ...new Set(
         (await lookup(host, { all: true }).catch(() => []))
           .filter(({ family }) => family === 4)
           .map(({ address }) => address),
       ),
     ].sort();
+    if (requireIpv4 && addresses.length === 0)
+      throw new ConflictError(
+        "VPN workspaces require an IPv4 model gateway address.",
+      );
+    return addresses;
   }
 
   async #createSidecar(
@@ -1158,18 +1346,19 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
     network: string,
     ports: readonly string[],
     tunneled: boolean,
+    vpnDns: string | undefined,
+    existing: ContainerInspect | undefined,
   ): Promise<ContainerInspect> {
     const vpn = this.#config.workspaceVpn.get(id);
     if (tunneled && vpn === undefined)
       throw new ConflictError("Workspace VPN is not registered.");
     const name = sidecarName(id);
-    const existing = await this.#sidecar(id);
     if (existing !== undefined) {
       if (existing.State?.Status === "running")
         await stopContainer(this.#config.dockerBin, name);
       await removeContainer(this.#config.dockerBin, name);
     }
-    const pins = await this.#gatewayAddresses();
+    const pins = await this.#gatewayAddresses(true);
     await createContainer(this.#config.dockerBin, {
       name,
       workspaceId: id,
@@ -1180,13 +1369,20 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
         `wh.harness=${harness}`,
         `wh.account=${accountId}`,
         "wh.role=vpn",
-        `wh.vpnhash=${await this.#sidecarHash(id, imageId, tunneled, ports)}`,
+        `wh.vpnhash=${await this.#sidecarHash(
+          id,
+          imageId,
+          tunneled,
+          ports,
+          vpnDns,
+        )}`,
       ],
       network,
       volumes: [],
       ports,
       environment: {
         WH_VPN_PIN: pins.join(","),
+        WH_VPN_DNS: vpnDns ?? "",
         WH_VPN_MODE: tunneled ? "on" : "off",
         WH_VPN_LAN_SUBNETS: this.#config.vpnLanSubnets,
       },
@@ -1218,18 +1414,21 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
       );
     }
     await startContainer(this.#config.dockerBin, name);
-    const created = await this.#sidecar(id);
-    if (created === undefined)
-      throw new DockerCommandError(`container inspect ${name}`, null);
+    const created = await this.#sidecar(id, true);
+    if (created === undefined) throw new DockerCommandError(null);
     return created;
   }
 
-  async #removeStaleSidecar(id: string): Promise<void> {
-    const existing = await this.#sidecar(id);
-    if (existing === undefined) return;
-    if (existing.State?.Status === "running")
+  async #removeStaleSidecar(
+    id: string,
+    existing?: ContainerInspect,
+  ): Promise<void> {
+    const sidecar = existing ?? (await this.#sidecar(id, true));
+    if (sidecar === undefined) return;
+    if (sidecar.State?.Status === "running")
       await stopContainer(this.#config.dockerBin, sidecarName(id));
     await removeContainer(this.#config.dockerBin, sidecarName(id));
+    this.#sidecarCache.delete(id);
   }
 
   async #ensureVolume(id: string): Promise<void> {
@@ -1355,22 +1554,25 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
   }
 
   async #stopLocked(id: string): Promise<WorkspaceStatusValue> {
-    const container = await this.#inspect(id);
+    this.#invalidate(id);
+    const container = await this.#inspect(id, true);
     if (container?.State?.Status === "running")
       await stopContainer(this.#config.dockerBin, containerName(id));
-    const sidecar = await this.#sidecar(id);
+    const sidecar = await this.#sidecar(id, true);
     if (sidecar?.State?.Status === "running")
       await stopContainer(this.#config.dockerBin, sidecarName(id));
+    this.#invalidate(id);
     return "stopped";
   }
 
   async delete(rawId: string): Promise<void> {
     const id = workspaceId.parse(rawId);
     await this.#lock(id, async () => {
-      const container = await this.#inspect(id);
+      this.#invalidate(id);
+      const container = await this.#inspect(id, true);
       if (container !== undefined)
         await removeContainer(this.#config.dockerBin, containerName(id));
-      const sidecar = await this.#sidecar(id);
+      const sidecar = await this.#sidecar(id, true);
       if (sidecar !== undefined)
         await removeContainer(this.#config.dockerBin, sidecarName(id));
       const volume = await lookupVolume(this.#config.dockerBin, volumeName(id));
@@ -1392,6 +1594,7 @@ export class DockerWorkspaceManager implements WorkspaceRuntime {
       this.#config.accounts.delete(id);
       this.#config.workspacePorts.delete(id);
       this.#config.workspaceVpn.delete(id);
+      this.#invalidate(id);
     });
   }
 

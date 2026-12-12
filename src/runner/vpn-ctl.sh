@@ -12,6 +12,7 @@
 #   /etc/wh-vpn/auth.txt     two-line user/password file for auth-user-pass
 # Env:
 #   WH_VPN_PIN          comma-separated IPv4 addresses kept reachable (model gateway)
+#   WH_VPN_DNS          optional provider DNS IPv4 address resolved through the tunnel
 #   WH_VPN_MODE         on (default) | off
 #   WH_VPN_LAN_SUBNETS  optional comma-separated CIDRs allowed in both modes
 set -eu
@@ -111,6 +112,16 @@ for ns in $(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf); do
   pin_veth "$ns/32" "$gw" "$dev"
   allow_dst "$ns" udp
 done
+case "${WH_VPN_DNS:-}" in
+  "") ;;
+  *[!0-9.]*) ;;
+  *)
+    # Provider DNS belongs to the tunnel, not the veth: allow its address but
+    # let OpenVPN's routes decide whether the query can leave tun0.
+    allow_dst "$WH_VPN_DNS" udp
+    allow_dst "$WH_VPN_DNS" tcp
+    ;;
+esac
 allow_pin "$gw" "$dev"
 iptables -P OUTPUT DROP
 

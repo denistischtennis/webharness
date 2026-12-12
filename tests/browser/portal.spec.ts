@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import JSZip from "jszip";
+import { workspaceRegistrationInput } from "../../src/shared/runtime.ts";
 import { createPortalRuntime } from "../fixtures/portal-runtime.ts";
 
 const password = "correct-horse-battery";
@@ -68,6 +69,81 @@ test("shows real workspace provisioning progress before opening", async ({
     await expect(
       page.getByRole("button", { name: "New workspace" }),
     ).toBeEnabled();
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("selects container isolation, warns accessibly, and fits mobile", async ({
+  page,
+}) => {
+  const runtime = await createPortalRuntime();
+  try {
+    await page.goto(runtime.url);
+    await redeem(page, runtime.invitation);
+    const select = page.getByLabel("Isolation");
+    await select.selectOption("container");
+    const warning = page.getByRole("note");
+    await expect(warning).toContainText("weaker isolation");
+    const warningId = await warning.getAttribute("id");
+    if (warningId === null) throw new Error("Isolation warning has no id.");
+    await expect(select).toHaveAttribute("aria-describedby", warningId);
+    await page.getByLabel("Workspace name").fill("Container project");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      )
+      .toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "New workspace" }).click();
+    await expect(
+      page.getByRole("textbox", { name: "Message omp" }),
+    ).toBeVisible();
+    await page.goto(runtime.url);
+    const card = page
+      .getByRole("listitem")
+      .filter({ hasText: "Container project" });
+    await expect(card).toHaveCount(1);
+    await expect(card.locator(".workspace-isolation")).toHaveText("Container");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(card.locator(".workspace-isolation")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(async () => {
+        const box = await card.boundingBox();
+        return box ? box.x >= 0 && box.x + box.width <= 390 : false;
+      })
+      .toBe(true);
+    await expect
+      .poll(() => {
+        const forwarded = runtime.forwarded.find((entry) =>
+          entry.startsWith("registration:"),
+        );
+        if (forwarded === undefined) return false;
+        const registration = workspaceRegistrationInput.safeParse(
+          JSON.parse(forwarded.slice("registration:".length)),
+        );
+        return (
+          registration.success && registration.data.isolation === "container"
+        );
+      })
+      .toBe(true);
   } finally {
     await runtime.close();
   }

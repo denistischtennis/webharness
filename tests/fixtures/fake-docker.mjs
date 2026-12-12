@@ -52,6 +52,21 @@ const valueFlags = new Set([
   "--time",
 ]);
 
+function sizeBytes(value) {
+  const match = /^([1-9][0-9]*)([bkmg]?)$/i.exec(value);
+  if (match === null) return 0;
+  const unit = (match[2] ?? "b").toLowerCase();
+  const multiplier =
+    unit === "g"
+      ? 1024 ** 3
+      : unit === "m"
+        ? 1024 ** 2
+        : unit === "k"
+          ? 1024
+          : 1;
+  return Number(match[1]) * multiplier;
+}
+
 function parseContainerCreate(command) {
   const container = {
     Id: "",
@@ -65,6 +80,10 @@ function parseContainerCreate(command) {
       PortBindings: {},
       Binds: [],
       SecurityOpt: [],
+      Memory: 0,
+      NanoCpus: 0,
+      PidsLimit: 0,
+      ShmSize: 67_108_864,
     },
     State: { Status: "created" },
   };
@@ -121,7 +140,26 @@ function parseContainerCreate(command) {
       continue;
     }
     if (arg === "--user") {
-      container.Config.User = command[++index];
+      const user = command[++index];
+      container.Config.User = user.includes(":") ? user : `${user}:1000`;
+      continue;
+    }
+    if (arg === "--shm-size") {
+      container.HostConfig.ShmSize = sizeBytes(command[++index]);
+      continue;
+    }
+    if (arg === "--pids-limit") {
+      container.HostConfig.PidsLimit = Number(command[++index]);
+      continue;
+    }
+    if (arg === "--memory") {
+      container.HostConfig.Memory = sizeBytes(command[++index]);
+      continue;
+    }
+    if (arg === "--cpus") {
+      container.HostConfig.NanoCpus = Math.round(
+        Number(command[++index]) * 1_000_000_000,
+      );
       continue;
     }
     if (arg === "-e") {
@@ -247,6 +285,9 @@ if (command === "version") {
 } else if (command === "cp") {
   // Containers are fake; copy always succeeds.
 } else if (command === "exec") {
+  // The runtime rewrites the workspace resolver after start; other exec calls
+  // represent runner probes that have no process in this fixture.
+  if (args.some((arg) => arg.includes("/etc/resolv.conf"))) process.exit(0);
   console.error("no runner in fake container");
   process.exit(1);
 } else {

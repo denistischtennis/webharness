@@ -282,19 +282,26 @@ Sandboxes microVM. The choice is stored per workspace and cannot be changed
 without deleting and recreating it. The UI requires an explicit selection and
 shows a warning because container isolation is weaker than a microVM.
 
-| Variable                     | Default                   | Effect                                                   |
-| ---------------------------- | ------------------------- | -------------------------------------------------------- |
-| `WH_DOCKER_BIN`              | `/usr/bin/docker`         | Docker CLI path                                          |
-| `WH_CONTAINER_IMAGE`         | `workspace-harness:local` | Image for workspace containers and the VPN sidecar       |
-| `WH_CONTAINER_USER`          | `0:0`                     | Container user; `uid` or `uid:gid`                       |
-| `WH_CONTAINER_SHM_MB`        | `1024`                    | Shared-memory size in MiB                                |
-| `WH_CONTAINER_MEMORY`        | unset                     | Optional memory limit, for example `8g`                  |
-| `WH_CONTAINER_CPUS`          | unset                     | Optional CPU limit                                       |
-| `WH_CONTAINER_PIDS_LIMIT`    | `4096`                    | Process limit                                            |
-| `WH_CONTAINER_CAP_ADD`       | unset                     | Extra capabilities, comma-separated                      |
-| `WH_CONTAINER_DEVICES`       | unset                     | Extra devices, comma-separated                           |
-| `WH_CONTAINER_SECURITY_OPTS` | `no-new-privileges=true`  | Extra Docker security options, comma-separated           |
-| `WH_VPN_LAN_SUBNETS`         | empty                     | Extra LAN CIDRs that stay reachable with the VPN enabled |
+| Variable                          | Default                   | Effect                                                   |
+| --------------------------------- | ------------------------- | -------------------------------------------------------- |
+| `WH_DOCKER_BIN`                   | `/usr/bin/docker`         | Docker CLI path                                          |
+| `WH_CONTAINER_IMAGE`              | `workspace-harness:local` | Image for workspace containers and the VPN sidecar       |
+| `WH_CONTAINER_USER`               | `0:0`                     | Container user; `uid` or `uid:gid`                       |
+| `WH_CONTAINER_SHM_MB`             | `1024`                    | Shared-memory size in MiB                                |
+| `WH_CONTAINER_MEMORY`             | unset                     | Optional memory limit, for example `8g`                  |
+| `WH_CONTAINER_CPUS`               | unset                     | Optional CPU limit                                       |
+| `WH_CONTAINER_PIDS_LIMIT`         | `4096`                    | Process limit                                            |
+| `WH_CONTAINER_CAP_ADD`            | Docker defaults           | Overrides the capability list, comma-separated           |
+| `WH_CONTAINER_DEVICES`            | unset                     | Extra devices, comma-separated                           |
+| `WH_CONTAINER_SECURITY_OPTS`      | `no-new-privileges=true`  | Overrides Docker security options, comma-separated       |
+| `WH_CONTAINER_VPN_DNS`            | profile `dhcp-option DNS` | Provider resolver reachable through the VPN tunnel       |
+| `WH_CONTAINER_COMMAND_TIMEOUT_MS` | `120000`                  | Deadline for one Docker CLI command                      |
+| `WH_VPN_LAN_SUBNETS`              | empty                     | Extra LAN CIDRs that stay reachable with the VPN enabled |
+
+`WH_CONTAINER_CAP_ADD` replaces, rather than extends, the default capability
+set (Docker's defaults plus `SYS_PTRACE`); include `SYS_PTRACE` explicitly when
+debuggers must keep working. `NET_ADMIN`, `SYS_ADMIN`, and `ALL` are rejected.
+Blank values fall back to the defaults, as do `WH_CONTAINER_SECURITY_OPTS`.
 
 Each workspace gets a container named `wh-<id>`, a managed bridge network
 `wh-<id>-net`, and a volume `wh-<id>-data` mounted at `/home/node`. The runtime
@@ -327,6 +334,15 @@ runtime therefore converts UDP profiles to TCP, probes remote port 443 first,
 and ignores `remote-random`; the profile's original remote ports stay as TCP
 fallbacks. Container workspaces do not use that proxy and keep the profile's
 transport. Prefer a provider profile that offers TCP on port 443 in either mode.
+
+Tunneled container workspaces resolve names through the provider DNS declared
+by `WH_CONTAINER_VPN_DNS` or the profile's `dhcp-option DNS`. The runtime
+rewrites the workspace resolver to that address after start and the sidecar
+permits only that resolver through the tunnel. If neither source declares a
+resolver, Docker's embedded resolver stays in use; configure
+`WH_CONTAINER_VPN_DNS` when the provider does not publish it in the profile.
+The runtime's killswitch pins only IPv4 model-gateway addresses, so a tunneled
+workspace with an IPv6-only gateway URL is rejected instead of leaking.
 
 OpenVPN runs as root inside the sandbox microVM or the container VPN sidecar
 and is subject to the runtime-installed policy. With the kill switch off, a

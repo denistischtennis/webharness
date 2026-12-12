@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import {
+  DockerUnavailableError,
   DockerWorkspaceManager,
   parseDockerConfig,
 } from "../src/runtime/docker.ts";
@@ -23,6 +24,31 @@ function createArgs(log: LoggedCall[], name: string): string[] {
   );
   assert.ok(call, `expected create for ${name}`);
   return call.args;
+}
+
+async function fakeDocker(t: TestContext, prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), `wh-${prefix}-`));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = join(import.meta.dirname, "fixtures", "fake-docker.mjs");
+  const bin = join(root, "docker");
+  await writeFile(
+    bin,
+    `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`,
+    { mode: 0o700 },
+  );
+  const statePath = join(root, "state.json");
+  const logPath = join(root, "docker.log");
+  await writeFile(
+    statePath,
+    JSON.stringify({ containers: {}, volumes: {}, networks: {} }),
+  );
+  process.env.FAKE_DOCKER_STATE = statePath;
+  process.env.FAKE_DOCKER_LOG = logPath;
+  t.after(() => {
+    delete process.env.FAKE_DOCKER_STATE;
+    delete process.env.FAKE_DOCKER_LOG;
+  });
+  return { bin, statePath, logPath };
 }
 
 async function readLog(path: string): Promise<LoggedCall[]> {
@@ -75,6 +101,7 @@ test("Docker manager starts a VPN workspace, reuses it, and removes it", async (
     WH_IDLE_STOP_MINUTES: "0",
     WH_MODEL_GATEWAY_URL: "http://192.0.2.10:4320",
     WH_GATEWAY_SECRET: "test-secret",
+    WH_CONTAINER_VPN_DNS: "10.99.0.53",
     WH_VPN_LAN_SUBNETS: "192.168.0.0/16",
   });
   const manager = new DockerWorkspaceManager(config);
@@ -93,6 +120,10 @@ test("Docker manager starts a VPN workspace, reuses it, and removes it", async (
   await manager.register(input);
   assert.equal(await manager.start(id), "running");
   assert.equal(await manager.status(id), "running");
+  const stable = (await readLog(logPath)).length;
+  await manager.status(id);
+  await manager.status(id);
+  assert.equal((await readLog(logPath)).length, stable);
   const log = await readLog(logPath);
   const workspaceCreate = createArgs(log, workspaceName);
   const sidecarCreate = createArgs(log, sidecarName);
@@ -115,6 +146,14 @@ test("Docker manager starts a VPN workspace, reuses it, and removes it", async (
   assert.ok(sidecarCreate.includes("--device"));
   assert.ok(sidecarCreate.includes("/dev/net/tun"));
   assert.ok(sidecarCreate.includes("WH_VPN_MODE=on"));
+  assert.ok(sidecarCreate.includes("WH_VPN_DNS=10.99.0.53"));
+  assert.ok(
+    log.some(
+      ({ args }) =>
+        args[0] === "exec" &&
+        args.some((entry) => entry.includes("/etc/resolv.conf")),
+    ),
+  );
   assert.ok(sidecarCreate.includes(`--entrypoint`));
   assert.ok(
     sidecarCreate.includes("/opt/workspace-harness/src/runner/vpn-ctl.sh"),
@@ -219,6 +258,164 @@ test("Docker manager switches a workspace from bridge to a VPN sidecar", async (
   const sidecar = createArgs(log, `wh-${id}-vpn`);
   assert.ok(sidecar.includes("WH_VPN_MODE=off"));
   assert.equal(await manager.status(id), "running");
+  const switchedAt = (await readLog(logPath)).length;
+  await manager.register(
+    workspaceRegistrationInput.parse({ ...base, vpnEnabled: false }),
+  );
+  await manager.start(id);
+  const switchedBack = (await readLog(logPath)).slice(switchedAt);
+  const stopIndex = (name: string) =>
+    switchedBack.findIndex(
+      ({ args }) => args[0] === "stop" && args.includes(name),
+    );
+  assert.ok(stopIndex(`wh-${id}`) >= 0);
+  assert.ok(
+    stopIndex(`wh-${id}`) < stopIndex(`wh-${id}-vpn`),
+    JSON.stringify(switchedBack.filter(({ args }) => args[0] === "stop")),
+  );
+  assert.equal(await manager.status(id), "running");
+});
+
+test("Docker manager recreates a workspace when device or capability config drifts", async (t) => {
+  const { bin, statePath, logPath } = await fakeDocker(t, "docker-drift");
+  const id = randomUUID();
+  const manager = new DockerWorkspaceManager(
+    parseDockerConfig({
+      WH_DOCKER_BIN: bin,
+      WH_CONTAINER_IMAGE: "workspace-test:local",
+      WH_IDLE_STOP_MINUTES: "0",
+      WH_CONTAINER_DEVICES: "/dev/null",
+    }),
+  );
+  t.after(() => manager.close());
+  await manager.register(
+    workspaceRegistrationInput.parse({
+      id,
+      harness: "omp",
+      isolation: "container",
+      autoStop: true,
+      accountId: randomUUID(),
+      ports: [],
+      vpnEnabled: false,
+      vpnConfig: "",
+      vpnAuth: "",
+    }),
+  );
+  await manager.start(id);
+  const state = JSON.parse(await readFile(statePath, "utf8")) as {
+    containers: Record<
+      string,
+      {
+        HostConfig: {
+          Devices: unknown[];
+          CapDrop: string[];
+          SecurityOpt: string[];
+        };
+      }
+    >;
+  };
+  const workspace = state.containers[`/wh-${id}`];
+  assert.ok(workspace);
+  workspace.HostConfig.Devices = [];
+  workspace.HostConfig.CapDrop = [];
+  workspace.HostConfig.SecurityOpt = [];
+  await writeFile(statePath, JSON.stringify(state));
+  await manager.start(id);
+  const log = await readLog(logPath);
+  assert.equal(
+    log.filter(({ args }) => args[0] === "create" && args.includes(`wh-${id}`))
+      .length,
+    2,
+  );
+});
+
+test("Docker command deadlines release the workspace lock", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wh-docker-timeout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = join(import.meta.dirname, "fixtures", "fake-docker.mjs");
+  const bin = join(root, "docker");
+  await writeFile(
+    bin,
+    `#!/bin/sh\nif [ "$1" = "version" ]; then sleep 2; fi\nexec "${process.execPath}" "${fake}" "$@"\n`,
+    { mode: 0o700 },
+  );
+  const statePath = join(root, "state.json");
+  const logPath = join(root, "docker.log");
+  await writeFile(
+    statePath,
+    JSON.stringify({ containers: {}, volumes: {}, networks: {} }),
+  );
+  process.env.FAKE_DOCKER_STATE = statePath;
+  process.env.FAKE_DOCKER_LOG = logPath;
+  process.env.WH_CONTAINER_COMMAND_TIMEOUT_MS = "200";
+  t.after(() => {
+    delete process.env.FAKE_DOCKER_STATE;
+    delete process.env.FAKE_DOCKER_LOG;
+    delete process.env.WH_CONTAINER_COMMAND_TIMEOUT_MS;
+  });
+  const id = randomUUID();
+  const manager = new DockerWorkspaceManager(
+    parseDockerConfig({
+      WH_DOCKER_BIN: bin,
+      WH_CONTAINER_IMAGE: "workspace-test:local",
+      WH_IDLE_STOP_MINUTES: "0",
+    }),
+  );
+  t.after(() => manager.close());
+  await assert.rejects(manager.start(id), DockerUnavailableError);
+  const started = Date.now();
+  assert.equal(await manager.status(id), "stopped");
+  assert.ok(Date.now() - started < 1_000);
+});
+
+test("Docker manager keeps one container for a bare uid", async (t) => {
+  const { bin, logPath } = await fakeDocker(t, "docker-user");
+  const id = randomUUID();
+  const manager = new DockerWorkspaceManager(
+    parseDockerConfig({
+      WH_DOCKER_BIN: bin,
+      WH_CONTAINER_IMAGE: "workspace-test:local",
+      WH_IDLE_STOP_MINUTES: "0",
+      WH_CONTAINER_USER: "1000",
+    }),
+  );
+  t.after(() => manager.close());
+  await manager.register(
+    workspaceRegistrationInput.parse({
+      id,
+      harness: "omp",
+      isolation: "container",
+      autoStop: true,
+      accountId: randomUUID(),
+      ports: [],
+      vpnEnabled: false,
+      vpnConfig: "",
+      vpnAuth: "",
+    }),
+  );
+  await manager.start(id);
+  await manager.stop(id);
+  await manager.start(id);
+  assert.equal(await manager.status(id), "running");
+  const log = await readLog(logPath);
+  assert.equal(
+    log.filter(({ args }) => args[0] === "create" && args.includes(`wh-${id}`))
+      .length,
+    1,
+  );
+});
+
+test("Docker config treats blank capability and security lists as defaults", () => {
+  const config = parseDockerConfig({
+    WH_CONTAINER_CAP_ADD: "",
+    WH_CONTAINER_SECURITY_OPTS: "",
+  });
+  assert.ok(config.capAdd.includes("SYS_PTRACE"));
+  assert.deepEqual(config.securityOpts, ["no-new-privileges=true"]);
+  assert.throws(
+    () => parseDockerConfig({ WH_CONTAINER_VPN_DNS: "2001:db8::53" }),
+    /IPv4/,
+  );
 });
 
 test("Docker config rejects capabilities that escape the sidecar", () => {

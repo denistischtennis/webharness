@@ -12,9 +12,11 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
+
 import type { z } from "zod";
 import type { HarnessDescriptor, HarnessId } from "../shared/harness.ts";
 import {
@@ -155,6 +157,7 @@ export function WorkspacesPage({
   const [name, setName] = useState("");
   const [harness, setHarness] = useState<HarnessId>(harnesses[0]?.id ?? "omp");
   const [isolation, setIsolation] = useState<WorkspaceIsolation>("sandbox");
+  const isolationWarningId = useId();
   const [lifecycleBusy, setLifecycleBusy] = useState<string | null>(null);
   const [settingsId, setSettingsId] = useState<string | null>(null);
   const settingsWorkspace =
@@ -317,6 +320,9 @@ export function WorkspacesPage({
               <span className="sr-only">Isolation</span>
               <select
                 aria-label="Isolation"
+                aria-describedby={
+                  isolation === "container" ? isolationWarningId : undefined
+                }
                 value={isolation}
                 disabled={provisioningWorkspace !== null || creatingRequest}
                 onChange={(event) =>
@@ -330,7 +336,11 @@ export function WorkspacesPage({
               </select>
             </label>
             {isolation === "container" && (
-              <span className="isolation-warning" role="note">
+              <span
+                className="isolation-warning"
+                id={isolationWarningId}
+                role="note"
+              >
                 Container workspaces share the host kernel and are weaker
                 isolation than Docker Sandbox microVMs.
               </span>
@@ -401,7 +411,7 @@ export function WorkspacesPage({
                   workspace.harness}
               </span>
               <span
-                className="workspace-harness"
+                className="workspace-isolation"
                 data-isolation={workspace.isolation}
                 title={
                   workspace.isolation === "container"

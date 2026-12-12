@@ -2339,7 +2339,8 @@ select:focus-visible {
   color: var(--muted);
   font-size: 12px;
 }
-.workspace-harness {
+.workspace-harness,
+.workspace-isolation {
   width: fit-content;
   padding: 2px 7px;
   border: 1px solid var(--border);
@@ -2347,7 +2348,7 @@ select:focus-visible {
   color: var(--muted);
   font-size: 12px;
 }
-.workspace-harness[data-isolation="container"] {
+.workspace-isolation[data-isolation="container"] {
   border-color: var(--warning);
   color: var(--warning);
 }
