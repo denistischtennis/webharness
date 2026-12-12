@@ -6,17 +6,18 @@ A self-hosted browser workspace for coding agents.
 
 webharness gives Oh My Pi and Grok Build a shared web interface
 without replacing their native sessions or history. Run it against one trusted
-project on your machine, or operate persistent Docker Sandboxes microVMs for a
-trusted team.
+project on your machine, or operate persistent Docker Sandboxes microVMs (the
+default) or plain Docker containers for a trusted team.
 
 ![webharness workspace with an agent conversation, tool activity, and file explorer](docs/images/webharness-workspace.png)
 
 > [!IMPORTANT]
 > webharness is designed for trusted users and trusted code. Accounts mode
-> provides authentication, workspace separation, and a Docker Sandboxes microVM
-> per workspace, but each VM runs with root and a nested Docker engine. It is
-> not a hostile multi-tenant sandbox and should not be exposed directly to the
-> public internet.
+> provides authentication and workspace separation. Workspaces are Docker
+> Sandboxes microVMs by default; container workspaces are explicit and share
+> the host kernel. Both modes run agents with root. This is not a hostile
+> multi-tenant sandbox and should not be exposed directly to the public
+> internet.
 
 ## What you get
 
@@ -31,8 +32,11 @@ trusted team.
 - Model/provider management with encrypted API keys, usage reporting, budgets,
   diagnostics, and audit history.
 - Account-global Skills, MCP servers, and executable Tool packages.
-- Docker Sandboxes microVM workspaces built from an operator-prepared template,
-  with a persistent `/home/node` disk and host-side egress policy.
+- Docker Sandboxes microVM workspaces built from an operator-prepared template
+  by default, with a persistent `/home/node` disk and host-side egress policy.
+- Optional Docker container workspaces for trusted code when host-kernel
+  isolation is acceptable; they use the same workspace image but have weaker
+  isolation.
 - Per-workspace OpenVPN egress with a host-enforced, fail-closed kill switch.
 - An installable app shell, browser notifications, and explicit idle shutdown.
 
@@ -48,10 +52,10 @@ controls are disabled instead of being simulated.
 
 ## Choose a mode
 
-| Mode     | Best for                                          | Isolation and persistence                                                                                             |
-| -------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Local    | One person working in an existing trusted project | Runs the agent directly with your OS permissions; one native OMP conversation                                         |
-| Accounts | A trusted team or several persistent environments | Invite-only accounts; one Docker Sandboxes microVM and persistent disk per workspace; multiple harnesses and sessions |
+| Mode     | Best for                                          | Isolation and persistence                                                                                         |
+| -------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Local    | One person working in an existing trusted project | Runs the agent directly with your OS permissions; one native OMP conversation                                     |
+| Accounts | A trusted team or several persistent environments | Invite-only accounts; one isolated environment and persistent disk per workspace; multiple harnesses and sessions |
 
 Start with local mode if you want to evaluate the UI. Use accounts mode when
 you need persistent workspaces, multiple users, or provider management.
@@ -60,15 +64,17 @@ you need persistent workspaces, multiple users, or provider management.
 
 The browser talks only to the web API. The API stores accounts, settings,
 providers, budgets, and usage, and delegates workspace lifecycle to a private
-runtime over a Unix socket. The runtime starts one Docker Sandboxes microVM per
-workspace from the operator-prepared template and proxies chat, file, and
-terminal traffic into the VM with `sbx exec`; the runner inside the VM owns the
-native agent processes. The template ships Node's `npm`, `npx`, and `corepack`
+runtime over a Unix socket. Each workspace stores an immutable isolation choice:
+`sandbox` starts a Docker Sandboxes microVM from the operator-prepared template,
+and `container` starts a plain Docker container from the workspace image. The
+runtime proxies chat, file, and terminal traffic into either backend with
+`sbx exec` or `docker exec`; the runner inside the workspace owns the native
+agent processes. The image and template ship Node's `npm`, `npx`, and `corepack`
 CLIs and a preloaded pinned pnpm cache, so the runner's test, typecheck, lint,
 and build actions work without workspace egress. A private model gateway
-outside the VM holds provider credentials and exposes only scoped workspace
-models. The host, not the guest, owns egress policy — including the
-per-workspace VPN kill switch.
+outside the workspace holds provider credentials and exposes only scoped
+workspace models. The host, not the workspace runner, owns egress policy —
+including the per-workspace VPN kill switch.
 
 ## Quick start: local mode
 
@@ -133,7 +139,8 @@ WH_WORKSPACE=/absolute/path/to/your/project \
 Accounts mode adds:
 
 - invite-only Admin and Owner accounts;
-- persistent Docker Sandboxes workspaces and multiple named sessions;
+- persistent Docker Sandboxes or container workspaces and multiple named
+  sessions;
 - per-workspace OpenVPN egress with a host-enforced kill switch;
 - OMP and Grok Build workspace selection;
 - a private model gateway for OpenAI-compatible and Anthropic providers;
@@ -143,7 +150,8 @@ Accounts mode adds:
 It requires Linux, Docker Engine with the Docker CLI, Docker Sandboxes (`sbx`)
 with a Docker account, and PostgreSQL. The included `compose.yml` starts
 PostgreSQL; the API, runtime, and model gateway run as separate Node.js
-processes.
+processes. Container workspaces additionally require the runtime process to
+access the Docker socket and the `workspace-harness:local` image.
 
 Follow the [accounts-mode deployment guide](docs/deployment.md) for the complete
 setup, environment variables, first administrator invitation, upgrades, and
@@ -217,16 +225,19 @@ licenses; supply only software you are licensed to use and redistribute.
   permissions.
 - Accounts mode authenticates browser requests and authorizes every workspace
   and session action.
-- The API does not launch agents; a private runtime owns sandbox lifecycle, and
-  the runner inside each workspace owns harness processes and terminals.
+- The API does not launch agents; a private runtime owns workspace lifecycle,
+  and the runner inside each workspace owns harness processes and terminals.
 - Native harness history remains authoritative. webharness does not maintain a
   second transcript database.
-- Each workspace is a Docker Sandboxes microVM with root, a nested Docker
-  engine, and a persistent disk. The host runtime owns lifecycle and enforces
-  the egress policy, so VPN and model-gateway routing stay outside the guest.
+- A sandbox workspace is a Docker Sandboxes microVM with root, a nested Docker
+  engine, and a persistent disk. A container workspace shares the host kernel,
+  has no nested Docker engine, and should be selected only when microVM
+  isolation is unavailable.
+- The host runtime owns lifecycle and enforces the egress policy in both modes,
+  so VPN and model-gateway routing stay outside the workspace.
 - Do not use this architecture for mutually untrusted customers. Put the entire
   stack in a dedicated VM, or add a stronger isolation boundary per tenant.
-- Sandbox disks are persistence, not backups.
+- Workspace disks and volumes are persistence, not backups.
 
 See [Architecture](docs/architecture.md) for protocol, storage, authorization,
 and lifecycle details.

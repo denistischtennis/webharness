@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { portalState } from "../src/shared/portal.ts";
+import { createWorkspaceInput, portalState } from "../src/shared/portal.ts";
 
 test("older portal workspace rows default auto-stop during rolling deployment", () => {
   const workspace = randomUUID();
@@ -31,6 +31,30 @@ test("older portal workspace rows default auto-stop during rolling deployment", 
   });
   assert.equal(parsed.mode, "accounts");
   assert.equal(parsed.workspaces[0]?.autoStop, true);
+  assert.equal(parsed.workspaces[0]?.isolation, "sandbox");
+});
+
+test("workspace creation defaults to a sandbox and accepts explicit containers", () => {
+  assert.equal(
+    createWorkspaceInput.parse({ name: "Default", harness: "omp" }).isolation,
+    "sandbox",
+  );
+  assert.equal(
+    createWorkspaceInput.parse({
+      name: "Container",
+      harness: "omp",
+      isolation: "container",
+    }).isolation,
+    "container",
+  );
+  assert.equal(
+    createWorkspaceInput.safeParse({
+      name: "Invalid",
+      harness: "omp",
+      isolation: "vm",
+    }).success,
+    false,
+  );
 });
 
 test("username portal accepts pre-update email identity fields", () => {

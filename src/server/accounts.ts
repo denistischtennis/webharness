@@ -15,6 +15,8 @@ import {
   type PublicAccount,
   type PublicVpn,
   type PublicWorkspace,
+  type WorkspaceIsolation,
+  workspaceIsolation,
   workspaceProvisioningPhase,
   workspaceProvisioningState,
   workspaceProvisioningValue,
@@ -229,6 +231,10 @@ export class Accounts {
       !workspaceColumns.some(({ name }) => name === "provisioning_error")
     )
       db.exec("ALTER TABLE workspaces ADD COLUMN provisioning_error TEXT");
+    if (shape && !workspaceColumns.some(({ name }) => name === "isolation"))
+      db.exec(
+        "ALTER TABLE workspaces ADD COLUMN isolation TEXT NOT NULL DEFAULT 'sandbox'",
+      );
     const sessionShape = db
       .prepare(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace_sessions'",
@@ -250,6 +256,7 @@ export class Accounts {
       CREATE TABLE IF NOT EXISTS workspaces (
         id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id),
         name TEXT NOT NULL DEFAULT 'Workspace', harness TEXT NOT NULL DEFAULT 'omp',
+        isolation TEXT NOT NULL DEFAULT 'sandbox' CHECK(isolation IN ('sandbox', 'container')),
         auto_stop INTEGER NOT NULL DEFAULT 1 CHECK(auto_stop IN (0, 1)),
         ports TEXT,
         vpn_enabled INTEGER NOT NULL DEFAULT 1, vpn_config TEXT, vpn_auth TEXT,
@@ -557,6 +564,7 @@ export class Accounts {
     const workspaces = this.#db
       .prepare(`
       SELECT workspaces.id, workspaces.name, accounts.username AS ownerUsername, workspaces.harness,
+             workspaces.isolation,
              workspaces.auto_stop AS autoStop, workspaces.ports AS portsJson,
              workspaces.vpn_enabled AS vpnEnabled, workspaces.vpn_id AS vpnId,
              vpns.name AS vpnName,
@@ -594,6 +602,7 @@ export class Accounts {
       name: workspace.name,
       ownerUsername: workspace.ownerUsername,
       harness: workspace.harness,
+      isolation: workspaceIsolation.parse(workspace.isolation),
       autoStop: workspace.autoStop === 1,
       ports: this.#parsePorts(workspace.portsJson),
       vpnEnabled: workspace.vpnEnabled === 1,
@@ -620,6 +629,7 @@ export class Accounts {
   accountWorkspaces(accountId: string): {
     id: string;
     harness: HarnessId;
+    isolation: WorkspaceIsolation;
     autoStop: boolean;
     ports: string[];
     vpnEnabled: boolean;
@@ -629,7 +639,8 @@ export class Accounts {
     return (
       this.#db
         .prepare(`
-          SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
+          SELECT workspaces.id, workspaces.harness, workspaces.isolation,
+                 workspaces.auto_stop AS autoStop,
                  workspaces.ports AS portsJson,
                  workspaces.vpn_enabled AS vpnEnabled, vpns.config AS vpnConfig,
                  vpns.auth AS vpnAuth
@@ -640,6 +651,7 @@ export class Accounts {
         .all(accountId) as {
         id: string;
         harness: HarnessId;
+        isolation: string;
         autoStop: number;
         portsJson: string | null;
         vpnEnabled: number;
@@ -649,6 +661,7 @@ export class Accounts {
     ).map((workspace) => ({
       id: workspace.id,
       harness: workspace.harness,
+      isolation: workspaceIsolation.parse(workspace.isolation),
       autoStop: workspace.autoStop === 1,
       ports: this.#parsePorts(workspace.portsJson),
       vpnEnabled: workspace.vpnEnabled === 1,
@@ -660,6 +673,7 @@ export class Accounts {
   runtimeWorkspaces(): {
     id: string;
     harness: HarnessId;
+    isolation: WorkspaceIsolation;
     autoStop: boolean;
     accountId: string;
     ports: string[];
@@ -670,7 +684,8 @@ export class Accounts {
     return (
       this.#db
         .prepare(`
-          SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
+          SELECT workspaces.id, workspaces.harness, workspaces.isolation,
+                 workspaces.auto_stop AS autoStop,
                  workspaces.owner_id AS accountId,
                  workspaces.ports AS portsJson,
                  workspaces.vpn_enabled AS vpnEnabled, vpns.config AS vpnConfig,
@@ -683,6 +698,7 @@ export class Accounts {
         .all() as {
         id: string;
         harness: HarnessId;
+        isolation: string;
         autoStop: number;
         accountId: string;
         portsJson: string | null;
@@ -693,6 +709,7 @@ export class Accounts {
     ).map((workspace) => ({
       id: workspace.id,
       harness: workspace.harness,
+      isolation: workspaceIsolation.parse(workspace.isolation),
       autoStop: workspace.autoStop === 1,
       accountId: workspace.accountId,
       ports: this.#parsePorts(workspace.portsJson),
@@ -713,7 +730,8 @@ export class Accounts {
   runtimeWorkspace(actor: Actor, id: string) {
     const row = this.#db
       .prepare(`
-        SELECT workspaces.id, workspaces.harness, workspaces.auto_stop AS autoStop,
+        SELECT workspaces.id, workspaces.harness, workspaces.isolation,
+               workspaces.auto_stop AS autoStop,
                workspaces.owner_id AS accountId,
                workspaces.ports AS portsJson,
                workspaces.vpn_enabled AS vpnEnabled, vpns.config AS vpnConfig,
@@ -726,6 +744,7 @@ export class Accounts {
       | {
           id: string;
           harness: HarnessId;
+          isolation: string;
           autoStop: number;
           accountId: string;
           portsJson: string | null;
@@ -741,10 +760,12 @@ export class Accounts {
       vpnEnabled,
       vpnConfig,
       vpnAuth,
+      isolation,
       ...workspace
     } = row;
     return {
       ...workspace,
+      isolation: workspaceIsolation.parse(isolation),
       autoStop: autoStop === 1,
       ports: this.#parsePorts(portsJson),
       vpnEnabled: vpnEnabled === 1,
@@ -781,6 +802,7 @@ export class Accounts {
     actor: Actor,
     name: string,
     harness: HarnessId,
+    isolation: WorkspaceIsolation = "sandbox",
   ): CreateWorkspaceResult {
     return this.#transaction(() => {
       const owner = this.#db
@@ -802,9 +824,9 @@ export class Accounts {
       const id = randomUUID();
       this.#db
         .prepare(
-          "INSERT INTO workspaces (id, owner_id, name, harness, vpn_enabled, provisioning_state, provisioning_phase) VALUES (?, ?, ?, ?, 1, 'provisioning', 'database')",
+          "INSERT INTO workspaces (id, owner_id, name, harness, isolation, vpn_enabled, provisioning_state, provisioning_phase) VALUES (?, ?, ?, ?, ?, 1, 'provisioning', 'database')",
         )
-        .run(id, actor.id, name, harness);
+        .run(id, actor.id, name, harness, isolation);
       const workspaceSession = {
         id,
         name: "Session 1",
@@ -823,6 +845,7 @@ export class Accounts {
           name,
           ownerUsername: actor.username,
           harness,
+          isolation,
           autoStop: true,
           ports: [],
           vpnEnabled: true,

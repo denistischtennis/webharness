@@ -21,6 +21,7 @@ import {
   type PublicWorkspace,
   publicWorkspace,
   runtimeWorkspace,
+  type WorkspaceIsolation,
   workspaceProvisioning,
 } from "../shared/portal.ts";
 import { Page } from "./page.tsx";
@@ -153,6 +154,7 @@ export function WorkspacesPage({
   const [creatingRequest, setCreatingRequest] = useState(false);
   const [name, setName] = useState("");
   const [harness, setHarness] = useState<HarnessId>(harnesses[0]?.id ?? "omp");
+  const [isolation, setIsolation] = useState<WorkspaceIsolation>("sandbox");
   const [lifecycleBusy, setLifecycleBusy] = useState<string | null>(null);
   const [settingsId, setSettingsId] = useState<string | null>(null);
   const settingsWorkspace =
@@ -196,10 +198,15 @@ export function WorkspacesPage({
     try {
       const workspace = parse(
         publicWorkspace,
-        await request("POST", "/workspaces", { name, harness }),
+        await request("POST", "/workspaces", {
+          name,
+          harness,
+          isolation,
+        }),
       );
       setCreating(workspace);
       setName("");
+      setIsolation("sandbox");
     } catch (failure) {
       setCreating(null);
       setError(
@@ -306,6 +313,28 @@ export function WorkspacesPage({
                 ))}
               </select>
             </label>
+            <label>
+              <span className="sr-only">Isolation</span>
+              <select
+                aria-label="Isolation"
+                value={isolation}
+                disabled={provisioningWorkspace !== null || creatingRequest}
+                onChange={(event) =>
+                  setIsolation(event.currentTarget.value as WorkspaceIsolation)
+                }
+              >
+                <option value="sandbox">Docker Sandbox (microVM)</option>
+                <option value="container">
+                  Docker container (weaker isolation)
+                </option>
+              </select>
+            </label>
+            {isolation === "container" && (
+              <span className="isolation-warning" role="note">
+                Container workspaces share the host kernel and are weaker
+                isolation than Docker Sandbox microVMs.
+              </span>
+            )}
             <button
               type="submit"
               className="primary"
@@ -370,6 +399,17 @@ export function WorkspacesPage({
               <span className="workspace-harness">
                 {harnesses.find(({ id }) => id === workspace.harness)?.name ??
                   workspace.harness}
+              </span>
+              <span
+                className="workspace-harness"
+                data-isolation={workspace.isolation}
+                title={
+                  workspace.isolation === "container"
+                    ? "Docker container: shares the host kernel and is weaker isolation than a Docker Sandbox microVM."
+                    : "Docker Sandbox microVM"
+                }
+              >
+                {workspace.isolation === "container" ? "Container" : "Sandbox"}
               </span>
               <span
                 className="runtime-status"

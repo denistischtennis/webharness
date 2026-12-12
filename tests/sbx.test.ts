@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   parseSbxConfig,
-  runtimeVpnConfig,
   toolArchiveStamp,
-  vpnAuthFile,
   vpnEndpoints,
 } from "../src/runtime/sbx.ts";
+import { runtimeVpnConfig, vpnAuthFile } from "../src/runtime/vpn.ts";
 
 test("parses sandbox runtime defaults", () => {
   const config = parseSbxConfig({
@@ -157,6 +156,30 @@ test("adapts provider VPN profiles to the sandbox runtime", () => {
       "remote vpn.example.test 1194",
       "remote backup.example.test 443 tcp",
       "remote-cert-tls server",
+    ].join("\n"),
+  );
+});
+
+test("preserves the transport for container VPN profiles", () => {
+  assert.equal(
+    runtimeVpnConfig(
+      [
+        "client",
+        "auth-user-pass",
+        "proto udp",
+        "remote vpn.example.test 1194",
+        "remote-random",
+        "up /etc/openvpn/update-resolv-conf",
+      ].join("\n"),
+      "/etc/wh-vpn/auth.txt",
+      { tcpFallback: false },
+    ),
+    [
+      "client",
+      "auth-user-pass /etc/wh-vpn/auth.txt",
+      "proto udp",
+      "remote vpn.example.test 1194",
+      "remote-random",
     ].join("\n"),
   );
 });

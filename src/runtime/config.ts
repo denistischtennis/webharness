@@ -1,3 +1,10 @@
+import { createHmac } from "node:crypto";
+
+/** Deterministic per-workspace model-gateway credential. */
+export function workspaceGatewayKey(secret: string, id: string): string {
+  return `wh_${id}_${createHmac("sha256", secret).update(id).digest("base64url")}`;
+}
+
 /** Fixed paths inside the workspace image; never supplied by clients. */
 export const containerPaths = {
   home: "/home/node",

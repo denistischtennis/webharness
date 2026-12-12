@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { harnessId } from "./harness.ts";
-import { workspaceId, workspacePortMapping } from "./portal.ts";
+import {
+  workspaceId,
+  workspaceIsolation,
+  workspacePortMapping,
+} from "./portal.ts";
 
 export const runtimeDiagnostic = z.object({
   status: z.enum(["stopped", "running"]),
@@ -16,6 +20,7 @@ export const workspaceRegistrationInput = z
   .object({
     id: workspaceId,
     harness: harnessId,
+    isolation: workspaceIsolation.default("sandbox"),
     autoStop: z.boolean(),
     accountId: z.uuid(),
     ports: z.array(workspacePortMapping).default([]),

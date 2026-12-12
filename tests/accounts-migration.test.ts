@@ -150,5 +150,16 @@ test("migrates legacy per-workspace VPN configs into shared profiles", () => {
       { id: "w4", enabled: 0 },
     ],
   );
+  assert.deepEqual(
+    [
+      ...db.prepare("SELECT id, isolation FROM workspaces ORDER BY id").all(),
+    ].map((row) => ({ ...row })),
+    [
+      { id: "w1", isolation: "sandbox" },
+      { id: "w2", isolation: "sandbox" },
+      { id: "w3", isolation: "sandbox" },
+      { id: "w4", isolation: "sandbox" },
+    ],
+  );
   accounts.close();
 });

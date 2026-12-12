@@ -2265,6 +2265,7 @@ select:focus-visible {
 }
 .create-workspace {
   display: flex;
+  flex-wrap: wrap;
   gap: 7px;
   align-items: center;
 }
@@ -2344,6 +2345,15 @@ select:focus-visible {
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--muted);
+  font-size: 12px;
+}
+.workspace-harness[data-isolation="container"] {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+.isolation-warning {
+  flex: 1 0 100%;
+  color: var(--warning);
   font-size: 12px;
 }
 .card-actions {

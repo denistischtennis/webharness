@@ -340,6 +340,8 @@ export function workspaceProvisioningValue(
     error: error && error.length > 0 ? error.slice(0, 500) : null,
   });
 }
+export const workspaceIsolation = z.enum(["sandbox", "container"]);
+export type WorkspaceIsolation = z.infer<typeof workspaceIsolation>;
 export const workspacePortMapping = z
   .string()
   .regex(
@@ -367,6 +369,7 @@ export const publicWorkspace = z.preprocess(
     name: workspaceName,
     ownerUsername: usernameInput,
     harness: harnessId,
+    isolation: workspaceIsolation.default("sandbox"),
     autoStop: z.boolean().default(true),
     ports: z.array(workspacePortMapping).default([]),
     vpnEnabled: z.boolean().default(false),
@@ -382,7 +385,11 @@ export const runtimeWorkspace = z.object({
   status: z.enum(["stopped", "running"]),
 });
 export const createWorkspaceInput = z
-  .object({ name: workspaceName, harness: harnessId })
+  .object({
+    name: workspaceName,
+    harness: harnessId,
+    isolation: workspaceIsolation.default("sandbox"),
+  })
   .strict();
 export const workspaceAutoStopInput = z
   .object({ enabled: z.boolean() })

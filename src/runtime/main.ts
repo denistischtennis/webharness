@@ -18,6 +18,13 @@ import { toolSyncBodyLimit } from "../shared/tool-package.ts";
 import { ConflictError, type WorkspaceRuntime } from "./backend.ts";
 import { type ChatRoute, handleChat } from "./chat.ts";
 import {
+  DockerCommandError,
+  DockerUnavailableError,
+  DockerWorkspaceManager,
+  parseDockerConfig,
+} from "./docker.ts";
+import { RoutingWorkspaceRuntime } from "./routing.ts";
+import {
   parseSbxConfig,
   SbxCommandError,
   SbxUnavailableError,
@@ -26,7 +33,13 @@ import {
 
 const sandboxConfig = parseSbxConfig(process.env);
 const socketPath = sandboxConfig.socketPath;
-const manager: WorkspaceRuntime = new SbxWorkspaceManager(sandboxConfig);
+const dockerConfig = parseDockerConfig(process.env);
+const sandboxes: WorkspaceRuntime = new SbxWorkspaceManager(sandboxConfig);
+const containers: WorkspaceRuntime = new DockerWorkspaceManager(dockerConfig);
+const manager: WorkspaceRuntime = new RoutingWorkspaceRuntime(
+  sandboxes,
+  containers,
+);
 
 const workspaceParams = z.object({ id: workspaceId });
 const workspaceSessionParams = z.object({
@@ -90,6 +103,14 @@ app.setErrorHandler((error, _request, reply) => {
   }
   if (error instanceof SbxCommandError) {
     return reply.code(502).send({ error: "The sandbox command failed." });
+  }
+  if (error instanceof DockerUnavailableError) {
+    return reply
+      .code(503)
+      .send({ error: "Docker is not available to the workspace runtime." });
+  }
+  if (error instanceof DockerCommandError) {
+    return reply.code(502).send({ error: "The Docker command failed." });
   }
   return reply.code(500).send({ error: "Internal runtime error." });
 });

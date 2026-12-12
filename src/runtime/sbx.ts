@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { readdir, stat } from "node:fs/promises";
 import { isIP } from "node:net";
@@ -17,7 +17,8 @@ import {
   type WorkspaceRuntime,
   type WorkspaceStatusValue,
 } from "./backend.ts";
-import { containerPaths } from "./config.ts";
+import { containerPaths, workspaceGatewayKey } from "./config.ts";
+import { runtimeVpnConfig, vpnAuthFile } from "./vpn.ts";
 
 /** The sbx CLI itself could not be started. */
 export class SbxUnavailableError extends Error {
@@ -80,11 +81,6 @@ const maxOutput = 4 * 1024 * 1024;
 
 /** How long an observed workspace state stays trusted for fast paths. */
 const healthTtlMs = 30_000;
-
-/** Deterministic per-workspace model-gateway credential. */
-function workspaceKey(secret: string, id: string): string {
-  return `wh_${id}_${createHmac("sha256", secret).update(id).digest("base64url")}`;
-}
 
 /** One archive file's identity for the copied-archive stamp. */
 export interface ToolArchiveFile {
@@ -728,7 +724,7 @@ export class SbxWorkspaceManager implements WorkspaceRuntime {
     if (!modelGatewayUrl || !modelGatewaySecret) return [];
     return [
       `WH_MODEL_GATEWAY_URL=${modelGatewayUrl}`,
-      `WH_MODEL_GATEWAY_KEY=${workspaceKey(modelGatewaySecret, id)}`,
+      `WH_MODEL_GATEWAY_KEY=${workspaceGatewayKey(modelGatewaySecret, id)}`,
     ];
   }
 
@@ -1360,7 +1356,11 @@ export class SbxWorkspaceManager implements WorkspaceRuntime {
   async requireRunning(rawId: string): Promise<WorkspaceHandle> {
     const id = workspaceId.parse(rawId);
     if (this.#healthyFresh(id)?.status === "running")
-      return { id: sandboxName(id) };
+      return {
+        id: sandboxName(id),
+        workspaceId: id,
+        isolation: "sandbox",
+      };
     const info = await this.#inspect(id);
     const status: WorkspaceStatusValue =
       info?.state === "running" ? "running" : "stopped";
@@ -1370,7 +1370,7 @@ export class SbxWorkspaceManager implements WorkspaceRuntime {
     );
     if (status !== "running")
       throw new ConflictError("Start the workspace before chatting.");
-    return { id: sandboxName(id) };
+    return { id: sandboxName(id), workspaceId: id, isolation: "sandbox" };
   }
 
   async runnerBusy(rawId: string): Promise<boolean> {
@@ -1431,67 +1431,4 @@ async function hostAddresses(host: string): Promise<string[]> {
   if (isIP(host) !== 0) return [host];
   const answers = await lookup(host, { all: true }).catch(() => []);
   return [...new Set(answers.map((answer) => answer.address))];
-}
-
-/**
- * The DHI shell image has no resolvconf hooks; strip hooks it cannot run. The
- * sbx network proxy forwards TCP only, so UDP profiles are switched to TCP and
- * probed on 443 before the profile's original ports.
- */
-export function runtimeVpnConfig(config: string, authFile?: string): string {
-  const lines = config
-    .split("\n")
-    .filter((line) => !/^\s*(up|down)\s/i.test(line))
-    .map((line) =>
-      authFile !== undefined && /^\s*auth-user-pass\s*$/i.test(line)
-        ? `auth-user-pass ${authFile}`
-        : line,
-    );
-  if (!lines.some((line) => /^\s*proto\s+udp(?:4|6)?\s*$/i.test(line)))
-    return lines.join("\n");
-
-  const hosts: string[] = [];
-  const tcp443 = new Set<string>();
-  for (const line of lines) {
-    const match = /^\s*remote\s+([^\s#]+)(?:\s+(\d+))?/i.exec(line);
-    if (match?.[1] === undefined) continue;
-    if (!hosts.includes(match[1])) hosts.push(match[1]);
-    if (match[2] === "443") tcp443.add(match[1]);
-  }
-  const additions = hosts
-    .filter((host) => !tcp443.has(host))
-    .map((host) => `remote ${host} 443`);
-  const output: string[] = [];
-  let inserted = false;
-  for (const line of lines) {
-    if (/^\s*remote-random\s*$/i.test(line)) continue;
-    if (/^\s*proto\s+udp(?:4|6)?\s*$/i.test(line)) {
-      output.push("proto tcp");
-      continue;
-    }
-    if (!inserted && /^\s*remote\s+/i.test(line)) {
-      output.push(...additions);
-      inserted = true;
-    }
-    output.push(line);
-  }
-  if (!inserted && additions.length > 0) output.push(...additions);
-  return output.join("\n");
-}
-
-/** OpenVPN wants one credential per line; the UI stores newline-separated
- * credentials, and the colon form is accepted for legacy profiles. */
-export function vpnAuthFile(auth: string): string {
-  const normalized = auth.replace(/\r\n/g, "\n");
-  const newline = normalized.indexOf("\n");
-  if (newline >= 0) {
-    const username = normalized.slice(0, newline).trim();
-    const password = normalized.slice(newline + 1).replace(/\n+$/, "");
-    return `${username}\n${password}\n`;
-  }
-  const trimmed = normalized.trim();
-  const separator = trimmed.indexOf(":");
-  if (separator > 0)
-    return `${trimmed.slice(0, separator)}\n${trimmed.slice(separator + 1)}\n`;
-  return `${trimmed}\n`;
 }

@@ -8,29 +8,38 @@ flowchart LR
     API --> DB[(PostgreSQL)]
     API --> Runtime[Private runtime socket]
     Runtime --> Sandbox[Docker Sandboxes workspaces]
+    Runtime --> Container[Docker container workspaces]
     Sandbox --> Gateway[Private model gateway]
+    Container --> Gateway
     Gateway --> DB
     Gateway --> Providers[Model providers]
 ```
 
-Use it for trusted operators and collaborators. Every workspace runs as its own
-Docker Sandboxes microVM. The VM owns its filesystem, Docker engine, agent
-processes, and native session history, so the host only creates, starts, stops,
-deletes, publishes ports, and proxies the chat, file, and terminal routes
-through `sbx exec`. Do not expose the stack directly to the public internet.
+Use it for trusted operators and collaborators. Each workspace is either a
+Docker Sandboxes microVM (the default) or a plain Docker container, chosen when
+the workspace is created. A sandbox owns its filesystem, nested Docker engine,
+agent processes, and native session history. A container owns its filesystem
+and agent processes but shares the host kernel and has no nested Docker engine.
+In both modes the host only creates, starts, stops, deletes, publishes ports,
+and proxies the chat, file, and terminal routes through `sbx exec` or
+`docker exec`. Do not expose the stack directly to the public internet.
 
 ## Requirements
 
 - Linux with Docker Engine, the Docker CLI, and Compose v2.
 - Docker Sandboxes (`sbx`) with a Docker account. Docker officially supports
   Ubuntu 24.04+; Debian 13 currently works in testing.
+- For container workspaces, the runtime process must access the Docker socket.
+  Add its OS user to the `docker` group or run the runtime as root; the socket
+  is root-equivalent and larger than the API's trust boundary.
 - Node.js 24 and Corepack.
 - PostgreSQL 17; `compose.yml` provides a suitable local instance.
 - A host address that sandbox microVMs can use to reach the model gateway.
 - A process supervisor for long-running installations.
 
-The API, runtime, and gateway run as host processes. PostgreSQL runs in Docker,
-and each workspace runs in its own sandbox microVM.
+The API, runtime, and gateway run as host processes. PostgreSQL runs in Docker.
+Sandbox workspaces run in their own microVMs; container workspaces run as
+Docker containers on the host.
 
 ## 1. Install and build
 
@@ -193,11 +202,13 @@ set -a; . ./.env; set +a
 corepack pnpm start:api
 ```
 
-The runtime always drives Docker Sandboxes; there is no alternate container
-backend. It validates the sandbox configuration at startup, including the
+The runtime validates the sandbox configuration at startup, including the
 template reference, memory size, CPU count, VPN resolver, and the paired gateway
 settings. It also refuses to run unless the global egress policy denies by
-default, because that policy is the VPN kill switch.
+default, because that policy is the VPN kill switch. Container configuration is
+validated when a container workspace is registered, including Docker daemon
+reachability and the configured image. The runtime maps Docker daemon or
+permission failures to `503` and other Docker command failures to `502`.
 
 For a persistent installation, put these commands behind systemd or another
 process supervisor. Keep the runtime socket private and start the API only after
@@ -227,7 +238,8 @@ administrator can invite Owner accounts from **Administration → Accounts**.
    connected providers are available in every conversation; OMP and Grok Build
    apply the default within each model's declared effort range, for example
    `max` selects `xhigh` on a model that tops out at `xhigh`.
-3. Create a workspace and choose OMP or Grok Build.
+3. Create a workspace, choose OMP or Grok Build, and select **Docker Sandbox**
+   (the default) or **Docker container** as its isolation.
 4. Open its first session, pick a model in the composer, and send a prompt.
 
 The first prompt starts a stopped workspace automatically. Auto-stop is enabled
@@ -263,11 +275,44 @@ archives are copied into `/opt/workspace-harness/tool-archives` when a workspace
 starts. A stamp of file names, sizes, and nanosecond mtimes avoids recopying
 unchanged archives while catching same-size edits.
 
-The sandbox has a working nested Docker engine and root access, so workspace
-services and images can be built inside it. Custom per-workspace image builds
-and activation are not supported: the workspace environment is the prepared
-template, and template changes require recreating the workspace. Rotating
-`WH_GATEWAY_SECRET` likewise requires recreating existing sandboxes.
+## Container runtime
+
+Container workspaces use the Docker Engine on the runtime host instead of a
+Sandboxes microVM. The choice is stored per workspace and cannot be changed
+without deleting and recreating it. The UI requires an explicit selection and
+shows a warning because container isolation is weaker than a microVM.
+
+| Variable                     | Default                   | Effect                                                   |
+| ---------------------------- | ------------------------- | -------------------------------------------------------- |
+| `WH_DOCKER_BIN`              | `/usr/bin/docker`         | Docker CLI path                                          |
+| `WH_CONTAINER_IMAGE`         | `workspace-harness:local` | Image for workspace containers and the VPN sidecar       |
+| `WH_CONTAINER_USER`          | `0:0`                     | Container user; `uid` or `uid:gid`                       |
+| `WH_CONTAINER_SHM_MB`        | `1024`                    | Shared-memory size in MiB                                |
+| `WH_CONTAINER_MEMORY`        | unset                     | Optional memory limit, for example `8g`                  |
+| `WH_CONTAINER_CPUS`          | unset                     | Optional CPU limit                                       |
+| `WH_CONTAINER_PIDS_LIMIT`    | `4096`                    | Process limit                                            |
+| `WH_CONTAINER_CAP_ADD`       | unset                     | Extra capabilities, comma-separated                      |
+| `WH_CONTAINER_DEVICES`       | unset                     | Extra devices, comma-separated                           |
+| `WH_CONTAINER_SECURITY_OPTS` | `no-new-privileges=true`  | Extra Docker security options, comma-separated           |
+| `WH_VPN_LAN_SUBNETS`         | empty                     | Extra LAN CIDRs that stay reachable with the VPN enabled |
+
+Each workspace gets a container named `wh-<id>`, a managed bridge network
+`wh-<id>-net`, and a volume `wh-<id>-data` mounted at `/home/node`. The runtime
+uses Docker's default capabilities plus `SYS_PTRACE`, rejects `NET_ADMIN`,
+`SYS_ADMIN`, and `ALL`, and always applies `no-new-privileges=true`. The
+container has no nested Docker engine, so images and services cannot be built
+inside it. Published ports are forwarded from the host on `0.0.0.0`; do not
+publish a port you would not expose on the host. Stop preserves the volume and
+the runner's native session history; delete removes both the container and the
+volume.
+
+A sandbox has a working nested Docker engine and root access, so services and
+images can be built inside it. A container workspace has no nested engine.
+Custom per-workspace image builds and activation are not supported: sandbox
+workspaces use the prepared template and container workspaces use
+`WH_CONTAINER_IMAGE`, so changing either requires recreating affected
+workspaces. Rotating `WH_GATEWAY_SECRET` also requires recreating existing
+workspaces.
 
 ## Workspace VPN
 
@@ -277,41 +322,60 @@ the kill switch on the host. Create a profile under **VPN** with a name, an
 profile requires it, then attach it to one or more workspaces and enable it per
 workspace. A profile must be detached from every workspace before deletion.
 
-The `sbx` network proxy forwards TCP but not UDP. The runtime therefore converts
-UDP profiles to TCP, probes remote port 443 first, and ignores `remote-random`;
-the profile's original remote ports stay as TCP fallbacks. Prefer a provider
-profile that offers TCP on port 443.
+The `sbx` network proxy forwards TCP but not UDP. For sandbox workspaces the
+runtime therefore converts UDP profiles to TCP, probes remote port 443 first,
+and ignores `remote-random`; the profile's original remote ports stay as TCP
+fallbacks. Container workspaces do not use that proxy and keep the profile's
+transport. Prefer a provider profile that offers TCP on port 443 in either mode.
 
-OpenVPN runs as root inside the microVM and is then subject to the host-side
-policy. With the kill switch off, a workspace is allowed to reach `**`. With the
-kill switch on and no profile, only the model gateway is allowed. With the kill
-switch on and a profile, only the profile's resolved `remote` endpoints and the
-model gateway are allowed. If OpenVPN dies, the host policy still permits only
-those endpoints, so new connections fail closed — agent code inside the VM
-cannot flush rules or route around the tunnel. Disabling the kill switch restores
-the `**` rule on the next start.
+OpenVPN runs as root inside the sandbox microVM or the container VPN sidecar
+and is subject to the runtime-installed policy. With the kill switch off, a
+workspace is allowed to reach `**`. With the kill switch on and no profile, only
+the model gateway is allowed. With the kill switch on and a profile, only the
+profile's resolved `remote` endpoints and the model gateway are allowed. If
+OpenVPN dies, the policy still permits only those endpoints, so new connections
+fail closed — agent code inside the workspace cannot flush rules or route around
+the tunnel. Disabling the kill switch restores the `**` rule on the next start.
 
 The manager resolves every `remote` host so `remote-random` works, and pins
-them in the VM's `/etc/hosts` so OpenVPN does not need DNS to dial out. It pins
-the model gateway hostname there too when it resolves, and routes the gateway
-through the VM's pre-tunnel default gateway so OpenVPN's redirect does not
+them in the workspace's `/etc/hosts` so OpenVPN does not need DNS to dial out.
+It pins the model gateway hostname there too when it resolves, and routes the
+gateway through the pre-tunnel default gateway so OpenVPN's redirect does not
 capture it. It also strips the `update-resolv-conf` hooks the base image does
-not provide, and bind-mounts a resolver pointing at `WH_SBX_VPN_DNS` after the
-tunnel comes up (ProtonVPN uses `10.98.0.1`). Prefer a TCP profile: Docker
-Sandboxes only forwards UDP after `sbx settings set feature.udp-egress true`
-and a daemon restart. The manager normalizes `user:password` credentials to the
-two-line `auth-user-pass` format.
+not provide, and binds a resolver or sets the tunnel resolver after the tunnel
+comes up. Prefer a TCP profile: Docker Sandboxes only forwards UDP after
+`sbx settings set feature.udp-egress true` and a daemon restart. The manager
+normalizes `user:password` credentials to the two-line `auth-user-pass` format.
+
+For container workspaces with an enabled VPN profile, the runtime starts a
+separate `wh-<id>-vpn` sidecar with `NET_ADMIN` and `/dev/net/tun`. The
+workspace shares the sidecar's network namespace, so OpenVPN and the fail-closed
+firewall apply to workspace traffic, while the workspace container itself never
+receives those capabilities. The sidecar uses the same
+`workspace-harness:local` image and is recreated when its
+image, VPN profile, credentials, gateway pin, tunnel state, ports, or LAN
+subnets change. Disabling the workspace VPN removes the sidecar and returns the
+workspace to the managed bridge. Deleting the workspace removes the sidecar,
+its network, and its volume.
 
 ## Workspace isolation
 
-Each workspace is a microVM, not a host-kernel container. Agent processes,
+A sandbox workspace is a microVM, not a host-kernel container. Agent processes,
 nested Docker, and the in-VM network namespace stay inside that VM. The host
-runtime still owns lifecycle, published ports, and the egress policy, so
-network access is gated outside the guest.
+runtime still owns lifecycle, published ports, and the egress policy, so network
+access is gated outside the guest.
 
-Treat workspace contents as trusted code. Templates, VPN profiles, global Tool
-archives, and workspace files execute with root inside the VM, and the operator
-prepares the template that every workspace starts from.
+A container workspace shares the host kernel and therefore has a much smaller
+isolation boundary. It runs as root with Docker's default capabilities plus
+`SYS_PTRACE`, and a kernel or container-runtime escape would reach the host. Use
+container workspaces only for trusted code when Docker Sandboxes is unavailable,
+keep the default sandbox for untrusted or semi-trusted collaborators, and put
+the entire stack in a dedicated host or VM.
+
+Treat workspace contents as trusted code in both modes. Templates, images, VPN
+profiles, global Tool archives, and workspace files execute with root inside the
+workspace environment, and the operator prepares the template and image that
+workspaces start from.
 
 ## Updating webharness
 
@@ -325,10 +389,11 @@ docker build -t workspace-harness:local .
 scripts/sbx-template.sh workspace-harness-sbx:local
 ```
 
-Restart gateway, runtime, and API in that order. Existing sandboxes keep their
-own disk and continue on their current template until they are recreated; they
-are not migrated automatically. Rebuild the template after any change to the
-runner bundle or workspace image.
+Restart gateway, runtime, and API in that order. Existing workspaces keep their
+own storage and continue on their current template or image until they are
+recreated; they are not migrated automatically. Rebuild the template after any
+change to the sandbox runner bundle, and rebuild `workspace-harness:local` after
+any change used by container workspaces.
 
 Always restart both API and runtime after an update that changes account or
 workspace routes. Serving a new `dist/` with an old API process can produce a
@@ -342,11 +407,14 @@ Back up all three state domains:
    Skills, MCPs, and Tools.
 2. **PostgreSQL**: provider metadata, encrypted credentials, workspace routing,
    budgets, and usage records. Use `pg_dump` with `DATABASE_URL`.
-3. **Sandbox workspace disks**: workspace files and native harness history
-   under `/home/node`. Snapshot or export them with Docker Sandboxes tooling.
+3. **Workspace storage**: workspace files and native harness history under
+   `/home/node`. For sandbox workspaces, snapshot or export the microVM disk
+   with Docker Sandboxes tooling. For container workspaces, back up the
+   `wh-<id>-data` volume with `docker run --rm -v wh-<id>-data:/data ...` or an
+   equivalent volume backup.
 
-Stop writes or take consistent snapshots while backing up. Sandbox disks are
-persistence, not backups. Keep `WH_CREDENTIAL_KEY` with the backup;
+Stop writes or take consistent snapshots while backing up. Workspace disks and
+volumes are persistence, not backups. Keep `WH_CREDENTIAL_KEY` with the backup;
 encrypted provider keys cannot be recovered without it.
 
 ## Troubleshooting
@@ -368,6 +436,17 @@ Check that:
 - `WH_MODEL_GATEWAY_URL` and `WH_GATEWAY_SECRET` are set together;
 - `WH_SBX_MEMORY` uses binary units such as `8g`, and `WH_SBX_CPUS` is a
   non-negative integer.
+
+### A container workspace fails to start
+
+Check that:
+
+- the runtime process can reach `/var/run/docker.sock` (its user is in the
+  `docker` group or it runs as root);
+- `WH_CONTAINER_IMAGE` exists locally (`docker image inspect`);
+- `WH_CONTAINER_CAP_ADD` does not contain `NET_ADMIN`, `SYS_ADMIN`, or `ALL`;
+- the requested host port is free and not already reserved by another
+  workspace.
 
 ### A workspace cannot reach a model
 

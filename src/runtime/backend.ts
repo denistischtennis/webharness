@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import type { WorkspaceIsolation } from "../shared/portal.ts";
 import type {
   RuntimeDiagnostic,
   WorkspaceRegistrationInput,
@@ -8,7 +9,11 @@ export type WorkspaceStatusValue = "stopped" | "running";
 
 /** Opaque execution target owned by one workspace. */
 export interface WorkspaceHandle {
+  /** Backend-specific execution target: sandbox name or container name. */
   readonly id: string;
+  /** Portable workspace identity used to dispatch across backends. */
+  readonly workspaceId: string;
+  readonly isolation: WorkspaceIsolation;
 }
 
 /** One task at a time per workspace; callers never race lifecycle commands. */

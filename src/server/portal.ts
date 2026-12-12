@@ -843,6 +843,7 @@ export async function registerPortal(
       actor,
       input.data.name,
       input.data.harness,
+      input.data.isolation,
     );
     if ("limit" in creation)
       return responseError(
