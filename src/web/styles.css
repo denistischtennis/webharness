@@ -2038,6 +2038,10 @@ pre {
 .notice.error {
   color: var(--danger);
 }
+.notice.isolation-warning,
+.notice.version-warning {
+  color: var(--warning);
+}
 .icon:hover:not(:disabled),
 .secondary:hover:not(:disabled) {
   background: var(--raised);

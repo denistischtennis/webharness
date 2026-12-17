@@ -598,20 +598,6 @@ pre {
 .permission-label {
   color: var(--status-warning);
 }
-.notice {
-  color: var(--text-muted);
-}
-.notice.error,
-.danger-action,
-.file-tree-error {
-  color: var(--status-error);
-}
-.notice.isolation-warning {
-  color: var(--status-warning);
-}
-.notice.version-warning {
-  color: var(--status-warning);
-}
 
 .auth {
   background: var(--bg);
