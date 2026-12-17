@@ -21,13 +21,14 @@ internal static class DiagnosticsEndpoints
 
     private static async Task DiagnosticsAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
         var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
 
-        var workspaces = await accounts.WorkspacesAsync(actor, context.RequestAborted);
+        var workspaces = await workspaceSvc.WorkspacesAsync(actor, context.RequestAborted);
         var reports = new List<DiagnosticWorkspaceDto>(workspaces.Count);
         foreach (var workspace in workspaces)
         {
@@ -82,12 +83,13 @@ internal static class DiagnosticsEndpoints
 
     private static async Task ActivityAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
 
-        var workspaces = await accounts.WorkspacesAsync(actor, context.RequestAborted);
+        var workspaces = await workspaceSvc.WorkspacesAsync(actor, context.RequestAborted);
         var stoppedSessions = new Dictionary<Guid, NativeSession>();
         var empty = JsonDocument.Parse("[]").RootElement.Clone();
         var reports = new List<object>(workspaces.Count);

@@ -49,7 +49,8 @@ internal static partial class PortalEndpoints
         // modern payload (the parameter is still accepted and ignored for
         // shells cached by older service workers). Shell/API skew is now
         // detected via the version stamp in the payload instead.
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await accounts.ActorAsync(
@@ -64,13 +65,13 @@ internal static partial class PortalEndpoints
             account = new PublicAccountDto(
                 actor.Id, actor.Username, actor.Role,
                 profile.BudgetUsd, profile.SpendUsd, profile.CredentialsActive);
-            workspaces = await accounts.WorkspacesAsync(actor, context.RequestAborted);
+            workspaces = await workspaceSvc.WorkspacesAsync(actor, context.RequestAborted);
             foreach (var workspace in workspaces)
             {
                 // Register under the workspace owner, not the actor: an admin
                 // listing another owner's workspaces must not bind them to the
                 // admin's model account (the upsert never repairs account_id).
-                var ownerId = await accounts.WorkspaceOwnerIdAsync(
+                var ownerId = await workspaceSvc.WorkspaceOwnerIdAsync(
                     workspace.Id, context.RequestAborted) ?? actor.Id;
                 await models.RegisterWorkspaceAsync(
                     ownerId, workspace.Id, workspace.Harness, context.RequestAborted);
@@ -100,7 +101,7 @@ internal static partial class PortalEndpoints
 
     private static async Task GetAccountSettingsAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -142,7 +143,9 @@ internal static partial class PortalEndpoints
 
     private static async Task SaveAccountSettingsAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
+        var settingsSvc = context.RequestServices.GetRequiredService<SettingsService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -207,7 +210,7 @@ internal static partial class PortalEndpoints
                 return;
             }
 
-            var ids = await accounts.OwnedWorkspaceIdsAsync(
+            var ids = await workspaceSvc.OwnedWorkspaceIdsAsync(
                 actor, harness, context.RequestAborted);
             foreach (var id in ids)
             {
@@ -258,7 +261,7 @@ internal static partial class PortalEndpoints
 
         foreach (var (harness, updated) in updates)
         {
-            await accounts.SaveHarnessSettingsForAccountAsync(
+            await settingsSvc.SaveHarnessSettingsForAccountAsync(
                 actor.Id, harness, HarnessSettings.SerializeCached(updated),
                 context.RequestAborted);
         }
@@ -270,13 +273,13 @@ internal static partial class PortalEndpoints
 
     private static Task SendManifestAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         return SendManifestCoreAsync(context, accounts);
     }
 
     private static async Task SendManifestCoreAsync(
         HttpContext context,
-        AccountsService accounts)
+        AccountService accounts)
     {
         if (await ApiSupport.AuthenticateAsync(context, accounts) is null) return;
         await ApiSupport.SendBytesAsync(
@@ -287,7 +290,7 @@ internal static partial class PortalEndpoints
 
     private static async Task LoginAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         var limiter = context.RequestServices.GetRequiredService<LoginLimiter>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<LoginRequest>(context);
         if (!ok || input is null ||
@@ -308,7 +311,7 @@ internal static partial class PortalEndpoints
 
     private static async Task RedeemAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         var limiter = context.RequestServices.GetRequiredService<LoginLimiter>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<RedeemRequest>(context);
         if (!ok || input is null ||
@@ -375,7 +378,7 @@ internal static partial class PortalEndpoints
 
     private static async Task LogoutAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         var live = context.RequestServices.GetRequiredService<LiveConnections>();
         if (!await ApiSupport.ReadEmptyObjectAsync(context))
         {

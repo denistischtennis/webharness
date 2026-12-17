@@ -38,8 +38,9 @@ internal static partial class AssetEndpoints
     private static async Task ListSkillsAsync(HttpContext context)
     {
         var (accounts, skills, actor) = await AuthenticateAsync<GlobalSkills>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
-        var count = (await accounts.AccountWorkspacesAsync(
+        var count = (await workspaceSvc.AccountWorkspacesAsync(
             actor.Id, context.RequestAborted)).Count;
         await ApiSupport.JsonAsync(context, await skills.ResponseAsync(
             actor.Id, count, context.RequestAborted));
@@ -74,6 +75,7 @@ internal static partial class AssetEndpoints
     private static async Task InstallSkillAsync(HttpContext context)
     {
         var (accounts, skills, actor) = await AuthenticateAsync<GlobalSkills>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<GlobalSkillInstallRequest>(context);
@@ -99,7 +101,7 @@ internal static partial class AssetEndpoints
                 "success", context.RequestAborted);
             await ApiSupport.JsonAsync(context, await skills.ResponseAsync(
                 actor.Id,
-                (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+                (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
                 context.RequestAborted));
         }
         catch (Exception exception) when (
@@ -113,6 +115,7 @@ internal static partial class AssetEndpoints
     private static async Task RemoveSkillAsync(HttpContext context)
     {
         var (accounts, skills, actor) = await AuthenticateAsync<GlobalSkills>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<GlobalSkillRemoveRequest>(context);
@@ -136,17 +139,18 @@ internal static partial class AssetEndpoints
             context.RequestAborted);
         await ApiSupport.JsonAsync(context, await skills.ResponseAsync(
             actor.Id,
-            (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+            (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
             context.RequestAborted));
     }
 
     private static async Task ListMcpsAsync(HttpContext context)
     {
         var (accounts, mcps, actor) = await AuthenticateAsync<GlobalMcps>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         await ApiSupport.JsonAsync(context, await mcps.ReadAsync(
             actor.Id,
-            (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+            (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
             context.RequestAborted));
     }
 
@@ -180,6 +184,7 @@ internal static partial class AssetEndpoints
     private static async Task ConfigureMcpsAsync(HttpContext context)
     {
         var (accounts, mcps, actor) = await AuthenticateAsync<GlobalMcps>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<GlobalMcpsRequest>(context);
@@ -212,13 +217,14 @@ internal static partial class AssetEndpoints
             "success", context.RequestAborted);
         await ApiSupport.JsonAsync(context, await mcps.ReadAsync(
             actor.Id,
-            (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+            (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
             context.RequestAborted));
     }
 
     private static async Task InstallMcpAsync(HttpContext context)
     {
         var (accounts, mcps, actor) = await AuthenticateAsync<GlobalMcps>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<GlobalMcpInstallRequest>(context);
@@ -244,7 +250,7 @@ internal static partial class AssetEndpoints
                 "success", context.RequestAborted);
             await ApiSupport.JsonAsync(context, await mcps.ReadAsync(
                 actor.Id,
-                (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+                (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
                 context.RequestAborted));
         }
         catch (Exception exception) when (
@@ -258,6 +264,7 @@ internal static partial class AssetEndpoints
     private static async Task RemoveMcpAsync(HttpContext context)
     {
         var (accounts, mcps, actor) = await AuthenticateAsync<GlobalMcps>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<GlobalMcpRemoveRequest>(context);
@@ -288,17 +295,18 @@ internal static partial class AssetEndpoints
             context.RequestAborted);
         await ApiSupport.JsonAsync(context, await mcps.ReadAsync(
             actor.Id,
-            (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+            (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
             context.RequestAborted));
     }
 
     private static async Task ListToolsAsync(HttpContext context)
     {
         var (accounts, tools, actor) = await AuthenticateAsync<GlobalTools>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         await ApiSupport.JsonAsync(context, await tools.ReadAsync(
             actor.Id,
-            (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+            (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
             context.RequestAborted));
     }
 
@@ -332,6 +340,7 @@ internal static partial class AssetEndpoints
     private static async Task ConfigureToolsAsync(HttpContext context)
     {
         var (accounts, tools, actor) = await AuthenticateAsync<GlobalTools>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<GlobalToolsRequest>(context);
@@ -364,13 +373,14 @@ internal static partial class AssetEndpoints
             "success", context.RequestAborted);
         await ApiSupport.JsonAsync(context, await tools.ReadAsync(
             actor.Id,
-            (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+            (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
             context.RequestAborted));
     }
 
     private static async Task InstallToolAsync(HttpContext context)
     {
         var (accounts, tools, actor) = await AuthenticateAsync<GlobalTools>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var options = context.RequestServices.GetRequiredService<WebHarnessOptions>();
@@ -401,7 +411,7 @@ internal static partial class AssetEndpoints
                 "success", context.RequestAborted);
             await ApiSupport.JsonAsync(context, await tools.ReadAsync(
                 actor.Id,
-                (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+                (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
                 context.RequestAborted));
         }
         catch (Exception exception) when (
@@ -415,6 +425,7 @@ internal static partial class AssetEndpoints
     private static async Task RemoveToolAsync(HttpContext context)
     {
         var (accounts, tools, actor) = await AuthenticateAsync<GlobalTools>(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var (ok, input) = await ApiSupport.ReadJsonAsync<GlobalToolRemoveRequest>(context);
@@ -445,17 +456,17 @@ internal static partial class AssetEndpoints
             context.RequestAborted);
         await ApiSupport.JsonAsync(context, await tools.ReadAsync(
             actor.Id,
-            (await accounts.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
+            (await workspaceSvc.AccountWorkspacesAsync(actor.Id, context.RequestAborted)).Count,
             context.RequestAborted));
     }
 
     private static async Task<(
-        AccountsService Accounts,
+        AccountService Accounts,
         TService Service,
         Actor? Actor)> AuthenticateAsync<TService>(HttpContext context)
         where TService : notnull
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         var service = context.RequestServices.GetRequiredService<TService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         return (accounts, service, actor);

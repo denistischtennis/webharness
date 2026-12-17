@@ -65,7 +65,7 @@ public sealed partial class ProvisioningWorker(
     private async Task ProcessAsync(ProvisioningJob job, CancellationToken stoppingToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
-        var accounts = scope.ServiceProvider.GetRequiredService<AccountsService>();
+        var accounts = scope.ServiceProvider.GetRequiredService<WorkspaceService>();
         var operations = scope.ServiceProvider.GetRequiredService<WorkspaceOperations>();
         var phase = ProvisioningPhases.Database;
         try

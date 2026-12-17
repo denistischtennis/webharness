@@ -244,10 +244,10 @@ internal static partial class AdminEndpoints
         await ApiSupport.NoContentAsync(context);
     }
 
-    private static async Task<(AccountsService Accounts, ModelAccountsService Models,
+    private static async Task<(AccountService Accounts, ModelAccountsService Models,
         Actor? Actor)> AuthenticateAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts, admin: true);
         return (accounts, models, actor);

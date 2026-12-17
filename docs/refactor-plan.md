@@ -195,6 +195,8 @@ mid-flight recovers registrations with zero API calls; live `test` (sbx) and
 
 ## Batch 5 — API decomposition · size M (~3–5 days, depends on 3)
 
+_Status: done 2026-12-17. `ProxyEndpoints` is split into partial files by resource (Chat, Files, Git, Terminals, Extensions, plus a core forwarding/auth file). The `AccountsService` partial class is decomposed into scoped `AccountService` (auth, invitations, admin accounts, audit), `WorkspaceService` (workspaces/sessions/runtime projections), `VpnService` (profiles), and `SettingsService` (harness settings), sharing `AuditWriter`/`SealedSecrets`/`WorkspaceAccess` helpers in `AccountsCommon.cs`; `WorkspaceOperations` now depends on `WorkspaceService` + `SettingsService`. DTO mapping deliberately stays in the Infrastructure services (moving it to the Api layer was judged churn without behavioral benefit); endpoint files other than ProxyEndpoints were left as-is where already cohesive._
+
 - Split `ProxyEndpoints` (1,016 lines) by resource: chat/session, files,
   git, terminals, provisioning/activity.
 - Split `AccountsService` partial class into distinct services

@@ -41,7 +41,7 @@ internal static partial class ApiSupport
 
     public static async Task<Actor?> AuthenticateAsync(
         HttpContext context,
-        AccountsService accounts,
+        AccountService accounts,
         bool admin = false)
     {
         var actor = await accounts.ActorAsync(

@@ -4,7 +4,7 @@ using WebHarness.Domain;
 
 namespace WebHarness.Infrastructure.Accounts;
 
-public sealed partial class AccountsService
+public sealed class SettingsService(WebHarnessDbContext db)
 {
     public async Task<string?> HarnessSettingsAsync(
         Actor actor,
@@ -50,49 +50,4 @@ public sealed partial class AccountsService
             cancellationToken);
         db.ChangeTracker.Clear();
     }
-
-    public async Task<IReadOnlyList<AuditEntryDto>> RecentAuditAsync(
-        CancellationToken cancellationToken)
-    {
-        return await db.AuditEntries.AsNoTracking()
-            .OrderByDescending(entry => entry.Id)
-            .Take(100)
-            .Select(entry => new AuditEntryDto(
-                entry.Id,
-                entry.At,
-                entry.ActorUsername,
-                entry.Action,
-                entry.Target,
-                entry.Outcome))
-            .ToListAsync(cancellationToken);
-    }
-
-    public async Task AuditAsync(
-        string actorUsername,
-        string action,
-        string target,
-        string outcome,
-        CancellationToken cancellationToken)
-    {
-        db.AuditEntries.Add(NewAudit(clock.GetUtcNow(), actorUsername, action, target, outcome));
-        await db.SaveChangesAsync(cancellationToken);
-    }
-
-    private void Audit(string actorUsername, string action, string target) =>
-        db.AuditEntries.Add(NewAudit(clock.GetUtcNow(), actorUsername, action, target, "success"));
-
-    private static AuditEntry NewAudit(
-        DateTimeOffset at,
-        string actorUsername,
-        string action,
-        string target,
-        string outcome) =>
-        new()
-        {
-            At = at,
-            ActorUsername = actorUsername,
-            Action = action,
-            Target = target,
-            Outcome = outcome,
-        };
 }

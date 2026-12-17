@@ -216,6 +216,7 @@ internal static partial class ModelEndpoints
     private static async Task UsageAsync(HttpContext context)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         if (actor is null) return;
         var (ok, input) = await ApiSupport.ReadJsonAsync<UsageReportRequest>(context);
         if (!ok || input is null ||
@@ -228,7 +229,7 @@ internal static partial class ModelEndpoints
             return;
         }
         if (input.WorkspaceId is { } workspaceId &&
-            !await accounts.CanAccessAsync(actor, workspaceId, context.RequestAborted))
+            !await workspaceSvc.CanAccessAsync(actor, workspaceId, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound, "Workspace not found.");
@@ -258,10 +259,10 @@ internal static partial class ModelEndpoints
         await ApiSupport.JsonAsync(context, new { deleted });
     }
 
-    private static async Task<(AccountsService Accounts, ModelAccountsService Models,
+    private static async Task<(AccountService Accounts, ModelAccountsService Models,
         Actor? Actor)> AuthenticateAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
         var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         return (accounts, models, actor);

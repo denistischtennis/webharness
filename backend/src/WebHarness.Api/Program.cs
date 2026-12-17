@@ -44,7 +44,10 @@ builder.Services.AddSingleton<GlobalMcps>();
 builder.Services.AddSingleton<GlobalTools>();
 builder.Services.AddSingleton<ProvisioningJobs>();
 builder.Services.AddHostedService<ProvisioningWorker>();
-builder.Services.AddScoped<AccountsService>();
+builder.Services.AddScoped<AccountService>();
+builder.Services.AddScoped<WorkspaceService>();
+builder.Services.AddScoped<VpnService>();
+builder.Services.AddScoped<SettingsService>();
 builder.Services.AddScoped<ModelAccountsService>();
 builder.Services.AddScoped<WorkspaceOperations>();
 builder.Services.AddWebHarnessData(options);
@@ -60,9 +63,9 @@ await using (var startupScope = app.Services.CreateAsyncScope())
     await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
     var models = services.GetRequiredService<ModelAccountsService>();
     await models.ResetReservationsAsync(CancellationToken.None);
-    var accounts = services.GetRequiredService<AccountsService>();
+    var workspaces = services.GetRequiredService<WorkspaceService>();
     var operations = services.GetRequiredService<WorkspaceOperations>();
-    foreach (var workspace in await accounts.RuntimeWorkspacesAsync(CancellationToken.None))
+    foreach (var workspace in await workspaces.RuntimeWorkspacesAsync(CancellationToken.None))
     {
         if (!await operations.RegisterRuntimeAsync(workspace, CancellationToken.None))
         {
@@ -73,7 +76,7 @@ await using (var startupScope = app.Services.CreateAsyncScope())
     // Workspaces a previous process left mid-provisioning are re-enqueued rather
     // than stranded in the provisioning state forever.
     var jobs = services.GetRequiredService<ProvisioningJobs>();
-    foreach (var workspace in await accounts.ProvisioningWorkspacesAsync(CancellationToken.None))
+    foreach (var workspace in await workspaces.ProvisioningWorkspacesAsync(CancellationToken.None))
     {
         await jobs.EnqueueAsync(
             new ProvisioningJob(workspace.Id, workspace.AccountId, workspace.Harness),

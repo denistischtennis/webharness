@@ -1,12 +1,23 @@
 using Microsoft.EntityFrameworkCore;
 using WebHarness.Contracts;
 using WebHarness.Domain;
-using System.Security.Cryptography;
+using WebHarness.Infrastructure.Security;
 
 namespace WebHarness.Infrastructure.Accounts;
 
-public sealed partial class AccountsService
+public enum VpnDelete
 {
+    Deleted,
+    Attached,
+    Missing,
+}
+
+public sealed class VpnService(
+    WebHarnessDbContext db,
+    ISecretBox box,
+    TimeProvider clock)
+{
+    private readonly AuditWriter _audit = new(db, clock);
     public async Task<IReadOnlyList<PublicVpnDto>> VpnsAsync(
         Actor actor,
         CancellationToken cancellationToken)
@@ -31,8 +42,8 @@ public sealed partial class AccountsService
         return rows.Select(vpn =>
         {
             var visible = actor.Role == Roles.Admin || vpn.AccountId == actor.Id;
-            var plainConfig = OpenSecret(vpn.Config);
-            var plainAuth = OpenSecret(vpn.Auth);
+            var plainConfig = SealedSecrets.Open(box, vpn.Config);
+            var plainAuth = SealedSecrets.Open(box, vpn.Auth);
             return new PublicVpnDto(
                 vpn.Id,
                 vpn.Name,
@@ -60,12 +71,12 @@ public sealed partial class AccountsService
             Id = Guid.NewGuid(),
             AccountId = actor.Id,
             Name = name,
-            Config = SealSecret(config),
-            Auth = SealSecret(auth),
+            Config = SealedSecrets.Seal(box, config),
+            Auth = SealedSecrets.Seal(box, auth),
             CreatedAt = clock.GetUtcNow(),
         };
         db.Vpns.Add(vpn);
-        Audit(actor.Username, "vpn.create", vpn.Id.ToString("D"));
+        _audit.Add(actor.Username, "vpn.create", vpn.Id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return new PublicVpnDto(
             vpn.Id, vpn.Name, VpnGateway(config), VpnUsername(auth),
@@ -86,9 +97,9 @@ public sealed partial class AccountsService
             cancellationToken);
         if (vpn is null) return false;
         vpn.Name = name;
-        vpn.Config = SealSecret(config);
-        vpn.Auth = SealSecret(auth);
-        Audit(actor.Username, "vpn.update", id.ToString("D"));
+        vpn.Config = SealedSecrets.Seal(box, config);
+        vpn.Auth = SealedSecrets.Seal(box, auth);
+        _audit.Add(actor.Username, "vpn.update", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -128,7 +139,7 @@ public sealed partial class AccountsService
         }
 
         db.Vpns.Remove(vpn);
-        Audit(actor.Username, "vpn.delete", id.ToString("D"));
+        _audit.Add(actor.Username, "vpn.delete", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return VpnDelete.Deleted;
@@ -146,7 +157,7 @@ public sealed partial class AccountsService
             vpn => vpn.Id == vpnId &&
                 (actor.Role == Roles.Admin || vpn.AccountId == actor.Id),
             cancellationToken);
-        var workspace = await FindAccessibleAsync(actor, workspaceId, cancellationToken);
+        var workspace = await WorkspaceAccess.FindAccessibleAsync(db, actor, workspaceId, cancellationToken);
         if (!vpnAllowed || workspace is null)
         {
             await transaction.RollbackAsync(cancellationToken);
@@ -155,7 +166,7 @@ public sealed partial class AccountsService
 
         workspace.VpnId = vpnId;
         workspace.VpnEnabled = true;
-        Audit(actor.Username, "vpn.attach", workspaceId.ToString("D"));
+        _audit.Add(actor.Username, "vpn.attach", workspaceId.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
@@ -167,30 +178,12 @@ public sealed partial class AccountsService
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
-        var workspace = await FindAccessibleAsync(actor, workspaceId, cancellationToken);
+        var workspace = await WorkspaceAccess.FindAccessibleAsync(db, actor, workspaceId, cancellationToken);
         if (workspace is null || workspace.VpnId != vpnId) return false;
         workspace.VpnId = null;
-        Audit(actor.Username, "vpn.detach", workspaceId.ToString("D"));
+        _audit.Add(actor.Username, "vpn.detach", workspaceId.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return true;
-    }
-
-    private string SealSecret(string value) =>
-        value.Length == 0 ? value : box.Seal(value);
-
-    private string OpenSecret(string value)
-    {
-        if (value.Length == 0) return value;
-        try
-        {
-            return box.Open(value);
-        }
-        catch (Exception exception) when (
-            exception is CryptographicException or FormatException or
-            InvalidOperationException)
-        {
-            return value;
-        }
     }
 
     private static string VpnGateway(string config)

@@ -55,7 +55,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task CreateWorkspaceAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var queue = context.RequestServices.GetRequiredService<ProvisioningJobs>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -74,7 +75,7 @@ internal static partial class WorkspaceEndpoints
             return;
         }
 
-        var creation = await accounts.CreateWorkspaceAsync(
+        var creation = await workspaceSvc.CreateWorkspaceAsync(
             actor, name, input.Harness, isolation, context.RequestAborted);
         if (creation.LimitReached is { } limit)
         {
@@ -100,13 +101,14 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task GetProvisioningAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var id = ApiSupport.RouteId(context, "id");
         var workspace = id is null
             ? null
-            : await accounts.WorkspaceAsync(actor, id.Value, context.RequestAborted);
+            : await workspaceSvc.WorkspaceAsync(actor, id.Value, context.RequestAborted);
         if (workspace is null)
         {
             await ApiSupport.ErrorAsync(
@@ -118,7 +120,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task SetAutoStopAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -131,7 +134,7 @@ internal static partial class WorkspaceEndpoints
                 "Invalid workspace auto-stop setting.");
             return;
         }
-        if (!await accounts.SetAutoStopAsync(
+        if (!await workspaceSvc.SetAutoStopAsync(
                 actor, id.Value, input.Enabled, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
@@ -151,7 +154,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task SetWorkspaceVpnAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -164,7 +168,7 @@ internal static partial class WorkspaceEndpoints
                 "Invalid workspace VPN setting.");
             return;
         }
-        if (!await accounts.SetVpnAsync(
+        if (!await workspaceSvc.SetVpnAsync(
                 actor, id.Value, input.VpnId, input.Enabled, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
@@ -184,16 +188,18 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task ListVpnsAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var vpnSvc = context.RequestServices.GetRequiredService<VpnService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
-        var vpns = await accounts.VpnsAsync(actor, context.RequestAborted);
+        var vpns = await vpnSvc.VpnsAsync(actor, context.RequestAborted);
         await ApiSupport.JsonAsync(context, new { vpns });
     }
 
     private static async Task CreateVpnAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var vpnSvc = context.RequestServices.GetRequiredService<VpnService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var (ok, input) = await ApiSupport.ReadJsonAsync<CreateVpnRequest>(context);
@@ -203,7 +209,7 @@ internal static partial class WorkspaceEndpoints
                 context, StatusCodes.Status400BadRequest, "Invalid VPN profile.");
             return;
         }
-        var vpn = await accounts.CreateVpnAsync(
+        var vpn = await vpnSvc.CreateVpnAsync(
             actor, input.Name.Trim(), input.Config, input.Auth ?? "",
             context.RequestAborted);
         await ApiSupport.JsonAsync(context, vpn, StatusCodes.Status201Created);
@@ -211,7 +217,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task UpdateVpnAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var vpnSvc = context.RequestServices.GetRequiredService<VpnService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -223,9 +230,9 @@ internal static partial class WorkspaceEndpoints
                 context, StatusCodes.Status400BadRequest, "Invalid VPN profile.");
             return;
         }
-        var attached = await accounts.VpnWorkspaceIdsAsync(
+        var attached = await vpnSvc.VpnWorkspaceIdsAsync(
             id.Value, context.RequestAborted);
-        if (!await accounts.UpdateVpnAsync(
+        if (!await vpnSvc.UpdateVpnAsync(
                 actor, id.Value, input.Name.Trim(), input.Config, input.Auth ?? "",
                 context.RequestAborted))
         {
@@ -254,7 +261,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task RemoveVpnAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var vpnSvc = context.RequestServices.GetRequiredService<VpnService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var id = ApiSupport.RouteId(context, "id");
@@ -264,7 +272,7 @@ internal static partial class WorkspaceEndpoints
                 context, StatusCodes.Status400BadRequest, "Invalid VPN profile.");
             return;
         }
-        var result = await accounts.DeleteVpnAsync(actor, id.Value, context.RequestAborted);
+        var result = await vpnSvc.DeleteVpnAsync(actor, id.Value, context.RequestAborted);
         switch (result)
         {
             case VpnDelete.Missing:
@@ -284,7 +292,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task AttachVpnAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var vpnSvc = context.RequestServices.GetRequiredService<VpnService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -296,7 +305,7 @@ internal static partial class WorkspaceEndpoints
                 context, StatusCodes.Status400BadRequest, "Invalid VPN workspace.");
             return;
         }
-        if (!await accounts.AttachVpnAsync(
+        if (!await vpnSvc.AttachVpnAsync(
                 actor, vpnId.Value, input.WorkspaceId, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
@@ -318,7 +327,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task DetachVpnAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var vpnSvc = context.RequestServices.GetRequiredService<VpnService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -330,7 +340,7 @@ internal static partial class WorkspaceEndpoints
                 context, StatusCodes.Status400BadRequest, "Invalid VPN workspace.");
             return;
         }
-        if (!await accounts.DetachVpnAsync(
+        if (!await vpnSvc.DetachVpnAsync(
                 actor, vpnId.Value, input.WorkspaceId, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
@@ -352,7 +362,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task SetPortsAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
@@ -367,7 +378,7 @@ internal static partial class WorkspaceEndpoints
                 "Invalid workspace ports setting.");
             return;
         }
-        if (!await accounts.SetPortsAsync(
+        if (!await workspaceSvc.SetPortsAsync(
                 actor, id.Value, input.Ports, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
@@ -387,14 +398,15 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task StopWorkspaceAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var id = ApiSupport.RouteId(context, "id");
         if (id is null ||
-            !await accounts.CanAccessAsync(actor, id.Value, context.RequestAborted))
+            !await workspaceSvc.CanAccessAsync(actor, id.Value, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound, "Workspace not found.");
@@ -425,7 +437,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task DeleteWorkspaceAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
         var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
@@ -436,7 +449,7 @@ internal static partial class WorkspaceEndpoints
         if (actor is null) return;
         var id = ApiSupport.RouteId(context, "id");
         if (id is null ||
-            !await accounts.CanAccessAsync(actor, id.Value, context.RequestAborted))
+            !await workspaceSvc.CanAccessAsync(actor, id.Value, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound, "Workspace not found.");
@@ -459,7 +472,7 @@ internal static partial class WorkspaceEndpoints
                 "Workspace could not be deleted.");
             return;
         }
-        if (!await accounts.DeleteWorkspaceAsync(actor, id.Value, context.RequestAborted))
+        if (!await workspaceSvc.DeleteWorkspaceAsync(actor, id.Value, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound, "Workspace not found.");
@@ -478,7 +491,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task CreateSessionAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
@@ -496,7 +510,7 @@ internal static partial class WorkspaceEndpoints
         WorkspaceSessionDto? source = null;
         if (input.SourceSessionId is { } sourceId)
         {
-            source = await accounts.ActiveSessionAsync(
+            source = await workspaceSvc.ActiveSessionAsync(
                 actor, id.Value, sourceId, context.RequestAborted);
             if (source is null)
             {
@@ -507,7 +521,7 @@ internal static partial class WorkspaceEndpoints
             }
         }
         var folder = input.Folder ?? source?.Folder ?? "";
-        var session = await accounts.CreateSessionAsync(
+        var session = await workspaceSvc.CreateSessionAsync(
             actor, id.Value, input.Name?.Trim(), folder, context.RequestAborted);
         if (session is null)
         {
@@ -517,9 +531,9 @@ internal static partial class WorkspaceEndpoints
         }
         if (folder.Length > 0)
         {
-            if (!await RequireRegisteredAsync(context, actor, id.Value, operations, accounts))
+            if (!await RequireRegisteredAsync(context, actor, id.Value, operations, workspaceSvc))
             {
-                await accounts.DeleteSessionAsync(
+                await workspaceSvc.DeleteSessionAsync(
                     actor, id.Value, session.Id, context.RequestAborted);
                 return;
             }
@@ -530,7 +544,7 @@ internal static partial class WorkspaceEndpoints
                 context.RequestAborted);
             if (created.Status >= 400)
             {
-                await accounts.DeleteSessionAsync(
+                await workspaceSvc.DeleteSessionAsync(
                     actor, id.Value, session.Id, context.RequestAborted);
                 var message = created.Json is { } payload &&
                     payload.ValueKind == JsonValueKind.Object &&
@@ -547,13 +561,14 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task GetWorkspaceUsageAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var id = ApiSupport.RouteId(context, "id");
         if (id is null ||
-            !await accounts.CanAccessAsync(actor, id.Value, context.RequestAborted))
+            !await workspaceSvc.CanAccessAsync(actor, id.Value, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound, "Workspace not found.");
@@ -570,7 +585,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task RenameSessionAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var workspaceId = ApiSupport.RouteId(context, "id");
@@ -585,7 +601,7 @@ internal static partial class WorkspaceEndpoints
                 "Invalid workspace session request.");
             return;
         }
-        var session = await accounts.RenameSessionAsync(
+        var session = await workspaceSvc.RenameSessionAsync(
             actor, workspaceId.Value, sessionId.Value, name, context.RequestAborted);
         if (session is null)
         {
@@ -606,7 +622,8 @@ internal static partial class WorkspaceEndpoints
         HttpContext context,
         bool archived)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var workspaceId = ApiSupport.RouteId(context, "id");
@@ -619,7 +636,7 @@ internal static partial class WorkspaceEndpoints
                 "Invalid workspace session request.");
             return;
         }
-        var session = await accounts.ArchiveSessionAsync(
+        var session = await workspaceSvc.ArchiveSessionAsync(
             actor, workspaceId.Value, sessionId.Value, archived,
             context.RequestAborted);
         if (session is null)
@@ -633,7 +650,8 @@ internal static partial class WorkspaceEndpoints
 
     private static async Task DeleteSessionAsync(HttpContext context)
     {
-        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
         var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
         var live = context.RequestServices.GetRequiredService<LiveConnections>();
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
@@ -648,7 +666,7 @@ internal static partial class WorkspaceEndpoints
                 "Invalid workspace session request.");
             return;
         }
-        if (await accounts.SessionAsync(
+        if (await workspaceSvc.SessionAsync(
                 actor, workspaceId.Value, sessionId.Value,
                 context.RequestAborted) is null)
         {
@@ -670,7 +688,7 @@ internal static partial class WorkspaceEndpoints
             {
                 if (status < 400)
                 {
-                    await accounts.DeleteSessionAsync(
+                    await workspaceSvc.DeleteSessionAsync(
                         actor, workspaceId.Value, sessionId.Value,
                         CancellationToken.None);
                 }
@@ -692,9 +710,9 @@ internal static partial class WorkspaceEndpoints
         Actor actor,
         Guid workspaceId,
         WorkspaceOperations operations,
-        AccountsService accounts)
+        WorkspaceService workspaceSvc)
     {
-        var workspace = await accounts.WorkspaceAsync(
+        var workspace = await workspaceSvc.WorkspaceAsync(
             actor, workspaceId, context.RequestAborted);
         if (workspace is null)
         {

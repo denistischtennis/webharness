@@ -14,7 +14,8 @@ namespace WebHarness.Infrastructure.Runtime;
 /// for operations that must keep all three in step.
 /// </summary>
 public sealed class WorkspaceOperations(
-    AccountsService accounts,
+    WorkspaceService accounts,
+    SettingsService accountSettings,
     ModelAccountsService models,
     RuntimeClient runtime,
     GlobalSkills skills,
@@ -70,7 +71,7 @@ public sealed class WorkspaceOperations(
         string harness,
         CancellationToken cancellationToken)
     {
-        var stored = await accounts.HarnessSettingsForAccountAsync(
+        var stored = await accountSettings.HarnessSettingsForAccountAsync(
             accountId, harness, cancellationToken);
         var cached = HarnessSettings.ParseCached(stored);
         if (cached is not null) return cached;
@@ -88,7 +89,7 @@ public sealed class WorkspaceOperations(
         if (result.Status != 200 || result.Json is not { } payload) return null;
         var settings = HarnessSettings.ParseResponse(payload);
         if (settings is null) return null;
-        await accounts.SaveHarnessSettingsForAccountAsync(
+        await accountSettings.SaveHarnessSettingsForAccountAsync(
             accountId, harness, HarnessSettings.SerializeCached(settings),
             cancellationToken);
         return settings;
@@ -118,7 +119,7 @@ public sealed class WorkspaceOperations(
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
-        var stored = await accounts.HarnessSettingsForAccountAsync(
+        var stored = await accountSettings.HarnessSettingsForAccountAsync(
             accountId, harness, cancellationToken);
         var settings = HarnessSettings.ParseCached(stored);
         if (settings is null) return true;

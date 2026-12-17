@@ -1,11 +1,32 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using WebHarness.Contracts;
 using WebHarness.Domain;
+using WebHarness.Infrastructure.Security;
 
 namespace WebHarness.Infrastructure.Accounts;
 
-public sealed partial class AccountsService
+public sealed record RuntimeWorkspace(
+    Guid Id,
+    string Harness,
+    string Isolation,
+    bool AutoStop,
+    Guid AccountId,
+    IReadOnlyList<string> Ports,
+    bool VpnEnabled,
+    string VpnConfig,
+    string VpnAuth);
+
+public sealed record CreateWorkspaceResult(
+    PublicWorkspaceDto? Workspace,
+    int? LimitReached);
+
+public sealed class WorkspaceService(
+    WebHarnessDbContext db,
+    ISecretBox box,
+    TimeProvider clock)
 {
+    private readonly AuditWriter _audit = new(db, clock);
     public async Task<IReadOnlyList<PublicWorkspaceDto>> WorkspacesAsync(
         Actor actor,
         CancellationToken cancellationToken)
@@ -109,7 +130,7 @@ public sealed partial class AccountsService
         });
         db.Workspaces.Add(workspace);
         var dto = ToPublicWorkspace(workspace, actor.Username);
-        db.AuditEntries.Add(NewAudit(
+        db.AuditEntries.Add(AuditWriter.NewAudit(
             now, actor.Username, "workspace.create", workspace.Id.ToString("D"), "success"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -147,7 +168,7 @@ public sealed partial class AccountsService
         var workspace = await FindAccessibleAsync(actor, id, cancellationToken);
         if (workspace is null) return false;
         workspace.AutoStop = enabled;
-        Audit(actor.Username, "workspace.auto-stop.configure", id.ToString("D"));
+        _audit.Add(actor.Username, "workspace.auto-stop.configure", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -161,7 +182,7 @@ public sealed partial class AccountsService
         var workspace = await FindAccessibleAsync(actor, id, cancellationToken);
         if (workspace is null) return false;
         workspace.Ports = [.. ports];
-        Audit(actor.Username, "workspace.ports.configure", id.ToString("D"));
+        _audit.Add(actor.Username, "workspace.ports.configure", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -197,7 +218,7 @@ public sealed partial class AccountsService
 
         workspace.VpnEnabled = enabled;
         workspace.VpnId = vpnId;
-        Audit(actor.Username, "workspace.vpn.configure", id.ToString("D"));
+        _audit.Add(actor.Username, "workspace.vpn.configure", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
@@ -211,7 +232,7 @@ public sealed partial class AccountsService
         var workspace = await FindAccessibleAsync(actor, id, cancellationToken);
         if (workspace is null) return false;
         db.Workspaces.Remove(workspace);
-        Audit(actor.Username, "workspace.delete", id.ToString("D"));
+        _audit.Add(actor.Username, "workspace.delete", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -268,7 +289,7 @@ public sealed partial class AccountsService
             Folder = folder,
         };
         db.WorkspaceSessions.Add(session);
-        Audit(actor.Username, "workspace.session.create", session.Id.ToString("D"));
+        _audit.Add(actor.Username, "workspace.session.create", session.Id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return ToSessionDto(session);
@@ -284,7 +305,7 @@ public sealed partial class AccountsService
         var session = await FindSessionAsync(actor, workspaceId, sessionId, cancellationToken);
         if (session is null) return null;
         session.Name = name;
-        Audit(actor.Username, "workspace.session.rename", sessionId.ToString("D"));
+        _audit.Add(actor.Username, "workspace.session.rename", sessionId.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return ToSessionDto(session);
     }
@@ -307,7 +328,7 @@ public sealed partial class AccountsService
         }
 
         session.ArchivedAt = archived ? clock.GetUtcNow() : null;
-        Audit(
+        _audit.Add(
             actor.Username,
             archived ? "workspace.session.archive" : "workspace.session.restore",
             sessionId.ToString("D"));
@@ -336,7 +357,7 @@ public sealed partial class AccountsService
         }
 
         db.WorkspaceSessions.Remove(session);
-        Audit(actor.Username, "workspace.session.delete", sessionId.ToString("D"));
+        _audit.Add(actor.Username, "workspace.session.delete", sessionId.ToString("D"));
         await EnsureActiveSessionAsync(
             actor, workspaceId, sessionId, countIncludingTarget: false, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
@@ -344,14 +365,11 @@ public sealed partial class AccountsService
         return true;
     }
 
-    private async Task<Workspace?> FindAccessibleAsync(
+    private Task<Workspace?> FindAccessibleAsync(
         Actor actor,
         Guid id,
         CancellationToken cancellationToken) =>
-        await db.Workspaces.SingleOrDefaultAsync(
-            workspace => workspace.Id == id &&
-                (actor.Role == Roles.Admin || workspace.OwnerId == actor.Id),
-            cancellationToken);
+        WorkspaceAccess.FindAccessibleAsync(db, actor, id, cancellationToken);
 
     private async Task<WorkspaceSession?> FindSessionAsync(
         Actor actor,
@@ -396,7 +414,7 @@ public sealed partial class AccountsService
             CreatedAt = clock.GetUtcNow(),
         };
         db.WorkspaceSessions.Add(replacement);
-        Audit(
+        _audit.Add(
             actor.Username,
             "workspace.session.create",
             replacement.Id.ToString("D"));
@@ -429,4 +447,103 @@ public sealed partial class AccountsService
 
     private static WorkspaceSessionDto ToSessionDto(WorkspaceSession session) =>
         new(session.Id, session.Name, session.ArchivedAt, session.Folder);
+    public async Task<IReadOnlyList<RuntimeWorkspace>> AccountWorkspacesAsync(
+        Guid accountId,
+        CancellationToken cancellationToken)
+    {
+        var rows = await RuntimeWorkspaceQuery(accountId).ToListAsync(cancellationToken);
+        return rows.Select(ToRuntimeWorkspace).ToList();
+    }
+
+    public async Task<IReadOnlyList<RuntimeWorkspace>> RuntimeWorkspacesAsync(
+        CancellationToken cancellationToken)
+    {
+        var rows = await RuntimeRows(
+                workspace => workspace.ProvisioningState == ProvisioningStates.Ready)
+            .ToListAsync(cancellationToken);
+        return rows.Select(ToRuntimeWorkspace).ToList();
+    }
+
+    // Workspaces a previous process left mid-provisioning (crash/restart):
+    // startup re-enqueues these instead of stranding them forever.
+    public async Task<IReadOnlyList<RuntimeWorkspace>> ProvisioningWorkspacesAsync(
+        CancellationToken cancellationToken)
+    {
+        var rows = await RuntimeRows(
+                workspace => workspace.ProvisioningState == ProvisioningStates.Provisioning)
+            .ToListAsync(cancellationToken);
+        return rows.Select(ToRuntimeWorkspace).ToList();
+    }
+
+    public async Task<RuntimeWorkspace?> RuntimeWorkspaceAsync(
+        Actor actor,
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var row = await RuntimeRows(
+                workspace => workspace.Id == id &&
+                    (actor.Role == Roles.Admin || workspace.OwnerId == actor.Id))
+            .SingleOrDefaultAsync(cancellationToken);
+        return row is null ? null : ToRuntimeWorkspace(row);
+    }
+
+    public async Task<Guid?> WorkspaceOwnerIdAsync(
+        Guid id,
+        CancellationToken cancellationToken) =>
+        await db.Workspaces.AsNoTracking()
+            .Where(workspace => workspace.Id == id)
+            .Select(workspace => (Guid?)workspace.OwnerId)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    // Single shared query for every runtime-registration read; callers filter
+    // on the Workspace entity, the projection lives only here.
+    private IQueryable<RuntimeWorkspaceRow> RuntimeRows(
+        Expression<Func<Workspace, bool>> predicate) =>
+        db.Workspaces.AsNoTracking()
+            .Include(workspace => workspace.Vpn)
+            .Where(predicate)
+            .OrderBy(workspace => workspace.Id)
+            .Select(workspace => new RuntimeWorkspaceRow(
+                workspace.Id,
+                workspace.Harness,
+                workspace.Isolation,
+                workspace.AutoStop,
+                workspace.OwnerId,
+                workspace.Ports,
+                workspace.VpnEnabled,
+                workspace.Vpn == null ? "" : workspace.Vpn.Config,
+                workspace.Vpn == null ? "" : workspace.Vpn.Auth));
+
+    private IQueryable<RuntimeWorkspaceRow> RuntimeWorkspaceQuery(Guid accountId) =>
+        RuntimeRows(workspace => workspace.OwnerId == accountId);
+
+    // Serializes the at-least-one-active-session invariant per workspace: two
+    // concurrent archive/delete transactions must not both conclude the other
+    // session is still active and commit with none left.
+    // Advisory lock (not SELECT * FOR UPDATE: EF expects the xmin shadow
+    // column in raw workspace projections).
+    private RuntimeWorkspace ToRuntimeWorkspace(RuntimeWorkspaceRow row) =>
+        new(
+            row.Id,
+            row.Harness,
+            row.Isolation,
+            row.AutoStop,
+            row.AccountId,
+            row.Ports,
+            row.VpnEnabled,
+            SealedSecrets.Open(box, row.VpnConfig),
+            SealedSecrets.Open(box, row.VpnAuth));
+
+    // VPN configs/auth are sealed at rest like provider credentials; rows
+    // written before sealing (or by the legacy importer) open as plaintext.
+    private sealed record RuntimeWorkspaceRow(
+        Guid Id,
+        string Harness,
+        string Isolation,
+        bool AutoStop,
+        Guid AccountId,
+        List<string> Ports,
+        bool VpnEnabled,
+        string VpnConfig,
+        string VpnAuth);
 }

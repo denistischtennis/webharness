@@ -1,26 +1,10 @@
 using System.Security.Cryptography;
-using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using WebHarness.Contracts;
 using WebHarness.Domain;
 using WebHarness.Infrastructure.Security;
 
 namespace WebHarness.Infrastructure.Accounts;
-
-public sealed record RuntimeWorkspace(
-    Guid Id,
-    string Harness,
-    string Isolation,
-    bool AutoStop,
-    Guid AccountId,
-    IReadOnlyList<string> Ports,
-    bool VpnEnabled,
-    string VpnConfig,
-    string VpnAuth);
-
-public sealed record CreateWorkspaceResult(
-    PublicWorkspaceDto? Workspace,
-    int? LimitReached);
 
 public enum AccountChange
 {
@@ -29,21 +13,14 @@ public enum AccountChange
     LastOwner,
 }
 
-public enum VpnDelete
-{
-    Deleted,
-    Attached,
-    Missing,
-}
-
-public sealed partial class AccountsService(
+public sealed class AccountService(
     WebHarnessDbContext db,
     PasswordService passwords,
-    ISecretBox box,
     TimeProvider clock)
 {
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
     private static readonly TimeSpan InviteLifetime = TimeSpan.FromHours(24);
+    private readonly AuditWriter _audit = new(db, clock);
 
     public async Task<Actor?> ActorAsync(string? token, CancellationToken cancellationToken)
     {
@@ -104,7 +81,7 @@ public sealed partial class AccountsService(
         // must not leave a minted session that revives on re-enable.
         await using var transaction =
             await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAccountAsync(account.Id, cancellationToken);
+        await AdvisoryLocks.LockAccountAsync(db, account.Id, cancellationToken);
         var freshDisabled = await db.Accounts.AsNoTracking()
             .Where(candidate => candidate.Id == account.Id)
             .Select(candidate => (bool?)candidate.Disabled)
@@ -132,7 +109,7 @@ public sealed partial class AccountsService(
             AccountId = account.Id,
             ExpiresAt = now + SessionLifetime,
         });
-        Audit(account.Username, "account.sign_in", account.Id.ToString("D"));
+        _audit.Add(account.Username, "account.sign_in", account.Id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return bare;
@@ -143,7 +120,7 @@ public sealed partial class AccountsService(
         await db.AccountSessions
             .Where(session => session.TokenHash == actor.Session)
             .ExecuteDeleteAsync(cancellationToken);
-        Audit(actor.Username, "account.sign_out", actor.Id.ToString("D"));
+        _audit.Add(actor.Username, "account.sign_out", actor.Id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -153,7 +130,7 @@ public sealed partial class AccountsService(
     {
         await using var transaction =
             await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAccountsAsync(cancellationToken);
+        await AdvisoryLocks.LockAccountsAsync(db, cancellationToken);
         // One administrator may exist, and only one pending admin invitation.
         if (await db.Accounts.AnyAsync(
                 account => account.Username == username || account.Role == Roles.Admin,
@@ -176,7 +153,7 @@ public sealed partial class AccountsService(
             ExpiresAt = expiresAt,
         });
 
-        Audit("local-operator", "account.invite", username);
+        _audit.Add("local-operator", "account.invite", username);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -197,7 +174,7 @@ public sealed partial class AccountsService(
     {
         await using var transaction =
             await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAccountsAsync(cancellationToken);
+        await AdvisoryLocks.LockAccountsAsync(db, cancellationToken);
         if (await db.Accounts.AnyAsync(
                 account => account.Username == username,
                 cancellationToken))
@@ -228,7 +205,7 @@ public sealed partial class AccountsService(
             existing.ExpiresAt = expiresAt;
         }
 
-        Audit(actor.Username, "account.invite", username);
+        _audit.Add(actor.Username, "account.invite", username);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -258,7 +235,7 @@ public sealed partial class AccountsService(
         // password was hashing must not commit from a stale snapshot.
         await using var transaction =
             await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAccountsAsync(cancellationToken);
+        await AdvisoryLocks.LockAccountsAsync(db, cancellationToken);
         var invitation = await db.Invitations
             .SingleOrDefaultAsync(
                 candidate => candidate.TokenHash == digest && candidate.ExpiresAt > now,
@@ -308,7 +285,7 @@ public sealed partial class AccountsService(
             AccountId = account.Id,
             ExpiresAt = now + SessionLifetime,
         });
-        Audit(account.Username, "account.redeem", account.Id.ToString("D"));
+        _audit.Add(account.Username, "account.redeem", account.Id.ToString("D"));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -350,7 +327,7 @@ public sealed partial class AccountsService(
             cancellationToken);
         if (target is null || target.Role != Roles.Owner) return AccountChange.NotFound;
         target.WorkspaceLimit = limit;
-        Audit(actor.Username, "account.workspace_limit.configure", id.ToString("D"));
+        _audit.Add(actor.Username, "account.workspace_limit.configure", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         return AccountChange.Ok;
     }
@@ -362,8 +339,8 @@ public sealed partial class AccountsService(
     {
         await using var transaction =
             await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAccountsAsync(cancellationToken);
-        await LockAccountAsync(id, cancellationToken);
+        await AdvisoryLocks.LockAccountsAsync(db, cancellationToken);
+        await AdvisoryLocks.LockAccountAsync(db, id, cancellationToken);
         var target = await db.Accounts.SingleOrDefaultAsync(
             account => account.Id == id,
             cancellationToken);
@@ -386,7 +363,7 @@ public sealed partial class AccountsService(
         await db.AccountSessions
             .Where(session => session.AccountId == id)
             .ExecuteDeleteAsync(cancellationToken);
-        Audit(actor.Username, "account.disable", id.ToString("D"));
+        _audit.Add(actor.Username, "account.disable", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return AccountChange.Ok;
@@ -399,8 +376,8 @@ public sealed partial class AccountsService(
     {
         await using var transaction =
             await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAccountsAsync(cancellationToken);
-        await LockAccountAsync(id, cancellationToken);
+        await AdvisoryLocks.LockAccountsAsync(db, cancellationToken);
+        await AdvisoryLocks.LockAccountAsync(db, id, cancellationToken);
         var target = await db.Accounts.SingleOrDefaultAsync(
             account => account.Id == id,
             cancellationToken);
@@ -415,118 +392,36 @@ public sealed partial class AccountsService(
             return AccountChange.Ok;
         }
         target.Disabled = false;
-        Audit(actor.Username, "account.enable", id.ToString("D"));
+        _audit.Add(actor.Username, "account.enable", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return AccountChange.Ok;
     }
-
-    // Serializes account-admin invariants (bootstrap/invite/redeem/disable) that
-    // the TS version got from BEGIN IMMEDIATE. Must be called inside a transaction.
-    private Task LockAccountsAsync(CancellationToken cancellationToken) =>
-        AdvisoryLocks.LockAccountsAsync(db, cancellationToken);
-
-    private Task LockAccountAsync(
-        Guid accountId, CancellationToken cancellationToken) =>
-        AdvisoryLocks.LockAccountAsync(db, accountId, cancellationToken);
-
-    public async Task<IReadOnlyList<RuntimeWorkspace>> AccountWorkspacesAsync(
-        Guid accountId,
+    public async Task<IReadOnlyList<AuditEntryDto>> RecentAuditAsync(
         CancellationToken cancellationToken)
     {
-        var rows = await RuntimeWorkspaceQuery(accountId).ToListAsync(cancellationToken);
-        return rows.Select(ToRuntimeWorkspace).ToList();
-    }
-
-    public async Task<IReadOnlyList<RuntimeWorkspace>> RuntimeWorkspacesAsync(
-        CancellationToken cancellationToken)
-    {
-        var rows = await RuntimeRows(
-                workspace => workspace.ProvisioningState == ProvisioningStates.Ready)
+        return await db.AuditEntries.AsNoTracking()
+            .OrderByDescending(entry => entry.Id)
+            .Take(100)
+            .Select(entry => new AuditEntryDto(
+                entry.Id,
+                entry.At,
+                entry.ActorUsername,
+                entry.Action,
+                entry.Target,
+                entry.Outcome))
             .ToListAsync(cancellationToken);
-        return rows.Select(ToRuntimeWorkspace).ToList();
     }
 
-    // Workspaces a previous process left mid-provisioning (crash/restart):
-    // startup re-enqueues these instead of stranding them forever.
-    public async Task<IReadOnlyList<RuntimeWorkspace>> ProvisioningWorkspacesAsync(
+    public async Task AuditAsync(
+        string actorUsername,
+        string action,
+        string target,
+        string outcome,
         CancellationToken cancellationToken)
     {
-        var rows = await RuntimeRows(
-                workspace => workspace.ProvisioningState == ProvisioningStates.Provisioning)
-            .ToListAsync(cancellationToken);
-        return rows.Select(ToRuntimeWorkspace).ToList();
+        db.AuditEntries.Add(AuditWriter.NewAudit(clock.GetUtcNow(), actorUsername, action, target, outcome));
+        await db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<RuntimeWorkspace?> RuntimeWorkspaceAsync(
-        Actor actor,
-        Guid id,
-        CancellationToken cancellationToken)
-    {
-        var row = await RuntimeRows(
-                workspace => workspace.Id == id &&
-                    (actor.Role == Roles.Admin || workspace.OwnerId == actor.Id))
-            .SingleOrDefaultAsync(cancellationToken);
-        return row is null ? null : ToRuntimeWorkspace(row);
-    }
-
-    public async Task<Guid?> WorkspaceOwnerIdAsync(
-        Guid id,
-        CancellationToken cancellationToken) =>
-        await db.Workspaces.AsNoTracking()
-            .Where(workspace => workspace.Id == id)
-            .Select(workspace => (Guid?)workspace.OwnerId)
-            .SingleOrDefaultAsync(cancellationToken);
-
-    // Single shared query for every runtime-registration read; callers filter
-    // on the Workspace entity, the projection lives only here.
-    private IQueryable<RuntimeWorkspaceRow> RuntimeRows(
-        Expression<Func<Workspace, bool>> predicate) =>
-        db.Workspaces.AsNoTracking()
-            .Include(workspace => workspace.Vpn)
-            .Where(predicate)
-            .OrderBy(workspace => workspace.Id)
-            .Select(workspace => new RuntimeWorkspaceRow(
-                workspace.Id,
-                workspace.Harness,
-                workspace.Isolation,
-                workspace.AutoStop,
-                workspace.OwnerId,
-                workspace.Ports,
-                workspace.VpnEnabled,
-                workspace.Vpn == null ? "" : workspace.Vpn.Config,
-                workspace.Vpn == null ? "" : workspace.Vpn.Auth));
-
-    private IQueryable<RuntimeWorkspaceRow> RuntimeWorkspaceQuery(Guid accountId) =>
-        RuntimeRows(workspace => workspace.OwnerId == accountId);
-
-    // Serializes the at-least-one-active-session invariant per workspace: two
-    // concurrent archive/delete transactions must not both conclude the other
-    // session is still active and commit with none left.
-    // Advisory lock (not SELECT * FOR UPDATE: EF expects the xmin shadow
-    // column in raw workspace projections).
-    private RuntimeWorkspace ToRuntimeWorkspace(RuntimeWorkspaceRow row) =>
-        new(
-            row.Id,
-            row.Harness,
-            row.Isolation,
-            row.AutoStop,
-            row.AccountId,
-            row.Ports,
-            row.VpnEnabled,
-            OpenSecret(row.VpnConfig),
-            OpenSecret(row.VpnAuth));
-
-    // VPN configs/auth are sealed at rest like provider credentials; rows
-    // written before sealing (or by the legacy importer) open as plaintext.
-    private sealed record RuntimeWorkspaceRow(
-        Guid Id,
-        string Harness,
-        string Isolation,
-        bool AutoStop,
-        Guid AccountId,
-        List<string> Ports,
-        bool VpnEnabled,
-        string VpnConfig,
-        string VpnAuth);
 }

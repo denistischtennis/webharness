@@ -37,7 +37,7 @@ services.AddSingleton(options);
 services.AddSingleton(TimeProvider.System);
 services.AddSingleton<PasswordService>();
 services.AddSingleton<ISecretBox>(new AesGcmSecretBox(options.CredentialKey));
-services.AddScoped<AccountsService>();
+services.AddScoped<AccountService>();
 services.AddScoped<LegacyMigration>();
 services.AddWebHarnessData(options);
 await using var provider = services.BuildServiceProvider();
@@ -71,7 +71,7 @@ switch (args[0])
         {
             var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
             await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
-            var accounts = scope.ServiceProvider.GetRequiredService<AccountsService>();
+            var accounts = scope.ServiceProvider.GetRequiredService<AccountService>();
             var invitation = await accounts.BootstrapAdminAsync(
                 username, CancellationToken.None);
             if (invitation is null)
