@@ -1,26 +1,28 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace WebHarness.Runtime;
 
 /// <summary>
-/// Stable per-workspace backend choice. The account API registers every ready
-/// workspace before it serves requests, so an unknown workspace is a bug or a
-/// provisioning race; only observational calls fall back to the sandbox backend
-/// for compatibility with legacy ids.
+/// Stable per-workspace backend choice, resolved from the shared
+/// <see cref="WorkspaceRegistry"/> (recovered from its persisted snapshot on
+/// startup, refreshed by API registrations). An unknown workspace is a bug
+/// or a provisioning race; only observational calls fall back to the sandbox
+/// backend for compatibility with legacy ids.
 /// </summary>
 internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
 {
     private readonly IWorkspaceRuntime _sandboxes;
     private readonly IWorkspaceRuntime _containers;
-    private readonly ConcurrentDictionary<Guid, string> _isolation = new();
+    private readonly WorkspaceRegistry _registry;
 
     public RoutingWorkspaceRuntime(
         IWorkspaceRuntime sandboxes,
-        IWorkspaceRuntime containers)
+        IWorkspaceRuntime containers,
+        WorkspaceRegistry registry)
     {
         _sandboxes = sandboxes;
         _containers = containers;
+        _registry = registry;
     }
 
     public Task VerifyAsync(CancellationToken cancellationToken) =>
@@ -37,24 +39,26 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
             backend, registration, cancellationToken);
     }
 
-    private async Task RegisterCoreAsync(
+    private static async Task RegisterCoreAsync(
         IWorkspaceRuntime backend,
         WorkspaceRegistration registration,
         CancellationToken cancellationToken)
     {
+        // Drivers store the registration in the shared registry (which
+        // persists changes), so routing resolves from the same source.
         await backend.RegisterAsync(registration, cancellationToken);
-        _isolation[registration.Id] = registration.Isolation;
     }
 
     private IWorkspaceRuntime Required(Guid workspaceId) =>
-        _isolation.TryGetValue(workspaceId, out var isolation)
-            ? isolation == "container" ? _containers : _sandboxes
-            : throw new WorkspaceConflictException(
-                "Workspace is not registered.");
+        _registry.IsolationOf(workspaceId) switch
+        {
+            null => throw new WorkspaceConflictException("Workspace is not registered."),
+            "container" => _containers,
+            _ => _sandboxes,
+        };
 
     private IWorkspaceRuntime Optional(Guid workspaceId) =>
-        _isolation.TryGetValue(workspaceId, out var isolation) &&
-        isolation == "container"
+        _registry.IsolationOf(workspaceId) == "container"
             ? _containers
             : _sandboxes;
 
@@ -95,7 +99,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
-        if (_isolation.TryGetValue(workspaceId, out var isolation))
+        if (_registry.IsolationOf(workspaceId) is { } isolation)
         {
             await (isolation == "container" ? _containers : _sandboxes)
                 .DeleteAsync(workspaceId, cancellationToken);
@@ -124,7 +128,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
             }
             if (!any && first is not null) throw first;
         }
-        _isolation.TryRemove(workspaceId, out _);
+        _registry.Remove(workspaceId);
     }
 
     public Task<WorkspaceHandle> RequireRunningAsync(
@@ -136,7 +140,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
     public Task<bool> RunnerBusyAsync(
         Guid workspaceId,
         CancellationToken cancellationToken) =>
-        !_isolation.TryGetValue(workspaceId, out var isolation)
+        _registry.IsolationOf(workspaceId) is not { } isolation
             ? Task.FromResult(false)
             : (isolation == "container" ? _containers : _sandboxes)
                 .RunnerBusyAsync(workspaceId, cancellationToken);
@@ -187,6 +191,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
     {
         _sandboxes.Close();
         _containers.Close();
-        _isolation.Clear();
+        // The shared registry is intentionally not cleared: its persisted
+        // snapshot is the recovery source for the next runtime start.
     }
 }

@@ -84,7 +84,7 @@ app.Use(async (context, next) =>
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
-    await db.Database.MigrateAsync();
+    await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
     // A gateway-only restart must not strand reservations taken before it died.
     var models = scope.ServiceProvider.GetRequiredService<ModelAccountsService>();
     await models.ResetReservationsAsync(CancellationToken.None);

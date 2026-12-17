@@ -69,10 +69,27 @@ app.Use(async (context, next) =>
     }
 });
 
+var registry = new WorkspaceRegistry(options.RegistrationsPath);
+try
+{
+    var restored = registry.Load();
+    if (restored > 0)
+    {
+        Console.WriteLine($"Restored {restored} workspace registrations from snapshot.");
+    }
+}
+catch (Exception exception) when (
+    exception is IOException or System.Text.Json.JsonException or
+    InvalidOperationException or UnauthorizedAccessException)
+{
+    Console.Error.WriteLine(
+        $"warning: could not load runtime registrations ({exception.Message}); starting empty");
+}
+
 var sandboxes = new SbxWorkspaceRuntime(
-    options.Sbx, options.AllowDefaultEgress);
-using var containers = new DockerWorkspaceRuntime(options.Docker);
-using var manager = new RoutingWorkspaceRuntime(sandboxes, containers);
+    options.Sbx, options.AllowDefaultEgress, registry);
+using var containers = new DockerWorkspaceRuntime(options.Docker, registry);
+using var manager = new RoutingWorkspaceRuntime(sandboxes, containers, registry);
 RuntimeEndpoints.MapRuntimeEndpoints(app, manager, options);
 
 await manager.VerifyAsync(CancellationToken.None);

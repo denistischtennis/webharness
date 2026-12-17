@@ -57,7 +57,7 @@ await using (var startupScope = app.Services.CreateAsyncScope())
 {
     var services = startupScope.ServiceProvider;
     var db = services.GetRequiredService<WebHarnessDbContext>();
-    await db.Database.MigrateAsync();
+    await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
     var models = services.GetRequiredService<ModelAccountsService>();
     await models.ResetReservationsAsync(CancellationToken.None);
     var accounts = services.GetRequiredService<AccountsService>();

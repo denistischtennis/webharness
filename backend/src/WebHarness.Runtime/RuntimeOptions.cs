@@ -8,6 +8,7 @@ namespace WebHarness.Runtime;
 internal sealed partial class RuntimeOptions
 {
     public required string SocketPath { get; init; }
+    public required string RegistrationsPath { get; init; }
     public required SbxOptions Sbx { get; init; }
     public required DockerOptions Docker { get; init; }
     public bool AllowDefaultEgress { get; init; }
@@ -22,9 +23,18 @@ internal sealed partial class RuntimeOptions
         if (!socket.StartsWith('/'))
             errors.Add("WH_RUNTIME_SOCKET must be an absolute path.");
 
+        var registrationsPath = Read("WH_RUNTIME_REGISTRATIONS_FILE");
+        if (registrationsPath.Length == 0)
+        {
+            registrationsPath = Path.Combine(
+                Path.GetDirectoryName(socket) ?? "",
+                "webharness-runtime-registrations.json");
+        }
+
         var options = new RuntimeOptions
         {
             SocketPath = socket,
+            RegistrationsPath = registrationsPath,
             Sbx = SbxOptions.FromEnvironment(errors),
             Docker = DockerOptions.FromEnvironment(errors),
             AllowDefaultEgress = Read("WH_SBX_ALLOW_DEFAULT_EGRESS") == "1",

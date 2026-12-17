@@ -22,19 +22,17 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
     private readonly IdleTracker _idle;
     private readonly Timer? _idleTimer;
     private int _sweepRunning;
-    private readonly ConcurrentDictionary<Guid, string> _harnesses = new();
-    private readonly ConcurrentDictionary<Guid, Guid> _accounts = new();
-    private readonly ConcurrentDictionary<Guid, IReadOnlyList<string>> _ports = new();
-    private readonly ConcurrentDictionary<Guid, VpnRegistration> _vpn = new();
+    private readonly WorkspaceRegistry _registry;
     private readonly ConcurrentDictionary<Guid, InspectCache> _containerCache = new();
     private readonly ConcurrentDictionary<Guid, InspectCache> _sidecarCache = new();
     private readonly object _verifyGate = new();
     private Task? _verifyTask;
     private string? _imageId;
 
-    public DockerWorkspaceRuntime(DockerOptions config)
+    public DockerWorkspaceRuntime(DockerOptions config, WorkspaceRegistry registry)
     {
         _config = config;
+        _registry = registry;
         _idle = new IdleTracker(config.IdleStop);
         if (config.IdleStop > TimeSpan.Zero)
         {
@@ -86,14 +84,7 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
         }
         await VerifyAsync(cancellationToken);
         Invalidate(registration.Id);
-        _harnesses[registration.Id] = registration.Harness;
-        _accounts[registration.Id] = registration.AccountId;
-        if (registration.Ports.Count > 0)
-            _ports[registration.Id] = registration.Ports;
-        else
-            _ports.TryRemove(registration.Id, out _);
-        _vpn[registration.Id] = new VpnRegistration(
-            registration.VpnEnabled, registration.VpnConfig, registration.VpnAuth);
+        _registry.Register(registration);
         SetAutoStop(registration.Id, registration.AutoStop);
     }
 
@@ -182,7 +173,7 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
         CancellationToken cancellationToken)
     {
         var imageId = await EnsureImageAsync(cancellationToken);
-        var harness = _harnesses.GetValueOrDefault(workspaceId, "omp");
+        var harness = _registry.HarnessOf(workspaceId);
         var container = await InspectAsync(workspaceId, false, cancellationToken);
         if (container is null)
         {
@@ -222,18 +213,17 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
     {
         Invalidate(workspaceId);
         var imageId = await EnsureImageAsync(cancellationToken);
-        var harness = _harnesses.GetValueOrDefault(workspaceId, "omp");
-        if (!_accounts.TryGetValue(workspaceId, out var accountId))
+        var harness = _registry.HarnessOf(workspaceId);
+        if (_registry.AccountOf(workspaceId) is not { } accountId)
             throw new WorkspaceConflictException("Workspace is not registered.");
         var name = ContainerName(workspaceId);
         var network = await EnsureNetworkAsync(workspaceId, cancellationToken);
         await EnsureVolumeAsync(workspaceId, cancellationToken);
-        var vpn = _vpn.GetValueOrDefault(workspaceId);
+        var vpn = _registry.VpnOf(workspaceId);
         var killSwitch = vpn?.Enabled ?? false;
         var tunneled = killSwitch && (vpn?.Config.Trim() ?? "").Length > 0;
         var vpnDns = tunneled ? VpnResolver(vpn?.Config) : null;
-        var ports = ParsePorts(
-            _ports.GetValueOrDefault(workspaceId) ?? []);
+        var ports = ParsePorts(_registry.PortsOf(workspaceId));
         var envHash = EnvHash(workspaceId, harness);
         var existing = await InspectAsync(workspaceId, true, cancellationToken);
         var existingSidecar = await SidecarAsync(
@@ -372,7 +362,7 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
         string? vpnDns,
         CancellationToken cancellationToken)
     {
-        var vpn = _vpn.GetValueOrDefault(workspaceId);
+        var vpn = _registry.VpnOf(workspaceId);
         var pins = await GatewayAddressesAsync(true, cancellationToken);
         var material = string.Join('\n', new[]
         {
@@ -440,7 +430,7 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
         ContainerInspect? existing,
         CancellationToken cancellationToken)
     {
-        var vpn = _vpn.GetValueOrDefault(workspaceId);
+        var vpn = _registry.VpnOf(workspaceId);
         if (tunneled && vpn is null)
             throw new WorkspaceConflictException("Workspace VPN is not registered.");
         var name = SidecarName(workspaceId);
@@ -772,10 +762,7 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
                     null, token);
             }
             _idle.Remove(workspaceId);
-            _harnesses.TryRemove(workspaceId, out _);
-            _accounts.TryRemove(workspaceId, out _);
-            _ports.TryRemove(workspaceId, out _);
-            _vpn.TryRemove(workspaceId, out _);
+            _registry.Remove(workspaceId);
             Invalidate(workspaceId);
             return true;
         }, cancellationToken);
@@ -897,10 +884,8 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
         _idle.Clear();
         _containerCache.Clear();
         _sidecarCache.Clear();
-        _harnesses.Clear();
-        _accounts.Clear();
-        _ports.Clear();
-        _vpn.Clear();
+        // Registrations live in the shared WorkspaceRegistry: they survive
+        // driver shutdown on purpose (persisted snapshot reloads them).
         lock (_verifyGate)
         {
             _verifyTask = null;

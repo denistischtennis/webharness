@@ -37,10 +37,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
     private int _sweepRunning;
     private readonly ConcurrentDictionary<Guid, string> _vpnHashes = new();
     private readonly ConcurrentDictionary<Guid, string> _gatewayEnv = new();
-    private readonly ConcurrentDictionary<Guid, string> _harnesses = new();
-    private readonly ConcurrentDictionary<Guid, Guid> _accounts = new();
-    private readonly ConcurrentDictionary<Guid, IReadOnlyList<string>> _ports = new();
-    private readonly ConcurrentDictionary<Guid, VpnRegistration> _vpn = new();
+    private readonly WorkspaceRegistry _registry;
     private readonly WorkspaceLocks _locks = new();
     private readonly IdleTracker _idle;
     private readonly Timer? _idleTimer;
@@ -48,10 +45,12 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
     private Task? _verifyTask;
     private string? _templateDigest;
 
-    public SbxWorkspaceRuntime(SbxOptions config, bool allowDefaultEgress)
+    public SbxWorkspaceRuntime(
+        SbxOptions config, bool allowDefaultEgress, WorkspaceRegistry registry)
     {
         _config = config;
         _allowDefaultEgress = allowDefaultEgress;
+        _registry = registry;
         _idle = new IdleTracker(config.IdleStop);
         if (config.IdleStop > TimeSpan.Zero)
         {
@@ -146,14 +145,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         WorkspaceRegistration registration,
         CancellationToken cancellationToken)
     {
-        _harnesses[registration.Id] = registration.Harness;
-        _accounts[registration.Id] = registration.AccountId;
-        if (registration.Ports.Count > 0)
-            _ports[registration.Id] = registration.Ports;
-        else
-            _ports.TryRemove(registration.Id, out _);
-        _vpn[registration.Id] = new VpnRegistration(
-            registration.VpnEnabled, registration.VpnConfig, registration.VpnAuth);
+        _registry.Register(registration);
         _idle.SetAutoStop(registration.Id, registration.AutoStop);
         return Task.CompletedTask;
     }
@@ -237,10 +229,8 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         _vpnHashes.Clear();
         _gatewayEnv.Clear();
         _health.Clear();
-        _harnesses.Clear();
-        _accounts.Clear();
-        _ports.Clear();
-        _vpn.Clear();
+        // Registrations live in the shared WorkspaceRegistry: they survive
+        // driver shutdown on purpose (persisted snapshot reloads them).
         lock (_verifyGate)
         {
             _verifyTask = null;
@@ -273,7 +263,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
-        var harness = _harnesses.GetValueOrDefault(workspaceId, "omp");
+        var harness = _registry.HarnessOf(workspaceId);
         var info = await InspectAsync(workspaceId, cancellationToken);
         var baseImage = info?.ImageDigest ?? _templateDigest;
         if (baseImage is null) throw new SbxCommandException();
@@ -337,7 +327,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
                 "--template", _config.Template,
                 "--pull", "never",
                 "--env", $"WH_WORKSPACE_ID={workspaceId:D}",
-                "--env", $"WH_HARNESS={_harnesses.GetValueOrDefault(workspaceId, "omp")}",
+                "--env", $"WH_HARNESS={_registry.HarnessOf(workspaceId)}",
             };
             arguments.AddRange(gatewayEnvironment);
             foreach (var (key, value) in SandboxEnvironment())
@@ -470,7 +460,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         CancellationToken cancellationToken)
     {
         if (_config.ToolArchivesRoot is null ||
-            !_accounts.TryGetValue(workspaceId, out var account))
+            _registry.AccountOf(workspaceId) is not { } account)
         {
             return;
         }
@@ -580,7 +570,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
-        var desired = (_ports.GetValueOrDefault(workspaceId) ?? [])
+        var desired = _registry.PortsOf(workspaceId)
             .Select(mapping =>
             {
                 var match = PortPattern().Match(mapping);
@@ -649,7 +639,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         CancellationToken cancellationToken)
     {
         if (_allowDefaultEgress) return;
-        var vpn = _vpn.GetValueOrDefault(workspaceId);
+        var vpn = _registry.VpnOf(workspaceId);
         var name = SandboxName(workspaceId);
         var enabled = vpn?.Enabled == true;
         var vpnConfig = enabled ? vpn?.Config.Trim() ?? "" : "";
@@ -738,7 +728,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         Guid workspaceId,
         CancellationToken cancellationToken)
     {
-        var vpn = _vpn.GetValueOrDefault(workspaceId);
+        var vpn = _registry.VpnOf(workspaceId);
         var name = SandboxName(workspaceId);
         var dir = $"{StateDir}/vpn";
         var pidFile = $"{dir}/openvpn.pid";
@@ -1070,10 +1060,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
             }
             await RemoveScopedRulesAsync(workspaceId, cancellationToken);
             _idle.Remove(workspaceId);
-            _harnesses.TryRemove(workspaceId, out _);
-            _accounts.TryRemove(workspaceId, out _);
-            _ports.TryRemove(workspaceId, out _);
-            _vpn.TryRemove(workspaceId, out _);
+            _registry.Remove(workspaceId);
             _vpnHashes.TryRemove(workspaceId, out _);
             _gatewayEnv.TryRemove(workspaceId, out _);
             _health.TryRemove(workspaceId, out _);

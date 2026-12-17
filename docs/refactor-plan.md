@@ -160,6 +160,8 @@ generated diff is the only permitted TS change; browser e2e green throughout.
 
 ## Batch 4 — Runtime hardening · size L (~1–2 weeks, riskiest; depends on 0, feeds 5–9)
 
+_Status: done 2026-12-17. 4a: `scripts/smoke-runtime.sh` drives the real API+runtime+Docker lifecycle (green before and after). 4b: duplicated per-driver stores replaced by one shared `WorkspaceRegistry`; drivers keep only backend operations. 4c: registrations persist to a snapshot beside the runtime socket (`WH_RUNTIME_REGISTRATIONS_FILE`) and reload at startup; RoutingWorkspaceRuntime recovery covered by tests. Also fixed live: concurrent API/gateway migrations on a fresh database are serialized with a PostgreSQL advisory lock (`DatabaseMigrator`), found by the smoke script._
+
 ### 4a. Real-runtime smoke harness (do first)
 
 - A CI-optional integration test that boots the real API + runtime against a

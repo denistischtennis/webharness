@@ -294,14 +294,15 @@ idle stop.
 
 ## Sandbox runtime
 
-| Variable                      | Default                       | Effect                                         |
-| ----------------------------- | ----------------------------- | ---------------------------------------------- |
-| `WH_SBX_TEMPLATE`             | `workspace-harness-sbx:local` | Prepared template image                        |
-| `WH_SBX_BIN`                  | `sbx`                         | CLI path                                       |
-| `WH_SBX_MEMORY`               | `8g`                          | Memory limit per workspace VM                  |
-| `WH_SBX_CPUS`                 | `0`                           | vCPUs per workspace; `0` uses the host default |
-| `WH_SBX_VPN_DNS`              | `10.98.0.1`                   | DNS server reachable through the VPN tunnel    |
-| `WH_SBX_ALLOW_DEFAULT_EGRESS` | unset                         | `1` skips host-side egress policy enforcement  |
+| Variable                        | Default                       | Effect                                                                                                                     |
+| ------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `WH_SBX_TEMPLATE`               | `workspace-harness-sbx:local` | Prepared template image                                                                                                    |
+| `WH_SBX_BIN`                    | `sbx`                         | CLI path                                                                                                                   |
+| `WH_SBX_MEMORY`                 | `8g`                          | Memory limit per workspace VM                                                                                              |
+| `WH_SBX_CPUS`                   | `0`                           | vCPUs per workspace; `0` uses the host default                                                                             |
+| `WH_SBX_VPN_DNS`                | `10.98.0.1`                   | DNS server reachable through the VPN tunnel                                                                                |
+| `WH_SBX_ALLOW_DEFAULT_EGRESS`   | unset                         | `1` skips host-side egress policy enforcement                                                                              |
+| `WH_RUNTIME_REGISTRATIONS_FILE` | beside the runtime socket     | Workspace registration snapshot persisted by the runtime and reloaded at startup (`webharness-runtime-registrations.json`) |
 
 The manager keeps egress control on the host. With the kill switch off, a
 workspace gets a sandbox-scoped allow rule for `**`, because it is an ordinary

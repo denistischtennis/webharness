@@ -48,7 +48,7 @@ switch (args[0])
         await using (var scope = provider.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
-            await db.Database.MigrateAsync();
+            await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
         }
         Console.WriteLine("Database migrations applied.");
         return 0;
@@ -70,7 +70,7 @@ switch (args[0])
         await using (var scope = provider.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
-            await db.Database.MigrateAsync();
+            await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
             var accounts = scope.ServiceProvider.GetRequiredService<AccountsService>();
             var invitation = await accounts.BootstrapAdminAsync(
                 username, CancellationToken.None);
@@ -103,7 +103,7 @@ switch (args[0])
         await using (var scope = provider.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
-            await db.Database.MigrateAsync();
+            await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
             var migration = scope.ServiceProvider.GetRequiredService<LegacyMigration>();
             var report = await migration.RunAsync(sqlitePath, CancellationToken.None);
             Console.WriteLine("Legacy migration complete.");
@@ -151,7 +151,7 @@ switch (args[0])
             await using (var scope = provider.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
-                await db.Database.MigrateAsync();
+                await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
                 var newBox = scope.ServiceProvider.GetRequiredService<ISecretBox>();
                 var rotation = new CredentialRotationService(db, oldBox, newBox);
                 try
