@@ -120,7 +120,26 @@ internal sealed class WorkspaceRegistry(string? persistencePath = null)
                 }
 
                 var tempPath = persistencePath + ".tmp-" + Guid.NewGuid().ToString("N");
-                File.WriteAllText(tempPath, JsonSerializer.Serialize(Snapshot(), JsonOptions));
+                // The snapshot carries decrypted VPN config/auth (registrations
+                // arrive opened from the API), so create it owner-only from
+                // the start — never briefly world-readable like WriteAllText.
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                };
+                if (!OperatingSystem.IsWindows())
+                {
+                    options.UnixCreateMode =
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
+
+                using (var stream = new FileStream(tempPath, options))
+                {
+                    stream.Write(JsonSerializer.SerializeToUtf8Bytes(Snapshot(), JsonOptions));
+                }
+
                 File.Move(tempPath, persistencePath, overwrite: true);
             }
             catch (Exception exception) when (

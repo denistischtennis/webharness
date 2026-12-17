@@ -111,6 +111,22 @@ public sealed class WorkspaceRegistryTests : IDisposable
     }
 
     [Fact]
+    public void SnapshotIsWrittenOwnerOnly()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var registry = new WorkspaceRegistry(_path);
+        registry.Register(Registration(Guid.NewGuid()));
+
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            File.GetUnixFileMode(_path));
+    }
+
+    [Fact]
     public void LoadReturnsZeroForMissingSnapshotAndThrowsForCorruptOne()
     {
         Assert.Equal(0, new WorkspaceRegistry(_path).Load());

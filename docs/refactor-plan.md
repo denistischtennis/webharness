@@ -1,5 +1,10 @@
 # Refactor & Hardening Plan
 
+_Status: batches 0–11 complete (2026-12-17). Decision records from the
+program live in [docs/adr/](adr/README.md). Remaining known follow-ups are
+the deferred CSS layer-stack retirement (Batch 6 note) and endpoint-level
+OpenAPI metadata (ADR 0004)._
+
 A batched engineering-quality program for webharness: keep the confirmed-good
 boundaries (browser → API → private runtime → runner → ACP; native harness
 history ownership; sealed, scoped gateway credentials) and pay down the
@@ -302,6 +307,8 @@ accounts, workspaces, and native history; restore refuses to run against a
 non-empty target without an explicit flag.
 
 ## Batch 11 — Docs, ADRs & release hygiene · size S (~1–2 days, trails each batch)
+
+_Status: done 2026-12-17 (ADRs 0001–0005, release checklist, program completion notes). Writing ADR 0003 also surfaced and fixed a Batch 4 flaw: the registration snapshot — which carries decrypted VPN auth — was written with default (world-readable) permissions; it is now created owner-only (0600) atomically, with a regression test._
 
 - `docs/adr/` with short records for: C#+TS split rationale, sbx-tunneled
   `**` tradeoff, runtime registration persistence, contract codegen,

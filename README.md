@@ -286,6 +286,9 @@ boundaries explicit; let each harness own its native session history.
 
 - [Deployment, template, migration, and workspace VPN](docs/deployment.md)
 - [Architecture and protocol](docs/architecture.md)
+- [Architecture decision records](docs/adr/README.md)
+- [Refactor & hardening plan](docs/refactor-plan.md)
+- [Release checklist](docs/release-checklist.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 - [Roadmap](docs/roadmap.md)
