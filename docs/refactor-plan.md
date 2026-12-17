@@ -323,7 +323,7 @@ _Status: done 2026-12-17. The base/theme/files/changes `@layer` stack is retired
 
 ## Batch 13 — OpenAPI metadata & generated operation types · size M (follow-up to Batch 3)
 
-_Status: done 2026-12-17. All API-layer registrations carry `Produces`/`Accepts` metadata (local extensions emitting the standard metadata interfaces, since the built-in package's extensions conflict with Swashbuckle's OpenApi 3.x); registrations go through the typed minimal-API overloads via a `Delegate` cast so generators can discover them (the overloaded `LoginAsync` is cast via `Func<HttpContext, Task>`). Swashbuckle 11 generates the document in Development only (the built-in generator skips `Func<HttpContext, Task>` handlers); `scripts/generate-openapi.sh` boots the real API against a throwaway PostgreSQL, and `pnpm contracts:openapi` derives `src/shared/generated/api-types.ts` — both artifacts committed, CI drift-checked, and operation responses asserted against the zod schemas. Proxy passthrough and dynamic responses stay schemaless by design. See ADR 0006._
+_Status: done 2026-12-17. All API-layer registrations carry `Produces`/`Accepts` metadata (local extensions emitting the standard metadata interfaces); registrations go through the typed minimal-API overloads via a `Delegate` cast and handlers take typed path parameters, which is what makes the built-in generator document them (Swashbuckle was evaluated and rejected — see ADR 0006). `scripts/generate-openapi.sh` boots the real API against a throwaway PostgreSQL, and `pnpm contracts:openapi` derives `src/shared/generated/api-types.ts` — both artifacts committed, CI drift-checked, and operation responses asserted against the zod schemas. Proxy passthrough and dynamic responses stay schemaless by design. See ADR 0006._
 
 ## Batch 14 — CI runtime smoke & data-layer completion · size S (follow-up to Batches 4/6)
 
@@ -334,6 +334,20 @@ fixture runtime. `useResource` gained a deps key + promise-returning refresh
 and now also backs the Usage page (replacing its bespoke race-guard logic);
 Activity/admin pages keep their bespoke loaders (interval polling and
 multi-fetch flows)._
+
+## Batch 15 — Typed API client adoption · size M (follow-up to Batch 13)
+
+_Status: done 2026-12-17. The browser's hand-rolled `portalRequest` helper is
+replaced by an `openapi-fetch` client typed against
+`src/shared/generated/api-types.ts` at the account-API call sites
+(admin, auth, operations, settings, VPNs, workspaces, portal shell), with an
+`unwrap` helper preserving the `{error}` envelope semantics and zod parsing
+still applied to responses. Schemaless proxy pass-through routes (workspace
+files/git/chat/terminals forwarded to the runner) keep a renamed raw helper
+and stay out of the OpenAPI document. Enabling this required completing the
+Batch 13 metadata work: empty-body POSTs gained `Accepts<EmptyRequest>` and
+handlers now take typed `string` path parameters so generated operations
+carry real path parameters instead of `path?: never`._
 
 ## Definition of done (whole program)
 

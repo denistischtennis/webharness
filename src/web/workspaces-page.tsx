@@ -30,16 +30,13 @@ import {
 } from "../shared/portal.ts";
 import { formatBytes } from "./chat-transcript.tsx";
 import { Page } from "./page.tsx";
-import {
-  parsePortalResponse as parse,
-  portalRequest as request,
-} from "./portal-client.ts";
+import { parsePortalResponse as parse, rawRequest } from "./portal-client.ts";
 import { schedulePolling } from "./resource.ts";
 
 type RuntimeStatus = z.infer<typeof runtimeWorkspace>["status"];
 
 async function fetchWorkspaceStatus(id: string): Promise<RuntimeStatus> {
-  return parse(runtimeWorkspace, await request("GET", `/workspaces/${id}`))
+  return parse(runtimeWorkspace, await rawRequest("GET", `/workspaces/${id}`))
     .status;
 }
 
@@ -69,7 +66,7 @@ function WorkspaceCreationProgress({
       async () => {
         const provisioning = parse(
           workspaceProvisioning,
-          await request("GET", `/workspaces/${workspace.id}/provisioning`),
+          await rawRequest("GET", `/workspaces/${workspace.id}/provisioning`),
         );
         const next = { ...workspaceRef.current, provisioning };
         setCurrent(next);
@@ -197,7 +194,7 @@ export function WorkspacesPage({
     try {
       const workspace = parse(
         publicWorkspace,
-        await request("POST", "/workspaces", {
+        await rawRequest("POST", "/workspaces", {
           name,
           harness,
           isolation,
@@ -239,7 +236,7 @@ export function WorkspacesPage({
     setLifecycleBusy(workspace.id);
     setError(null);
     try {
-      await request("POST", `/workspaces/${workspace.id}/stop`);
+      await rawRequest("POST", `/workspaces/${workspace.id}/stop`);
       setStatuses((current) => ({ ...current, [workspace.id]: "stopped" }));
     } catch (failure) {
       setError(
@@ -262,7 +259,7 @@ export function WorkspacesPage({
     setLifecycleBusy(workspace.id);
     setError(null);
     try {
-      await request("POST", `/workspaces/${workspace.id}/delete`);
+      await rawRequest("POST", `/workspaces/${workspace.id}/delete`);
       await onRefresh();
     } catch (failure) {
       setError(
@@ -513,7 +510,7 @@ function WorkspaceSettingsDialog({
 
   useEffect(() => {
     let cancelled = false;
-    void request("GET", `/workspaces/${workspace.id}/migrate/plan`)
+    void rawRequest("GET", `/workspaces/${workspace.id}/migrate/plan`)
       .then((payload) => {
         if (!cancelled) setPlan(parse(migrationPlan, payload));
       })
@@ -549,7 +546,7 @@ function WorkspaceSettingsDialog({
     setMigrateBusy(true);
     setNotice(null);
     try {
-      await request("POST", `/workspaces/${workspace.id}/migrate`, {
+      await rawRequest("POST", `/workspaces/${workspace.id}/migrate`, {
         targetIsolation,
       });
       await onSaved();
@@ -571,7 +568,7 @@ function WorkspaceSettingsDialog({
     setAutoStopBusy(true);
     setNotice(null);
     try {
-      await request("POST", `/workspaces/${workspace.id}/auto-stop`, {
+      await rawRequest("POST", `/workspaces/${workspace.id}/auto-stop`, {
         enabled,
       });
     } catch (failure) {
@@ -599,7 +596,7 @@ function WorkspaceSettingsDialog({
     setPortsBusy(true);
     setNotice(null);
     try {
-      await request("POST", `/workspaces/${workspace.id}/ports`, {
+      await rawRequest("POST", `/workspaces/${workspace.id}/ports`, {
         ports: next,
       });
     } catch (failure) {
@@ -619,7 +616,7 @@ function WorkspaceSettingsDialog({
     setVpnBusy(true);
     setNotice(null);
     try {
-      await request("POST", `/workspaces/${workspace.id}/vpn`, {
+      await rawRequest("POST", `/workspaces/${workspace.id}/vpn`, {
         vpnId: workspace.vpnId,
         enabled,
       });

@@ -50,6 +50,7 @@
     "lucide-react": "^0.577.0",
     "mammoth": "^1.13.0",
     "node-pty": "1.1.0",
+    "openapi-fetch": "^0.17.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",

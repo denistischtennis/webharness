@@ -22,10 +22,10 @@ internal static partial class AdminEndpoints
         app.MapPost("/api/admin/invites", (Delegate)InviteAsync).Accepts<InviteRequest>("application/json").Produces<InviteResultDto>(201);
         app.MapPost("/api/admin/accounts/{id}/budget", (Delegate)SetBudgetAsync).Accepts<AccountBudgetRequest>("application/json").Produces<AccountBudgetDto>();
         app.MapPost("/api/admin/accounts/{id}/workspace-limit", (Delegate)SetWorkspaceLimitAsync).Accepts<AccountWorkspaceLimitRequest>("application/json").Produces(204);
-        app.MapPost("/api/admin/accounts/{id}/disable", (Delegate)DisableAsync).Produces(204);
-        app.MapPost("/api/admin/accounts/{id}/enable", (Delegate)EnableAsync).Produces(204);
-        app.MapPost("/api/admin/accounts/{id}/revoke-model", (Delegate)RevokeModelAsync).Produces(204);
-        app.MapPost("/api/admin/accounts/{id}/restore-model", (Delegate)RestoreModelAsync).Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/disable", (Delegate)DisableAsync).Accepts<EmptyRequest>("application/json").Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/enable", (Delegate)EnableAsync).Accepts<EmptyRequest>("application/json").Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/revoke-model", (Delegate)RevokeModelAsync).Accepts<EmptyRequest>("application/json").Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/restore-model", (Delegate)RestoreModelAsync).Accepts<EmptyRequest>("application/json").Produces(204);
     }
 
     private static async Task ListAccountsAsync(HttpContext context)
@@ -90,13 +90,13 @@ internal static partial class AdminEndpoints
         await ApiSupport.JsonAsync(context, invitation, StatusCodes.Status201Created);
     }
 
-    private static async Task SetBudgetAsync(HttpContext context)
+    private static async Task SetBudgetAsync(HttpContext context, string id)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = ApiSupport.RouteId(context, "id");
+        var workspaceId = Guid.TryParse(id, out var parsedId) ? parsedId : (Guid?)null;
         var (ok, input) = await ApiSupport.ReadJsonAsync<AccountBudgetRequest>(context);
-        if (id is null || !ok || input is null ||
+        if (workspaceId is null || !ok || input is null ||
             input.BudgetUsd is < 0m or > 1_000_000m)
         {
             await ApiSupport.ErrorAsync(
@@ -104,9 +104,9 @@ internal static partial class AdminEndpoints
             return;
         }
         var configured = await models.SetBudgetAsync(
-            id.Value, input.BudgetUsd, context.RequestAborted);
+            workspaceId.Value, input.BudgetUsd, context.RequestAborted);
         await accounts.AuditAsync(
-            actor.Username, "account.budget.configure", id.Value.ToString("D"),
+            actor.Username, "account.budget.configure", workspaceId.Value.ToString("D"),
             "success", context.RequestAborted);
         await ApiSupport.JsonAsync(context, new AccountBudgetDto(
             configured.BudgetUsd,
@@ -114,13 +114,13 @@ internal static partial class AdminEndpoints
             configured.CredentialsActive));
     }
 
-    private static async Task SetWorkspaceLimitAsync(HttpContext context)
+    private static async Task SetWorkspaceLimitAsync(HttpContext context, string id)
     {
         var (accounts, _, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = ApiSupport.RouteId(context, "id");
+        var workspaceId = Guid.TryParse(id, out var parsedId) ? parsedId : (Guid?)null;
         var (ok, input) = await ApiSupport.ReadJsonAsync<AccountWorkspaceLimitRequest>(context);
-        if (id is null || !ok || input is null ||
+        if (workspaceId is null || !ok || input is null ||
             input.WorkspaceLimit is < 0 or > 1000)
         {
             await ApiSupport.ErrorAsync(
@@ -128,7 +128,7 @@ internal static partial class AdminEndpoints
             return;
         }
         var change = await accounts.SetWorkspaceLimitAsync(
-            actor, id.Value, input.WorkspaceLimit, context.RequestAborted);
+            actor, workspaceId.Value, input.WorkspaceLimit, context.RequestAborted);
         if (change == AccountChange.NotFound)
         {
             await ApiSupport.ErrorAsync(
@@ -138,19 +138,19 @@ internal static partial class AdminEndpoints
         await ApiSupport.NoContentAsync(context);
     }
 
-    private static async Task DisableAsync(HttpContext context)
+    private static async Task DisableAsync(HttpContext context, string id)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = ApiSupport.RouteId(context, "id");
-        if (id is null || !await ApiSupport.ReadEmptyObjectAsync(context))
+        var workspaceId = Guid.TryParse(id, out var parsedId) ? parsedId : (Guid?)null;
+        if (workspaceId is null || !await ApiSupport.ReadEmptyObjectAsync(context))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status400BadRequest, "Invalid account request.");
             return;
         }
         var change = await accounts.DisableAsync(
-            actor, id.Value, context.RequestAborted);
+            actor, workspaceId.Value, context.RequestAborted);
         if (change == AccountChange.NotFound)
         {
             await ApiSupport.ErrorAsync(
@@ -164,70 +164,70 @@ internal static partial class AdminEndpoints
                 "The last active owner cannot be disabled.");
             return;
         }
-        await models.RevokeAsync(id.Value, context.RequestAborted);
+        await models.RevokeAsync(workspaceId.Value, context.RequestAborted);
         context.RequestServices.GetRequiredService<LiveConnections>()
-            .RevokeAccount(id.Value);
+            .RevokeAccount(workspaceId.Value);
         await ApiSupport.NoContentAsync(context);
     }
 
-    private static async Task EnableAsync(HttpContext context)
+    private static async Task EnableAsync(HttpContext context, string id)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = ApiSupport.RouteId(context, "id");
-        if (id is null || !await ApiSupport.ReadEmptyObjectAsync(context))
+        var workspaceId = Guid.TryParse(id, out var parsedId) ? parsedId : (Guid?)null;
+        if (workspaceId is null || !await ApiSupport.ReadEmptyObjectAsync(context))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status400BadRequest, "Invalid account request.");
             return;
         }
         var change = await accounts.EnableAsync(
-            actor, id.Value, context.RequestAborted);
+            actor, workspaceId.Value, context.RequestAborted);
         if (change == AccountChange.NotFound)
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound, "Owner account not found.");
             return;
         }
-        await models.RestoreAsync(id.Value, context.RequestAborted);
+        await models.RestoreAsync(workspaceId.Value, context.RequestAborted);
         await ApiSupport.NoContentAsync(context);
     }
 
-    private static async Task RevokeModelAsync(HttpContext context)
+    private static async Task RevokeModelAsync(HttpContext context, string id)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = ApiSupport.RouteId(context, "id");
-        if (id is null || !await ApiSupport.ReadEmptyObjectAsync(context))
+        var workspaceId = Guid.TryParse(id, out var parsedId) ? parsedId : (Guid?)null;
+        if (workspaceId is null || !await ApiSupport.ReadEmptyObjectAsync(context))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status400BadRequest, "Invalid account request.");
             return;
         }
-        if (!await models.RevokeAsync(id.Value, context.RequestAborted))
+        if (!await models.RevokeAsync(workspaceId.Value, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound, "Owner account not found.");
             return;
         }
         await accounts.AuditAsync(
-            actor.Username, "account.model.revoke", id.Value.ToString("D"),
+            actor.Username, "account.model.revoke", workspaceId.Value.ToString("D"),
             "success", context.RequestAborted);
         await ApiSupport.NoContentAsync(context);
     }
 
-    private static async Task RestoreModelAsync(HttpContext context)
+    private static async Task RestoreModelAsync(HttpContext context, string id)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = ApiSupport.RouteId(context, "id");
-        if (id is null || !await ApiSupport.ReadEmptyObjectAsync(context))
+        var workspaceId = Guid.TryParse(id, out var parsedId) ? parsedId : (Guid?)null;
+        if (workspaceId is null || !await ApiSupport.ReadEmptyObjectAsync(context))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status400BadRequest, "Invalid account request.");
             return;
         }
-        if (!await models.RestoreAsync(id.Value, context.RequestAborted))
+        if (!await models.RestoreAsync(workspaceId.Value, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status404NotFound,
@@ -235,7 +235,7 @@ internal static partial class AdminEndpoints
             return;
         }
         await accounts.AuditAsync(
-            actor.Username, "account.model.restore", id.Value.ToString("D"),
+            actor.Username, "account.model.restore", workspaceId.Value.ToString("D"),
             "success", context.RequestAborted);
         await ApiSupport.NoContentAsync(context);
     }

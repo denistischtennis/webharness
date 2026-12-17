@@ -21,10 +21,7 @@ import {
   type WorkspaceFileLocation,
 } from "../shared/session.ts";
 import { Page } from "./page.tsx";
-import {
-  parsePortalResponse as parse,
-  portalRequest as request,
-} from "./portal-client.ts";
+import { parsePortalResponse as parse, rawRequest } from "./portal-client.ts";
 import { useResource } from "./resource.ts";
 
 function downloadJson(name: string, value: unknown): void {
@@ -57,7 +54,7 @@ export function ActivityPage({
   const load = useCallback(async () => {
     const current = ++requestId.current;
     try {
-      const next = parse(activityReport, await request("GET", "/activity"));
+      const next = parse(activityReport, await rawRequest("GET", "/activity"));
       if (current !== requestId.current) return;
       setReport(next);
       setError(null);
@@ -243,7 +240,7 @@ export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
     error,
     refresh: load,
   } = useResource(async () =>
-    diagnosticReport.parse(await request("GET", "/diagnostics")),
+    diagnosticReport.parse(await rawRequest("GET", "/diagnostics")),
   );
   return (
     <Page
@@ -406,7 +403,7 @@ export function UsagePage({
   } = useResource(
     async () =>
       usageReport.parse(
-        await request("POST", "/account/usage", {
+        await rawRequest("POST", "/account/usage", {
           ...(workspaceId ? { workspaceId } : {}),
           ...(model ? { model } : {}),
           limit: 500,
@@ -432,7 +429,7 @@ export function UsagePage({
     setDeleting(true);
     setActionError(null);
     try {
-      await request("POST", "/account/usage/delete", {
+      await rawRequest("POST", "/account/usage/delete", {
         before: cutoff.toISOString(),
       });
       await load();

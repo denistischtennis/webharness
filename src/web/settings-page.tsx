@@ -27,7 +27,7 @@ import {
   updateSettingsResponse,
 } from "../shared/settings.ts";
 import { GlobalExtensionsSettings } from "./extensions-pages.tsx";
-import { portalRequest as request } from "./portal-client.ts";
+import { rawRequest } from "./portal-client.ts";
 import {
   type InterfacePreferences,
   readInterfacePreferences,
@@ -97,7 +97,7 @@ export function SettingsPage({
     setSettingBusy(input.id);
     setError(null);
     try {
-      await request("POST", "/account/settings", input);
+      await rawRequest("POST", "/account/settings", input);
       setAgentSettings((current) => {
         if (!current) return current;
         if (input.harness) {
@@ -138,7 +138,7 @@ export function SettingsPage({
     setBusy(true);
     setError(null);
     try {
-      await request("POST", `/account/providers/${id}/disconnect`, {});
+      await rawRequest("POST", `/account/providers/${id}/disconnect`, {});
       await onRefresh();
     } catch (failure) {
       setError(
@@ -162,7 +162,7 @@ export function SettingsPage({
     setBusy(true);
     setError(null);
     try {
-      await request("POST", "/account/providers", { providerId, apiKey });
+      await rawRequest("POST", "/account/providers", { providerId, apiKey });
       form.reset();
       await onRefresh();
     } catch (failure) {
@@ -239,7 +239,7 @@ export function SettingsPage({
     setBusy(true);
     setError(null);
     try {
-      await request("POST", "/account/custom-providers", customDraft);
+      await rawRequest("POST", "/account/custom-providers", customDraft);
       setCustomEditing(false);
       setCustomDraft(null);
       await onRefresh();
@@ -259,12 +259,16 @@ export function SettingsPage({
     setBusy(true);
     setTestResult(null);
     try {
-      const result = (await request("POST", "/account/custom-providers/test", {
-        baseUrl: customDraft.baseUrl,
-        apiFormat: customDraft.apiFormat,
-        auth: customDraft.auth,
-        apiKey: customDraft.apiKey,
-      })) as { ok?: boolean; status?: number | null };
+      const result = (await rawRequest(
+        "POST",
+        "/account/custom-providers/test",
+        {
+          baseUrl: customDraft.baseUrl,
+          apiFormat: customDraft.apiFormat,
+          auth: customDraft.auth,
+          apiKey: customDraft.apiKey,
+        },
+      )) as { ok?: boolean; status?: number | null };
       setTestResult(
         result.ok
           ? `Connection succeeded${result.status ? ` · HTTP ${result.status}` : ""}`
@@ -285,7 +289,7 @@ export function SettingsPage({
     setBusy(true);
     setError(null);
     try {
-      await request(
+      await rawRequest(
         "POST",
         `/account/custom-providers/${providerId}/delete`,
         {},

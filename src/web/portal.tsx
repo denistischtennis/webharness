@@ -61,10 +61,7 @@ import {
   UsagePage,
 } from "./operations-pages.tsx";
 import { Page } from "./page.tsx";
-import {
-  parsePortalResponse as parse,
-  portalRequest as request,
-} from "./portal-client.ts";
+import { parsePortalResponse as parse, rawRequest } from "./portal-client.ts";
 import { SettingsPage } from "./settings-page.tsx";
 import { readView, type View, viewUrl } from "./view.ts";
 import { VpnsPage } from "./vpns-page.tsx";
@@ -169,7 +166,9 @@ function NewSessionDialog({
       setListing(
         parse(
           fileTreeResponse,
-          await request("POST", `/workspaces/${workspace.id}/tree`, { path }),
+          await rawRequest("POST", `/workspaces/${workspace.id}/tree`, {
+            path,
+          }),
         ),
       );
     } catch (failure) {
@@ -193,7 +192,7 @@ function NewSessionDialog({
     try {
       const created = parse(
         workspaceMkdirResponse,
-        await request("POST", `/workspaces/${workspace.id}/mkdir`, {
+        await rawRequest("POST", `/workspaces/${workspace.id}/mkdir`, {
           path: browsePath ? `${browsePath}/${value}` : value,
         }),
       );
@@ -219,7 +218,7 @@ function NewSessionDialog({
       onCreated(
         parse(
           publicWorkspaceSession,
-          await request("POST", `/workspaces/${workspace.id}/sessions`, {
+          await rawRequest("POST", `/workspaces/${workspace.id}/sessions`, {
             name: name.trim(),
             folder,
           }),
@@ -495,7 +494,7 @@ function AccountHome({
 
   async function signOut() {
     try {
-      await request("POST", "/logout");
+      await rawRequest("POST", "/logout");
       setView({ kind: "overview" }, true);
       await onRefresh();
     } catch (failure) {
@@ -532,7 +531,7 @@ function AccountHome({
     try {
       const session = parse(
         publicWorkspaceSession,
-        await request("POST", `/workspaces/${workspace.id}/sessions`, {
+        await rawRequest("POST", `/workspaces/${workspace.id}/sessions`, {
           name,
           draft: entry.text,
           sourceSessionId,
@@ -579,7 +578,7 @@ function AccountHome({
     )
       return;
     try {
-      await request(
+      await rawRequest(
         "POST",
         `/workspaces/${workspace.id}/sessions/${session.id}/${action}`,
         action === "delete" ? { native: true } : body,

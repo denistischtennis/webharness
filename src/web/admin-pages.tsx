@@ -9,10 +9,7 @@ import {
 import type { z } from "zod";
 import { adminAccounts, auditEntries, inviteResult } from "../shared/portal.ts";
 import { Page } from "./page.tsx";
-import {
-  parsePortalResponse as parse,
-  portalRequest as request,
-} from "./portal-client.ts";
+import { parsePortalResponse as parse, rawRequest } from "./portal-client.ts";
 
 export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
   const [accounts, setAccounts] = useState<z.infer<
@@ -33,7 +30,7 @@ export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     setError(null);
     try {
       setAccounts(
-        parse(adminAccounts, await request("GET", "/admin/accounts")),
+        parse(adminAccounts, await rawRequest("GET", "/admin/accounts")),
       );
     } catch (failure) {
       setError(
@@ -56,7 +53,7 @@ export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     try {
       const result = parse(
         inviteResult,
-        await request("POST", "/admin/invites", { username }),
+        await rawRequest("POST", "/admin/invites", { username }),
       );
       setInvite({ username, ...result });
     } catch (failure) {
@@ -81,7 +78,7 @@ export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     setBusy(true);
     setError(null);
     try {
-      await request("POST", `/admin/accounts/${entry.id}/disable`, {});
+      await rawRequest("POST", `/admin/accounts/${entry.id}/disable`, {});
       await load();
     } catch (failure) {
       setError(
@@ -99,7 +96,7 @@ export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     setBusy(true);
     setError(null);
     try {
-      await request("POST", `/admin/accounts/${entry.id}/enable`, {});
+      await rawRequest("POST", `/admin/accounts/${entry.id}/enable`, {});
       await load();
     } catch (failure) {
       setError(
@@ -117,7 +114,7 @@ export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     setBusy(true);
     setError(null);
     try {
-      await request("POST", `/admin/accounts/${id}/restore-model`, {});
+      await rawRequest("POST", `/admin/accounts/${id}/restore-model`, {});
       await load();
     } catch (failure) {
       setError(
@@ -143,7 +140,7 @@ export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     setModelBusy(accountId);
     setError(null);
     try {
-      await request("POST", `/admin/accounts/${accountId}/budget`, {
+      await rawRequest("POST", `/admin/accounts/${accountId}/budget`, {
         budgetUsd: rawBudget ? Number(rawBudget) : null,
       });
       await load();
@@ -182,7 +179,7 @@ export function AdminAccountsPage({ menuButton }: { menuButton: ReactNode }) {
     setLimitBusy(accountId);
     setError(null);
     try {
-      await request("POST", `/admin/accounts/${accountId}/workspace-limit`, {
+      await rawRequest("POST", `/admin/accounts/${accountId}/workspace-limit`, {
         workspaceLimit,
       });
       await load();
@@ -419,7 +416,7 @@ export function AdminAuditPage({ menuButton }: { menuButton: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    request("GET", "/admin/audit")
+    rawRequest("GET", "/admin/audit")
       .then((payload) => {
         if (active) setEntries(parse(auditEntries, payload));
       })

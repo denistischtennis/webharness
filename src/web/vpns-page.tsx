@@ -15,8 +15,10 @@ import {
 } from "../shared/portal.ts";
 import { Page } from "./page.tsx";
 import {
+  api,
   parsePortalResponse as parse,
-  portalRequest as request,
+  rawRequest,
+  unwrap,
 } from "./portal-client.ts";
 
 const emptyDraft: CreateVpnInput = { name: "", config: "", auth: "" };
@@ -42,7 +44,7 @@ export function VpnsPage({
   const load = useCallback(async () => {
     setError(null);
     try {
-      setVpns(parse(vpnsResponse, await request("GET", "/vpns")).vpns);
+      setVpns(parse(vpnsResponse, await rawRequest("GET", "/vpns")).vpns);
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -57,13 +59,12 @@ export function VpnsPage({
 
   async function post(
     busyKey: string,
-    path: string,
-    body: object,
+    run: () => Promise<unknown>,
   ): Promise<boolean> {
     setBusy(busyKey);
     setError(null);
     try {
-      await request("POST", path, body);
+      await run();
       return true;
     } catch (failure) {
       setError(
@@ -88,10 +89,15 @@ export function VpnsPage({
   async function submitForm(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (form === null || busy !== null) return;
-    const saved = await post(
-      form.id ?? "new",
-      form.id === null ? "/vpns" : `/vpns/${form.id}/update`,
-      form.draft,
+    const saved = await post(form.id ?? "new", () =>
+      form.id === null
+        ? unwrap(api.POST("/api/vpns", { body: form.draft }))
+        : unwrap(
+            api.POST("/api/vpns/{id}/update", {
+              params: { path: { id: form.id } },
+              body: form.draft,
+            }),
+          ),
     );
     if (saved) setForm(null);
   }
@@ -103,7 +109,13 @@ export function VpnsPage({
       )
     )
       return;
-    await post(vpn.id, `/vpns/${vpn.id}/remove`, {});
+    await post(vpn.id, () =>
+      unwrap(
+        api.POST("/api/vpns/{id}/remove", {
+          params: { path: { id: vpn.id } },
+        }),
+      ),
+    );
   }
   async function setMember(
     vpn: PublicVpn,
@@ -111,28 +123,42 @@ export function VpnsPage({
     enabled: boolean,
   ): Promise<void> {
     if (busy !== null) return;
-    await post(workspaceId, `/workspaces/${workspaceId}/vpn`, {
-      vpnId: vpn.id,
-      enabled,
-    });
+    await post(workspaceId, () =>
+      unwrap(
+        api.POST("/api/workspaces/{id}/vpn", {
+          params: { path: { id: workspaceId } },
+          body: { vpnId: vpn.id, enabled },
+        }),
+      ),
+    );
   }
   async function detachMember(
     vpn: PublicVpn,
     workspaceId: string,
   ): Promise<void> {
     if (busy !== null) return;
-    await post(workspaceId, `/vpns/${vpn.id}/workspaces/remove`, {
-      workspaceId,
-    });
+    await post(workspaceId, () =>
+      unwrap(
+        api.POST("/api/vpns/{id}/workspaces/remove", {
+          params: { path: { id: vpn.id } },
+          body: { workspaceId },
+        }),
+      ),
+    );
   }
   async function attachVpn(vpn: PublicVpn, event: FormEvent): Promise<void> {
     event.preventDefault();
     if (busy !== null) return;
     const workspaceId = attachDrafts[vpn.id] ?? "";
     if (workspaceId === "") return;
-    const attached = await post(vpn.id, `/vpns/${vpn.id}/workspaces`, {
-      workspaceId,
-    });
+    const attached = await post(vpn.id, () =>
+      unwrap(
+        api.POST("/api/vpns/{id}/workspaces", {
+          params: { path: { id: vpn.id } },
+          body: { workspaceId },
+        }),
+      ),
+    );
     if (attached) setAttachDrafts((current) => ({ ...current, [vpn.id]: "" }));
   }
 

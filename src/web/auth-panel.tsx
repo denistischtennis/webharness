@@ -1,6 +1,6 @@
 import { CircleAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { portalRequest as request } from "./portal-client.ts";
+import { api, unwrap } from "./portal-client.ts";
 
 const hashInviteCode = (): string | null =>
   /^#invite=([\w-]{43})$/.exec(window.location.hash)?.[1] ?? null;
@@ -16,13 +16,13 @@ export function AuthPanel({ onSuccess }: { onSuccess: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(event: FormEvent, path: string, body: object) {
+  async function submit(event: FormEvent, run: () => Promise<unknown>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      await request("POST", path, body);
+      await run();
       onSuccess();
     } catch (failure) {
       setError(
@@ -78,7 +78,11 @@ export function AuthPanel({ onSuccess }: { onSuccess: () => void }) {
             role="tabpanel"
             aria-labelledby="tab-sign-in"
             onSubmit={(event) =>
-              void submit(event, "/login", { username, password })
+              void submit(event, () =>
+                unwrap(
+                  api.POST("/api/login", { body: { username, password } }),
+                ),
+              )
             }
           >
             <label htmlFor="sign-in-username">Username</label>
@@ -112,7 +116,13 @@ export function AuthPanel({ onSuccess }: { onSuccess: () => void }) {
             role="tabpanel"
             aria-labelledby="tab-redeem"
             onSubmit={(event) =>
-              void submit(event, "/invitations/redeem", { code, password })
+              void submit(event, () =>
+                unwrap(
+                  api.POST("/api/invitations/redeem", {
+                    body: { code, password },
+                  }),
+                ),
+              )
             }
           >
             <label htmlFor="redeem-code">Invitation code</label>

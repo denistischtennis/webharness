@@ -192,10 +192,10 @@ app.MapDiagnosticsEndpoints();
 app.MapProxyEndpoints();
 if (app.Environment.IsDevelopment())
 {
-    // Built-in generator + WithOpenApi() markers on each registration
-    // (see Endpoints/OpenApiMetadata.cs): the generator only includes
-    // endpoints carrying handler/OpenAPI metadata, which our
-    // Func<HttpContext, Task> handlers otherwise lack.
+    // Built-in generator: our Func<HttpContext, Task> registrations go
+    // through the typed overloads (Delegate casts at the call sites) and
+    // carry Produces/Accepts metadata, which is what makes the generator
+    // include them with typed responses and path parameters (ADR 0006).
     app.MapOpenApi();
 }
 

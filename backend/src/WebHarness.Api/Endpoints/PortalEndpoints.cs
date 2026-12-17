@@ -30,7 +30,7 @@ internal static partial class PortalEndpoints
         app.MapGet("/api/manifest.webmanifest", SendManifestAsync);
         app.MapPost("/api/login", (Delegate)(Func<HttpContext, Task>)LoginAsync).Accepts<LoginRequest>("application/json").Produces(204);
         app.MapPost("/api/invitations/redeem", (Delegate)RedeemAsync).Accepts<RedeemRequest>("application/json").Produces(204);
-        app.MapPost("/api/logout", (Delegate)LogoutAsync).Produces(204);
+        app.MapPost("/api/logout", (Delegate)LogoutAsync).Accepts<EmptyRequest>("application/json").Produces(204);
     }
 
     private static async Task GetPortalAsync(HttpContext context)

@@ -4,12 +4,11 @@ using Microsoft.AspNetCore.Http.Metadata;
 namespace WebHarness.Api.Endpoints;
 
 /// <summary>
-/// Produces/Accepts route metadata for the OpenAPI document. These replace
-/// the Microsoft.AspNetCore.OpenApi package extensions (dropped in Batch 13
-/// because its Microsoft.OpenApi 2.x dependency conflicts with Swashbuckle's
-/// 3.x): they add standard IProducesResponseTypeMetadata/IAcceptsMetadata
-/// endpoint metadata that Swashbuckle's generator reads, with identical
-/// semantics for our Func&lt;HttpContext, Task&gt; handlers.
+/// Produces/Accepts route metadata for the OpenAPI document: standard
+/// IProducesResponseTypeMetadata/IAcceptsMetadata endpoint metadata with
+/// the same semantics as the Microsoft.AspNetCore.OpenApi package
+/// extensions, kept local so metadata emission stays explicit next to our
+/// Delegate-cast registrations (see ADR 0006).
 /// </summary>
 internal static class OpenApiMetadataExtensions
 {

@@ -28,11 +28,11 @@ internal static partial class ModelEndpoints
     public static void MapModelEndpoints(this WebApplication app)
     {
         app.MapPost("/api/account/providers", (Delegate)ConnectProviderAsync).Accepts<ProviderConnectRequest>("application/json").Produces(204);
-        app.MapPost("/api/account/providers/{id}/disconnect", (Delegate)DisconnectProviderAsync).Produces(204);
+        app.MapPost("/api/account/providers/{id}/disconnect", (Delegate)DisconnectProviderAsync).Accepts<EmptyRequest>("application/json").Produces(204);
         app.MapPost("/api/account/custom-providers", (Delegate)SaveCustomProviderAsync).Accepts<CustomProviderRequest>("application/json").Produces(201);
         app.MapPost("/api/account/custom-providers/test", (Delegate)TestCustomProviderAsync).Accepts<CustomProviderTestRequest>("application/json").Produces<ProviderTestResultDto>();
         app.MapPost(
-            "/api/account/custom-providers/{id}/delete", (Delegate)DeleteCustomProviderAsync).Produces(204);
+            "/api/account/custom-providers/{id}/delete", (Delegate)DeleteCustomProviderAsync).Accepts<EmptyRequest>("application/json").Produces(204);
         app.MapPost("/api/account/usage", (Delegate)UsageAsync).Accepts<UsageReportRequest>("application/json").Produces<UsageReport>();
         app.MapPost("/api/account/usage/delete", (Delegate)DeleteUsageAsync).Accepts<UsageDeleteRequest>("application/json").Produces<UsageDeleteResultDto>();
     }
@@ -73,11 +73,10 @@ internal static partial class ModelEndpoints
             StatusCodes.Status201Created);
     }
 
-    private static async Task DisconnectProviderAsync(HttpContext context)
+    private static async Task DisconnectProviderAsync(HttpContext context, string id)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = RouteValue(context, "id");
         if (id is not { Length: >= 1 and <= 100 } ||
             !await ApiSupport.ReadEmptyObjectAsync(context))
         {
@@ -187,11 +186,10 @@ internal static partial class ModelEndpoints
         }
     }
 
-    private static async Task DeleteCustomProviderAsync(HttpContext context)
+    private static async Task DeleteCustomProviderAsync(HttpContext context, string id)
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
-        var id = RouteValue(context, "id");
         if (id is not { Length: >= 1 and <= 100 } ||
             !await ApiSupport.ReadEmptyObjectAsync(context))
         {
@@ -266,8 +264,6 @@ internal static partial class ModelEndpoints
         return (accounts, models, actor);
     }
 
-    private static string? RouteValue(HttpContext context, string name) =>
-        context.Request.RouteValues[name] as string;
 
     private static bool TryNormalizeProvider(
         CustomProviderRequest input,

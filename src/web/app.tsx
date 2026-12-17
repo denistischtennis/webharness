@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { type PortalState, portalState } from "../shared/portal.ts";
 import { Portal } from "./portal.tsx";
+import { api } from "./portal-client.ts";
 import { disablePwa, enablePwa } from "./pwa.ts";
 
 async function readPortal(): Promise<PortalState> {
-  const response = await fetch("/api/portal");
-  const payload = await response.json().catch(() => null);
-  if (!response.ok)
+  const { data, error, response } = await api.GET("/api/portal");
+  const status = response.status;
+  if (error !== undefined || !data) {
+    const message = (error as { error?: unknown } | undefined)?.error;
     throw new Error(
-      typeof payload?.error === "string"
-        ? payload.error
-        : `The portal request failed (HTTP ${response.status}).`,
+      typeof message === "string"
+        ? message
+        : `The portal request failed (HTTP ${status}).`,
     );
-  const result = portalState.safeParse(payload);
+  }
+  const result = portalState.safeParse(data);
   if (!result.success)
     throw new Error("The server returned an incompatible portal contract.");
   return result.data;
