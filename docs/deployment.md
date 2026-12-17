@@ -579,22 +579,31 @@ Rotation re-seals every value in one transaction:
 
 ## Backups
 
-Back up all three state domains:
+Back up all three state domains with the shipped scripts:
 
-1. **Operator state**: `WH_STATE_DIR`, including uploaded Skills, MCPs, and
-   Tools. `accounts.sqlite` is only needed until the legacy import is verified.
-2. **PostgreSQL**: accounts, sessions, workspaces, VPN metadata, provider
-   metadata, encrypted credentials, budgets, grants, and usage records. Use
-   `pg_dump` with `DATABASE_URL`.
-3. **Workspace storage**: workspace files and native harness history under
-   `/home/node`. For sandbox workspaces, snapshot or export the microVM disk
-   with Docker Sandboxes tooling. For container workspaces, back up the
-   `wh-<id>-data` volume with `docker run --rm -v wh-<id>-data:/data ...` or an
-   equivalent volume backup.
+```sh
+scripts/backup.sh --output /path/to/backup-dir --workspaces
+scripts/restore.sh --dir /path/to/backup-dir --workspaces
+```
 
-Stop writes or take consistent snapshots while backing up. Workspace disks and
-volumes are persistence, not backups. Keep `WH_CREDENTIAL_KEY` with the backup;
-encrypted provider keys cannot be recovered without it.
+`backup.sh` writes a checksummed bundle: a PostgreSQL custom-format dump
+(accounts, sessions, workspaces, VPN metadata, encrypted credentials,
+budgets, usage), a tar of `WH_STATE_DIR` (global Skills/MCPs/Tools archives;
+the legacy `accounts.sqlite` rides along until the import is verified), a
+workspace inventory (`workspaces.tsv`), and — with `--workspaces` — a tar of
+every workspace's `/home/node` (container volumes via a throwaway tar
+container, sandbox homes via `sbx cp`). `restore.sh` verifies checksums,
+refuses to overwrite a non-empty target database or state directory without
+`--yes`, restores the dump and state tree, and optionally recreates volumes
+and sandboxes from the workspace archives (existing ones are kept unless
+`--yes`). Stop writes or take consistent snapshots while backing up;
+workspace disks and volumes are persistence, not backups. Keep
+`WH_CREDENTIAL_KEY` (in `.env`) with the backup — encrypted provider keys
+cannot be recovered without it. Global asset archives are persisted through
+`IFileStore` (`LocalFileStore` over `WH_STATE_DIR` today); moving them to
+PostgreSQL `bytea` was considered and deferred — the filesystem layout plus
+this scripted backup is proportionate for single-host deployments (see
+Batch 10 in the refactor plan).
 
 ## Troubleshooting
 

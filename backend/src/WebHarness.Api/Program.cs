@@ -53,6 +53,7 @@ builder.Services.AddSingleton<ApiMetrics>();
 builder.Services.AddSingleton<RuntimeClient>();
 builder.Services.AddSingleton<LiveConnections>();
 builder.Services.AddSingleton<LoginLimiter>();
+builder.Services.AddSingleton<IFileStore>(_ => new LocalFileStore(options.StateDir));
 builder.Services.AddSingleton<GlobalSkills>();
 builder.Services.AddSingleton<GlobalMcps>();
 builder.Services.AddSingleton<GlobalTools>();

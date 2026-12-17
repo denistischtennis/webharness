@@ -286,6 +286,8 @@ log call site interpolates prompt/secret-bearing values.
 
 ## Batch 10 — Storage & backup abstraction · size M (~3–5 days, independent)
 
+_Status: done 2026-12-17. `IFileStore`/`LocalFileStore` now own all state-dir asset persistence for GlobalSkills/GlobalMcps/GlobalTools (traversal-guarded relative paths, atomic 0600 writes, 0700 directories; operator source trees under defaults/ stay direct filesystem reads by design, and tool archives keep their public modes via resolved-path chmod). `scripts/backup.sh`/`scripts/restore.sh` cover all three state domains with checksum verification, overwrite guards, and opt-in workspace home export/restore. Drill-verified live: backup with `--workspaces` from the running instance, restore of PostgreSQL + state into a throwaway container (accounts/workspaces/assets intact). Decision: assets stay on the filesystem (no PostgreSQL bytea migration) — proportionate for single-host deployments._
+
 - Introduce `IFileStore` for global assets (Skills/MCPs/Tools archives):
   filesystem implementation now, interface at the current `WH_STATE_DIR`
   boundary only — no behavior change.

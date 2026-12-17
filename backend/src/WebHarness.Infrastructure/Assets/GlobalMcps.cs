@@ -7,13 +7,14 @@ public sealed record StoredMcp(McpMetadata Metadata, bool Preloaded);
 
 public sealed record EnabledMcp(McpMetadata Metadata, string Archive);
 
-public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
+public sealed class GlobalMcps(WebHarnessOptions options, IFileStore store) : IDisposable
 {
-    private readonly string _root = Path.Combine(options.StateDir, "global-mcps");
     private readonly string _source = options.GlobalMcpsSource
         ?? Path.Combine(Environment.CurrentDirectory, "defaults", "v2", "mcps");
     private readonly Dictionary<Guid, Task> _ensures = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private static string FilePath(string root, string name) => $"{root}/{name}";
 
     public async Task EnsureAsync(Guid accountId, CancellationToken cancellationToken)
     {
@@ -60,11 +61,10 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
 
     private async Task EnsureCoreAsync(Guid accountId, CancellationToken cancellationToken)
     {
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var marker = Path.Combine(root, ".preloaded-v1");
-        if (!string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(marker))) return;
+        var root = $"global-mcps/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var marker = FilePath(root, ".preloaded-v1");
+        if (!string.IsNullOrEmpty(await store.ReadAllTextAsync(marker, cancellationToken))) return;
         if (!Directory.Exists(_source))
             throw new AssetConflictException(
                 $"Preloaded MCP source does not exist: {_source}");
@@ -74,8 +74,7 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
             await StoreAsync(accountId, archive, preloaded: true, replace: false,
                 cancellationToken);
         }
-        await AssetFiles.WriteAtomicAsync(marker, "ok\n",
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        await store.WriteAllTextAsync(marker, "ok\n", cancellationToken);
     }
 
     public async Task<IReadOnlyList<StoredMcp>> PackagesAsync(
@@ -83,16 +82,17 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
         CancellationToken cancellationToken)
     {
         await EnsureAsync(accountId, cancellationToken);
-        var root = Path.Combine(_root, accountId.ToString("D"));
+        var root = $"global-mcps/{accountId:D}";
         var result = new List<StoredMcp>();
-        foreach (var file in Directory.EnumerateFiles(root, "*.json"))
+        foreach (var file in await store.ListFilesAsync(root, "*.json", cancellationToken))
         {
-            if (Path.GetFileName(file) == "enabled.json") continue;
+            if (file == "enabled.json") continue;
             try
             {
+                var text = await store.ReadAllTextAsync(FilePath(root, file), cancellationToken);
+                if (text is null) continue;
                 var record = JsonSerializer.Deserialize<StoredMcp>(
-                    await File.ReadAllTextAsync(file, cancellationToken),
-                    AssetArchives.ManifestJson);
+                    text, AssetArchives.ManifestJson);
                 if (record is not null)
                 {
                     // Stored metadata may predate the omp/grok-only world; filter
@@ -125,9 +125,8 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
     {
         await EnsureAsync(accountId, cancellationToken);
         var packages = await PackagesAsync(accountId, cancellationToken);
-        var enabledFile = Path.Combine(
-            _root, accountId.ToString("D"), "enabled.json");
-        var stored = await AssetFiles.ReadOrNullAsync(enabledFile);
+        var enabledFile = FilePath($"global-mcps/{accountId:D}", "enabled.json");
+        var stored = await store.ReadAllTextAsync(enabledFile, cancellationToken);
         HashSet<string> enabled;
         if (string.IsNullOrEmpty(stored))
         {
@@ -174,17 +173,17 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
         string id,
         CancellationToken cancellationToken)
     {
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        var metadataFile = Path.Combine(root, $"{id}.json");
-        if (string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(metadataFile)))
+        var root = $"global-mcps/{accountId:D}";
+        var metadataFile = FilePath(root, $"{id}.json");
+        if (string.IsNullOrEmpty(await store.ReadAllTextAsync(metadataFile, cancellationToken)))
             return false;
         var current = await ReadAsync(accountId, 0, cancellationToken);
         var enabled = current.Items
             .Where(item => item.Enabled && item.Id != id)
             .Select(item => item.Id)
             .ToHashSet(StringComparer.Ordinal);
-        File.Delete(metadataFile);
-        File.Delete(Path.Combine(root, $"{id}.zip"));
+        await store.DeleteAsync(metadataFile, cancellationToken);
+        await store.DeleteAsync(FilePath(root, $"{id}.zip"), cancellationToken);
         await WriteAsync(accountId, enabled.ToList(), cancellationToken);
         return true;
     }
@@ -200,14 +199,13 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
             .ToHashSet(StringComparer.Ordinal);
         if (enabled.FirstOrDefault(id => !known.Contains(id)) is { } unknown)
             throw new AssetConflictException($"Unknown global MCP: {unknown}.");
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var file = Path.Combine(root, "enabled.json");
-        await AssetFiles.WriteAtomicAsync(
+        var root = $"global-mcps/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var file = FilePath(root, "enabled.json");
+        await store.WriteAllTextAsync(
             file,
             $"{JsonSerializer.Serialize(enabled, AssetArchives.ManifestJson)}\n",
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            cancellationToken);
     }
 
     public async Task<IReadOnlyList<EnabledMcp>> EnabledPackagesAsync(
@@ -224,9 +222,9 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
         foreach (var package in packages.Where(
                      item => enabled.Contains(item.Metadata.Id)))
         {
-            var bytes = await AssetFiles.ReadBytesOrNullAsync(
-                Path.Combine(_root, accountId.ToString("D"),
-                    $"{package.Metadata.Id}.zip"));
+            var bytes = await store.ReadAllBytesAsync(
+                FilePath($"global-mcps/{accountId:D}", $"{package.Metadata.Id}.zip"),
+                cancellationToken);
             if (bytes is not null)
             {
                 result.Add(new EnabledMcp(
@@ -245,8 +243,8 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
             .FirstOrDefault(item => item.Metadata.Id == id);
         return package is null
             ? null
-            : await AssetFiles.ReadBytesOrNullAsync(
-                Path.Combine(_root, accountId.ToString("D"), $"{id}.zip"));
+            : await store.ReadAllBytesAsync(
+                FilePath($"global-mcps/{accountId:D}", $"{id}.zip"), cancellationToken);
     }
 
     public void Dispose() => _gate.Dispose();
@@ -260,34 +258,29 @@ public sealed class GlobalMcps(WebHarnessOptions options) : IDisposable
     {
         var inspected = AssetArchives.InspectMcp(archive);
         var metadata = inspected.Metadata;
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var target = Path.Combine(root, $"{metadata.Id}.zip");
-        var metadataFile = Path.Combine(root, $"{metadata.Id}.json");
+        var root = $"global-mcps/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var target = FilePath(root, $"{metadata.Id}.zip");
+        var metadataFile = FilePath(root, $"{metadata.Id}.json");
         var record = JsonSerializer.Serialize(
             new StoredMcp(metadata, preloaded), AssetArchives.ManifestJson);
-        if (!replace && File.Exists(target))
+        if (!replace && await store.ExistsAsync(target, cancellationToken))
         {
-            if (string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(metadataFile)))
+            if (string.IsNullOrEmpty(await store.ReadAllTextAsync(metadataFile, cancellationToken)))
             {
-                await AssetFiles.WriteAtomicAsync(
-                    metadataFile,
-                    $"{record}\n",
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                await store.WriteAllTextAsync(
+                    metadataFile, $"{record}\n", cancellationToken);
             }
             return;
         }
 
-        await AssetFiles.WriteAtomicAsync(
+        await store.WriteAllBytesAsync(
             target,
             ZipArchiveInspector.DecodeBase64Bytes(
                 archive, AssetArchives.AssetMaxExpandedBytes),
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        await AssetFiles.WriteAtomicAsync(
-            metadataFile,
-            $"{record}\n",
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            cancellationToken);
+        await store.WriteAllTextAsync(
+            metadataFile, $"{record}\n", cancellationToken);
     }
 
     private static HashSet<string> ParseEnabled(string value)

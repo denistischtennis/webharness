@@ -5,14 +5,15 @@ namespace WebHarness.Infrastructure.Assets;
 
 public sealed record StoredSkill(string Name, string Description, bool Preloaded);
 
-public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
+public sealed class GlobalSkills(WebHarnessOptions options, IFileStore store) : IDisposable
 {
     private static readonly string[] PreloadedNames = ["docx", "pdf", "pptx", "xlsx"];
-    private readonly string _root = Path.Combine(options.StateDir, "global-skills");
     private readonly string _source = options.GlobalSkillsSource
         ?? Path.Combine(Environment.CurrentDirectory, "defaults", "v2", "skills");
     private readonly Dictionary<Guid, Task> _ensures = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private static string FilePath(string root, string name) => $"{root}/{name}";
 
     public async Task EnsureAsync(Guid accountId, CancellationToken cancellationToken)
     {
@@ -59,11 +60,10 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
 
     private async Task EnsureCoreAsync(Guid accountId, CancellationToken cancellationToken)
     {
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var marker = Path.Combine(root, ".preloaded-v1");
-        if (!string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(marker))) return;
+        var root = $"global-skills/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var marker = FilePath(root, ".preloaded-v1");
+        if (!string.IsNullOrEmpty(await store.ReadAllTextAsync(marker, cancellationToken))) return;
         foreach (var name in PreloadedNames)
         {
             var archive = AssetArchives.ArchiveSkillDirectory(
@@ -71,8 +71,7 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
             await StoreAsync(accountId, archive, preloaded: true, replace: false,
                 cancellationToken);
         }
-        await AssetFiles.WriteAtomicAsync(marker, "ok\n",
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        await store.WriteAllTextAsync(marker, "ok\n", cancellationToken);
     }
 
     public async Task<IReadOnlyList<StoredSkill>> ListAsync(
@@ -80,15 +79,17 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
         CancellationToken cancellationToken)
     {
         await EnsureAsync(accountId, cancellationToken);
-        var root = Path.Combine(_root, accountId.ToString("D"));
+        var root = $"global-skills/{accountId:D}";
         var result = new List<StoredSkill>();
-        foreach (var file in Directory.EnumerateFiles(root, "*.json"))
+        foreach (var file in await store.ListFilesAsync(root, "*.json", cancellationToken))
         {
             try
             {
+                var text = await store.ReadAllTextAsync(
+                    FilePath(root, file), cancellationToken);
+                if (text is null) continue;
                 var record = JsonSerializer.Deserialize<StoredSkill>(
-                    await File.ReadAllTextAsync(file, cancellationToken),
-                    AssetArchives.ManifestJson);
+                    text, AssetArchives.ManifestJson);
                 if (record is not null) result.Add(record);
             }
             catch (JsonException)
@@ -110,8 +111,8 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
         var result = new List<string>();
         foreach (var item in items)
         {
-            var bytes = await AssetFiles.ReadBytesOrNullAsync(
-                Path.Combine(_root, accountId.ToString("D"), $"{item.Name}.zip"));
+            var bytes = await store.ReadAllBytesAsync(
+                FilePath($"global-skills/{accountId:D}", $"{item.Name}.zip"), cancellationToken);
             if (bytes is not null) result.Add(Convert.ToBase64String(bytes));
         }
         return result;
@@ -126,8 +127,8 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
             .FirstOrDefault(candidate => candidate.Name == name);
         return item is null
             ? null
-            : await AssetFiles.ReadBytesOrNullAsync(
-                Path.Combine(_root, accountId.ToString("D"), $"{name}.zip"));
+            : await store.ReadAllBytesAsync(
+                FilePath($"global-skills/{accountId:D}", $"{name}.zip"), cancellationToken);
     }
 
     public async Task<StoredSkill> InstallAsync(
@@ -145,12 +146,12 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
         string name,
         CancellationToken cancellationToken)
     {
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        var metadata = Path.Combine(root, $"{name}.json");
-        if (string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(metadata)))
+        var root = $"global-skills/{accountId:D}";
+        var metadata = FilePath(root, $"{name}.json");
+        if (string.IsNullOrEmpty(await store.ReadAllTextAsync(metadata, cancellationToken)))
             return false;
-        File.Delete(metadata);
-        File.Delete(Path.Combine(root, $"{name}.zip"));
+        await store.DeleteAsync(metadata, cancellationToken);
+        await store.DeleteAsync(FilePath(root, $"{name}.zip"), cancellationToken);
         return true;
     }
 
@@ -177,13 +178,12 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
     {
         var inspected = AssetArchives.InspectSkill(archive);
         var metadata = inspected.Metadata;
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var metadataFile = Path.Combine(root, $"{metadata.Name}.json");
+        var root = $"global-skills/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var metadataFile = FilePath(root, $"{metadata.Name}.json");
         if (replace)
         {
-            var existing = await AssetFiles.ReadOrNullAsync(metadataFile);
+            var existing = await store.ReadAllTextAsync(metadataFile, cancellationToken);
             if (!string.IsNullOrEmpty(existing))
             {
                 try
@@ -201,30 +201,27 @@ public sealed class GlobalSkills(WebHarnessOptions options) : IDisposable
             }
         }
 
-        var target = Path.Combine(root, $"{metadata.Name}.zip");
+        var target = FilePath(root, $"{metadata.Name}.zip");
         var record = new StoredSkill(
             metadata.Name, metadata.Description, preloaded);
         var encoded = JsonSerializer.Serialize(record, AssetArchives.ManifestJson);
-        if (!replace && File.Exists(target))
+        if (!replace && await store.ExistsAsync(target, cancellationToken))
         {
-            if (string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(metadataFile)))
+            if (string.IsNullOrEmpty(await store.ReadAllTextAsync(metadataFile, cancellationToken)))
             {
-                await AssetFiles.WriteAtomicAsync(metadataFile,
-                    $"{encoded}\n",
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                await store.WriteAllTextAsync(
+                    metadataFile, $"{encoded}\n", cancellationToken);
             }
             return record;
         }
 
-        await AssetFiles.WriteAtomicAsync(
+        await store.WriteAllBytesAsync(
             target,
             ZipArchiveInspector.DecodeBase64Bytes(
                 archive, AssetArchives.AssetMaxExpandedBytes),
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        await AssetFiles.WriteAtomicAsync(
-            metadataFile,
-            $"{encoded}\n",
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            cancellationToken);
+        await store.WriteAllTextAsync(
+            metadataFile, $"{encoded}\n", cancellationToken);
         return record;
     }
 }

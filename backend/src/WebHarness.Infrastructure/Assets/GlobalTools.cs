@@ -9,14 +9,15 @@ public sealed record ToolPreloadSource(
     bool Optional,
     IReadOnlyList<string> RequiredFiles);
 
-public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
+public sealed class GlobalTools(WebHarnessOptions options, IFileStore store) : IDisposable
 {
-    private readonly string _root = Path.Combine(options.StateDir, "global-tools");
     private readonly string _source = options.GlobalToolsSource
         ?? Path.Combine(Environment.CurrentDirectory, "defaults", "v2", "tools");
     private readonly long _maxBytes = options.ToolMaxBytes;
     private readonly Dictionary<Guid, Task> _ensures = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private static string FilePath(string root, string name) => $"{root}/{name}";
 
     public async Task EnsureAsync(Guid accountId, CancellationToken cancellationToken)
     {
@@ -63,10 +64,10 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
 
     private async Task EnsureCoreAsync(Guid accountId, CancellationToken cancellationToken)
     {
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root, ToolDirectoryMode);
-        var marker = Path.Combine(root, ".preloaded-v4");
-        if (!string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(marker)))
+        var root = $"global-tools/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var marker = FilePath(root, ".preloaded-v4");
+        if (!string.IsNullOrEmpty(await store.ReadAllTextAsync(marker, cancellationToken)))
         {
             MakePublic(root);
             return;
@@ -81,8 +82,7 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
             await StoreAsync(accountId, archive, preloaded: true, replace: true,
                 cancellationToken);
         }
-        await AssetFiles.WriteAtomicAsync(
-            marker, "ok\n", UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        await store.WriteAllTextAsync(marker, "ok\n", cancellationToken);
         MakePublic(root);
     }
 
@@ -90,7 +90,8 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
         string root,
         CancellationToken cancellationToken)
     {
-        var file = Path.Combine(root, "preload.json");
+        // Operator source trees live outside the store; read them directly.
+        var file = FilePath(root, "preload.json");
         var raw = await AssetFiles.ReadOrNullAsync(file);
         if (string.IsNullOrEmpty(raw)) return true;
         ToolPreloadSource source;
@@ -119,7 +120,7 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
                 throw new AssetConflictException(
                     "Preloaded Tool requirement must be a safe relative path.");
             }
-            var path = Path.Combine(
+            var path = FilePath(
                 root, relative.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(path)) missing.Add(relative);
         }
@@ -134,16 +135,17 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
         CancellationToken cancellationToken)
     {
         await EnsureAsync(accountId, cancellationToken);
-        var root = Path.Combine(_root, accountId.ToString("D"));
+        var root = $"global-tools/{accountId:D}";
         var result = new List<StoredTool>();
-        foreach (var file in Directory.EnumerateFiles(root, "*.json"))
+        foreach (var file in await store.ListFilesAsync(root, "*.json", cancellationToken))
         {
-            if (Path.GetFileName(file) == "enabled.json") continue;
+            if (file == "enabled.json") continue;
             try
             {
+                var text = await store.ReadAllTextAsync(FilePath(root, file), cancellationToken);
+                if (text is null) continue;
                 var record = JsonSerializer.Deserialize<StoredTool>(
-                    await File.ReadAllTextAsync(file, cancellationToken),
-                    AssetArchives.ManifestJson);
+                    text, AssetArchives.ManifestJson);
                 if (record is not null) result.Add(record);
             }
             catch (JsonException)
@@ -163,9 +165,8 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
     {
         await EnsureAsync(accountId, cancellationToken);
         var packages = await PackagesAsync(accountId, cancellationToken);
-        var enabledFile = Path.Combine(
-            _root, accountId.ToString("D"), "enabled.json");
-        var stored = await AssetFiles.ReadOrNullAsync(enabledFile);
+        var enabledFile = FilePath($"global-tools/{accountId:D}", "enabled.json");
+        var stored = await store.ReadAllTextAsync(enabledFile, cancellationToken);
         HashSet<string> enabled;
         if (string.IsNullOrEmpty(stored))
         {
@@ -213,17 +214,17 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
         string id,
         CancellationToken cancellationToken)
     {
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        var metadataFile = Path.Combine(root, $"{id}.json");
-        if (string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(metadataFile)))
+        var root = $"global-tools/{accountId:D}";
+        var metadataFile = FilePath(root, $"{id}.json");
+        if (string.IsNullOrEmpty(await store.ReadAllTextAsync(metadataFile, cancellationToken)))
             return false;
         var current = await ReadAsync(accountId, 0, cancellationToken);
         var enabled = current.Items
             .Where(item => item.Enabled && item.Id != id)
             .Select(item => item.Id)
             .ToHashSet(StringComparer.Ordinal);
-        File.Delete(metadataFile);
-        File.Delete(Path.Combine(root, $"{id}.zip"));
+        await store.DeleteAsync(metadataFile, cancellationToken);
+        await store.DeleteAsync(FilePath(root, $"{id}.zip"), cancellationToken);
         await WriteAsync(accountId, enabled.ToList(), cancellationToken);
         return true;
     }
@@ -239,14 +240,14 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
             .ToHashSet(StringComparer.Ordinal);
         if (enabled.FirstOrDefault(id => !known.Contains(id)) is { } unknown)
             throw new AssetConflictException($"Unknown global Tool: {unknown}.");
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root, ToolDirectoryMode);
-        var file = Path.Combine(root, "enabled.json");
-        await AssetFiles.WriteAtomicAsync(
+        var root = $"global-tools/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var file = FilePath(root, "enabled.json");
+        await store.WriteAllTextAsync(
             file,
             $"{JsonSerializer.Serialize(enabled, AssetArchives.ManifestJson)}\n",
-            UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        AssetFiles.SetMode(file, ToolFileMode);
+            cancellationToken);
+        AssetFiles.SetMode(store.ResolvePath(file), ToolFileMode);
     }
 
     public async Task<IReadOnlyList<ToolMetadata>> EnabledPackagesAsync(
@@ -273,8 +274,8 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
             .FirstOrDefault(item => item.Metadata.Id == id);
         return package is null
             ? null
-            : await AssetFiles.ReadBytesOrNullAsync(
-                Path.Combine(_root, accountId.ToString("D"), $"{id}.zip"));
+            : await store.ReadAllBytesAsync(
+                FilePath($"global-tools/{accountId:D}", $"{id}.zip"), cancellationToken);
     }
 
     public void Dispose() => _gate.Dispose();
@@ -291,28 +292,27 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
         var inspected = AssetArchives.InspectTool(
             archive, preloaded ? long.MaxValue : _maxBytes);
         var metadata = inspected.Metadata;
-        var root = Path.Combine(_root, accountId.ToString("D"));
-        AssetFiles.EnsureDirectory(root, ToolDirectoryMode);
-        var target = Path.Combine(root, $"{metadata.Id}.zip");
-        var metadataFile = Path.Combine(root, $"{metadata.Id}.json");
+        var root = $"global-tools/{accountId:D}";
+        await store.EnsureDirectoryAsync(root, cancellationToken);
+        var target = FilePath(root, $"{metadata.Id}.zip");
+        var metadataFile = FilePath(root, $"{metadata.Id}.json");
         var record = JsonSerializer.Serialize(
             new StoredTool(metadata, preloaded), AssetArchives.ManifestJson);
-        if (!replace && File.Exists(target))
+        if (!replace && await store.ExistsAsync(target, cancellationToken))
         {
-            if (string.IsNullOrEmpty(await AssetFiles.ReadOrNullAsync(metadataFile)))
+            if (string.IsNullOrEmpty(await store.ReadAllTextAsync(metadataFile, cancellationToken)))
             {
-                await AssetFiles.WriteAtomicAsync(
-                    metadataFile,
-                    $"{record}\n",
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                AssetFiles.SetMode(metadataFile, ToolFileMode);
+                await store.WriteAllTextAsync(
+                    metadataFile, $"{record}\n", cancellationToken);
+                AssetFiles.SetMode(store.ResolvePath(metadataFile), ToolFileMode);
             }
             return;
         }
 
-        await AssetFiles.WriteAtomicAsync(target, archive, ToolFileMode);
-        await AssetFiles.WriteAtomicAsync(
-            metadataFile, $"{record}\n", ToolFileMode);
+        await store.WriteAllBytesAsync(target, archive, cancellationToken);
+        AssetFiles.SetMode(store.ResolvePath(target), ToolFileMode);
+        await store.WriteAllTextAsync(metadataFile, $"{record}\n", cancellationToken);
+        AssetFiles.SetMode(store.ResolvePath(metadataFile), ToolFileMode);
     }
 
     private static HashSet<string> ParseEnabled(string value)
@@ -330,10 +330,11 @@ public sealed class GlobalTools(WebHarnessOptions options) : IDisposable
         return [];
     }
 
-    private static void MakePublic(string directory)
+    private void MakePublic(string directory)
     {
-        AssetFiles.SetMode(directory, ToolDirectoryMode);
-        foreach (var file in Directory.EnumerateFiles(directory))
+        var absolute = store.ResolvePath(directory);
+        AssetFiles.SetMode(absolute, ToolDirectoryMode);
+        foreach (var file in Directory.EnumerateFiles(absolute))
             AssetFiles.SetMode(file, ToolFileMode);
     }
 
