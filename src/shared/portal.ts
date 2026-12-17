@@ -322,6 +322,7 @@ export const workspaceProvisioningPhase = z.enum([
   "skills",
   "mcps",
   "tools",
+  "migrate",
   "ready",
 ]);
 export const workspaceProvisioningState = z.enum([
@@ -353,6 +354,7 @@ const provisioningSteps: Record<
   skills: { progress: 55, message: "Installing Skills" },
   mcps: { progress: 75, message: "Configuring MCP servers" },
   tools: { progress: 90, message: "Activating Tools" },
+  migrate: { progress: 50, message: "Migrating the workspace environment" },
   ready: { progress: 100, message: "Workspace ready" },
 };
 
@@ -457,6 +459,15 @@ export const publicVpn = z
   })
   .strict();
 export const vpnsResponse = z.object({ vpns: z.array(publicVpn) }).strict();
+export const migrationPlan = z.object({
+  currentIsolation: workspaceIsolation,
+  environmentLabel: z.string(),
+  environmentName: z.string(),
+  homeBytes: z.number().int(),
+  targetIsolation: workspaceIsolation,
+  steps: z.array(z.string()),
+});
+export type MigrationPlan = z.infer<typeof migrationPlan>;
 export const createWorkspaceSessionInput = z
   .object({
     name: sessionName.optional(),

@@ -313,38 +313,7 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
         CancellationToken cancellationToken)
     {
         await VerifyAsync(cancellationToken);
-        var name = SandboxName(workspaceId);
-        var gatewayEnvironment = ModelGatewayEnvironment(workspaceId);
-        var gatewayEnv = string.Join('\n', gatewayEnvironment);
-        var info = await InspectAsync(workspaceId, cancellationToken);
-        if (info is null)
-        {
-            var arguments = new List<string>
-            {
-                "create", "--name", name,
-                "--cpus", _config.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                "--memory", _config.Memory,
-                "--template", _config.Template,
-                "--pull", "never",
-                "--env", $"WH_WORKSPACE_ID={workspaceId:D}",
-                "--env", $"WH_HARNESS={_registry.HarnessOf(workspaceId)}",
-            };
-            arguments.AddRange(gatewayEnvironment);
-            foreach (var (key, value) in SandboxEnvironment())
-                arguments.AddRange(["--env", $"{key}={value}"]);
-            arguments.AddRange(["--no-progress", "shell"]);
-            await RunSbxAsync(arguments, cancellationToken);
-            _gatewayEnv[workspaceId] = gatewayEnv;
-            info = await InspectAsync(workspaceId, cancellationToken);
-            if (info is null) throw new SbxCommandException();
-        }
-        else if (_gatewayEnv.TryGetValue(workspaceId, out var previous) &&
-                 previous != gatewayEnv)
-        {
-            Console.Error.WriteLine(
-                "[runtime:sbx] The model gateway configuration changed; recreate the workspace sandbox to apply it.");
-            _gatewayEnv[workspaceId] = gatewayEnv;
-        }
+        var info = await EnsureSandboxCreatedAsync(workspaceId, cancellationToken);
 
         if (info.State != "running" ||
             !await IsDetachedAsync(workspaceId, cancellationToken))
@@ -381,6 +350,190 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
                     ? RunnerStatus.Ok
                     : RunnerStatus.Stopped));
         return WorkspaceStatus.Running;
+    }
+
+    /// <summary>
+    /// Creates the sandbox from the configured template when absent (the
+    /// creation half of StartLockedAsync, shared with migration imports).
+    /// </summary>
+    private async Task<SandboxInfo> EnsureSandboxCreatedAsync(
+        Guid workspaceId, CancellationToken cancellationToken)
+    {
+        var name = SandboxName(workspaceId);
+        var gatewayEnvironment = ModelGatewayEnvironment(workspaceId);
+        var gatewayEnv = string.Join('\n', gatewayEnvironment);
+        var info = await InspectAsync(workspaceId, cancellationToken);
+        if (info is null)
+        {
+            var arguments = new List<string>
+            {
+                "create", "--name", name,
+                "--cpus", _config.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "--memory", _config.Memory,
+                "--template", _config.Template,
+                "--pull", "never",
+                "--env", $"WH_WORKSPACE_ID={workspaceId:D}",
+                "--env", $"WH_HARNESS={_registry.HarnessOf(workspaceId)}",
+            };
+            arguments.AddRange(gatewayEnvironment);
+            foreach (var (key, value) in SandboxEnvironment())
+                arguments.AddRange(["--env", $"{key}={value}"]);
+            arguments.AddRange(["--no-progress", "shell"]);
+            await RunSbxAsync(arguments, cancellationToken);
+            _gatewayEnv[workspaceId] = gatewayEnv;
+            info = await InspectAsync(workspaceId, cancellationToken);
+            if (info is null) throw new SbxCommandException();
+        }
+        else if (_gatewayEnv.TryGetValue(workspaceId, out var previous) &&
+                 previous != gatewayEnv)
+        {
+            Console.Error.WriteLine(
+                "[runtime:sbx] The model gateway configuration changed; recreate the workspace sandbox to apply it.");
+            _gatewayEnv[workspaceId] = gatewayEnv;
+        }
+
+        return info;
+    }
+
+    // --- Migration / upgrade primitives (Batch 8) -------------------------
+
+    public async Task ExportHomeAsync(
+        Guid workspaceId, string archivePath, CancellationToken cancellationToken)
+    {
+        if (await InspectAsync(workspaceId, cancellationToken) is null)
+        {
+            throw new WorkspaceConflictException("Workspace sandbox not found.");
+        }
+
+        var staging = Path.Combine(
+            Path.GetTempPath(), "wh-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        try
+        {
+            // sbx cp auto-starts a stopped sandbox and copies /home/node to
+            // <staging>/node; pack that directory into the interchange tar.
+            await RunSbxAsync(
+                ["cp", $"{SandboxName(workspaceId)}:/home/node", staging],
+                cancellationToken, TimeSpan.FromMinutes(30));
+            var copied = Path.Combine(staging, "node");
+            if (!Directory.Exists(copied))
+            {
+                throw new WorkspaceConflictException("Sandbox home export produced no data.");
+            }
+
+            MigrationArchive.CreateTarGzip(copied, archivePath);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(staging, recursive: true);
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException)
+            {
+                // Staging cleanup is best-effort.
+            }
+        }
+    }
+
+    public async Task ImportHomeAsync(
+        Guid workspaceId,
+        WorkspaceRegistration registration,
+        string archivePath,
+        CancellationToken cancellationToken)
+    {
+        var info = await EnsureSandboxCreatedAsync(workspaceId, cancellationToken);
+        if (info.State != "running" ||
+            !await IsDetachedAsync(workspaceId, cancellationToken))
+        {
+            await EnsureDetachedAsync(
+                workspaceId, info.State != "running", cancellationToken);
+        }
+
+        var name = SandboxName(workspaceId);
+        await RunSbxAsync(
+            ["cp", archivePath, $"{name}:/tmp/home.tar.gz"],
+            cancellationToken, TimeSpan.FromMinutes(30));
+        // Container workspaces run as root, so an imported home is root-owned;
+        // the sandbox runner (agent, uid 1000) would refuse its 0700 state
+        // directory. Hand the home back to the agent user before starting.
+        var extracted = await ExecRawAsync(
+            name,
+            ["sh", "-c",
+             "tar -xzf /tmp/home.tar.gz -C /home/node && rm -f /tmp/home.tar.gz && chown -R 1000:1000 /home/node"],
+            null, "root", TimeSpan.FromMinutes(30), [], cancellationToken);
+        if (extracted.ExitCode != 0)
+        {
+            throw new WorkspaceConflictException("Sandbox home import failed.");
+        }
+    }
+
+    public async Task UpgradeEnvironmentAsync(
+        Guid workspaceId, CancellationToken cancellationToken)
+    {
+        if (!_registry.TryGet(workspaceId, out var registration))
+        {
+            throw new WorkspaceConflictException("Workspace is not registered.");
+        }
+
+        var tempDirectory = Path.Combine(
+            Path.GetTempPath(), "wh-upgrade-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        var archive = Path.Combine(tempDirectory, "home.tar.gz");
+        try
+        {
+            await ExportHomeAsync(workspaceId, archive, cancellationToken);
+            await DeleteAsync(workspaceId, cancellationToken);
+            _registry.Register(registration);
+            _idle.SetAutoStop(workspaceId, registration.AutoStop);
+            await ImportHomeAsync(workspaceId, registration, archive, cancellationToken);
+            await StartAsync(workspaceId, cancellationToken);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException)
+            {
+                // Temp cleanup is best-effort.
+            }
+        }
+    }
+
+    public async Task<EnvironmentInfo> EnvironmentInfoAsync(
+        Guid workspaceId, CancellationToken cancellationToken)
+    {
+        var bytes = -1L;
+        var info = await InspectAsync(workspaceId, cancellationToken);
+        if (info is not null && info.State == "running")
+        {
+            try
+            {
+                var result = await ExecRawAsync(
+                    SandboxName(workspaceId),
+                    ["sh", "-c", "du -sb /home/node"],
+                    null, "root", TimeSpan.FromSeconds(30), [], cancellationToken);
+                if (result.ExitCode == 0 &&
+                    long.TryParse(
+                        Encoding.UTF8.GetString(result.Stdout)
+                            .Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)[0],
+                        out var parsed))
+                {
+                    bytes = parsed;
+                }
+            }
+            catch (Exception exception) when (
+                exception is SbxCommandException or SbxUnavailableException)
+            {
+                bytes = -1;
+            }
+        }
+
+        return new EnvironmentInfo("template", _config.Template, bytes);
     }
 
     private List<string> ModelGatewayValues(Guid workspaceId)

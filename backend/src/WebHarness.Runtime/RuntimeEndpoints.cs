@@ -125,6 +125,12 @@ internal static partial class RuntimeEndpoints
         app.MapGet(
             "/api/workspaces/{id}/busy",
             context => BusyAsync(context, manager));
+        app.MapGet(
+            "/api/workspaces/{id}/migrate/plan",
+            context => MigrationPlanAsync(context, manager));
+        app.MapPost(
+            "/api/workspaces/{id}/migrate",
+            context => MigrateAsync(context, manager));
         app.MapPost(
             "/api/workspaces/register",
             context => RegisterAsync(context, manager));
@@ -259,6 +265,75 @@ internal static partial class RuntimeEndpoints
                        id.Value, context.RequestAborted);
         await WriteJsonAsync(
             context, StatusCodes.Status200OK, new { busy });
+    }
+
+    private static async Task MigrationPlanAsync(
+        HttpContext context,
+        IWorkspaceRuntime manager)
+    {
+        var id = await RouteIdAsync(context);
+        if (id is null) return;
+        var plan = await manager.PlanMigrationAsync(id.Value, context.RequestAborted);
+        await WriteJsonAsync(context, StatusCodes.Status200OK, plan);
+    }
+
+    private static async Task MigrateAsync(
+        HttpContext context,
+        IWorkspaceRuntime manager)
+    {
+        var id = await RouteIdAsync(context);
+        if (id is null) return;
+        MigrationRequest? input;
+        try
+        {
+            using var document = await JsonDocument.ParseAsync(
+                context.Request.Body, JsonOptions, context.RequestAborted);
+            var root = document.RootElement;
+            input = null;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                string? target = null;
+                var valid = true;
+                foreach (var property in root.EnumerateObject())
+                {
+                    if (property.Name != "targetIsolation")
+                    {
+                        valid = false;
+                        break;
+                    }
+
+                    if (property.Value.ValueKind == JsonValueKind.String)
+                    {
+                        target = property.Value.GetString();
+                    }
+                    else if (property.Value.ValueKind != JsonValueKind.Null)
+                    {
+                        valid = false;
+                        break;
+                    }
+                }
+
+                if (valid)
+                {
+                    input = new MigrationRequest(target);
+                }
+            }
+        }
+        catch (Exception exception) when (
+            exception is JsonException or FormatException)
+        {
+            input = null;
+        }
+
+        if (input is null)
+        {
+            await WriteErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid migration request.");
+            return;
+        }
+
+        await manager.MigrateAsync(id.Value, input, context.RequestAborted);
+        await WriteJsonAsync(context, StatusCodes.Status200OK, new { migrated = true });
     }
 
     private static async Task RegisterAsync(

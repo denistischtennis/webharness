@@ -768,6 +768,105 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
         }, cancellationToken);
     }
 
+    // --- Migration / upgrade primitives (Batch 8) -------------------------
+
+    public async Task ExportHomeAsync(
+        Guid workspaceId, string archivePath, CancellationToken cancellationToken)
+    {
+        if (await LookupVolumeAsync(VolumeName(workspaceId), cancellationToken) is null)
+        {
+            throw new WorkspaceConflictException("Workspace volume not found.");
+        }
+
+        var hostDirectory = Path.GetDirectoryName(archivePath)!;
+        Directory.CreateDirectory(hostDirectory);
+        // The workspace image's ENTRYPOINT is the runner itself; throwaway
+        // utility containers must override it to run tar/du directly.
+        await RunDockerAsync(
+            ["run", "--rm", "--user", "0:0", "--entrypoint", "tar",
+             "-v", $"{VolumeName(workspaceId)}:/data:ro",
+             "-v", $"{hostDirectory}:/out",
+             _config.Image, "-czf", $"/out/{Path.GetFileName(archivePath)}",
+             "-C", "/data", "."],
+            null, cancellationToken);
+    }
+
+    public async Task ImportHomeAsync(
+        Guid workspaceId,
+        WorkspaceRegistration registration,
+        string archivePath,
+        CancellationToken cancellationToken)
+    {
+        await EnsureVolumeAsync(workspaceId, cancellationToken);
+        var hostDirectory = Path.GetDirectoryName(archivePath)!;
+        await RunDockerAsync(
+            ["run", "--rm", "--user", "0:0", "--entrypoint", "tar",
+             "-v", $"{VolumeName(workspaceId)}:/data",
+             "-v", $"{hostDirectory}:/in:ro",
+             _config.Image, "-xzf", $"/in/{Path.GetFileName(archivePath)}",
+             "-C", "/data"],
+            null, cancellationToken);
+    }
+
+    public async Task UpgradeEnvironmentAsync(
+        Guid workspaceId, CancellationToken cancellationToken)
+    {
+        // Refresh the cached image id so a rebuilt WH_CONTAINER_IMAGE is
+        // picked up without a runtime restart, then recreate only the
+        // workspace container (volume, network, and sidecar rules carry
+        // over; the sidecar is recreated by its image-hash mismatch).
+        lock (_verifyGate)
+        {
+            _verifyTask = null;
+            _imageId = null;
+        }
+
+        await EnsureImageAsync(cancellationToken);
+        var name = ContainerName(workspaceId);
+        var existing = await InspectAsync(workspaceId, true, cancellationToken);
+        if (existing is not null)
+        {
+            if (existing.State?.Status == "running")
+            {
+                await StopContainerAsync(name, cancellationToken);
+            }
+
+            await RemoveContainerAsync(name, cancellationToken);
+            Invalidate(workspaceId);
+        }
+
+        await StartAsync(workspaceId, cancellationToken);
+    }
+
+    public async Task<EnvironmentInfo> EnvironmentInfoAsync(
+        Guid workspaceId, CancellationToken cancellationToken)
+    {
+        var bytes = -1L;
+        if (await LookupVolumeAsync(VolumeName(workspaceId), cancellationToken) is not null)
+        {
+            try
+            {
+                var output = await RunDockerTextAsync(
+                    ["run", "--rm", "--user", "0:0", "--entrypoint", "du",
+                     "-v", $"{VolumeName(workspaceId)}:/data:ro",
+                     _config.Image, "-sb", "/data"],
+                    cancellationToken);
+                bytes = long.TryParse(
+                    output.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)[0],
+                    out var parsed)
+                    ? parsed
+                    : -1;
+            }
+            catch (Exception exception) when (
+                exception is DockerCommandException or DockerUnavailableException)
+            {
+                bytes = -1;
+            }
+        }
+
+        return new EnvironmentInfo("image", _config.Image, bytes);
+    }
+
     public async Task<WorkspaceHandle> RequireRunningAsync(
         Guid workspaceId,
         CancellationToken cancellationToken)

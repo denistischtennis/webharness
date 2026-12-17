@@ -2445,6 +2445,11 @@ select:focus-visible {
 .workspace-settings-dialog .icon-button:hover {
   background: var(--raised);
 }
+.settings-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .workspace-settings-dialog .settings-group {
   display: grid;
   gap: 10px;

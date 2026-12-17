@@ -175,6 +175,13 @@ public sealed record WorkspaceAutoStopRequest([property: JsonRequired] bool Enab
 
 public sealed record WorkspacePortsRequest(IReadOnlyList<string> Ports);
 
+/// <summary>
+/// Null/absent target means upgrade the current environment in place
+/// (new container image or sandbox template); a value different from the
+/// workspace's current isolation migrates between backends instead.
+/// </summary>
+public sealed record MigrateWorkspaceRequest(string? TargetIsolation = null);
+
 public sealed record WorkspaceVpnRequest(
     [property: JsonRequired] Guid? VpnId,
     [property: JsonRequired] bool Enabled);

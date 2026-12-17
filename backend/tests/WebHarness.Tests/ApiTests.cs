@@ -114,6 +114,56 @@ public sealed class ApiTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task MigrateValidatesTargetAndReportsRuntimeFailure()
+    {
+        using var client = CreateClient();
+        await SignInAsync(client);
+        var workspaceId = Guid.NewGuid();
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
+            var admin = await db.Accounts.SingleAsync(account => account.Username == "admin");
+            db.Workspaces.Add(new Workspace
+            {
+                Id = workspaceId,
+                OwnerId = admin.Id,
+                Name = "migrate-target",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<HttpStatusCode> Migrate(string body)
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post, $"/api/workspaces/{workspaceId:D}/migrate")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Add("Origin", "http://127.0.0.1:4310");
+            return (await client.SendAsync(request)).StatusCode;
+        }
+
+        // Same isolation via an explicit target is a client error (omit the
+        // target to upgrade in place), as is an unknown isolation value.
+        Assert.Equal(HttpStatusCode.BadRequest, await Migrate("""{"targetIsolation":"sandbox"}"""));
+        Assert.Equal(HttpStatusCode.BadRequest, await Migrate("""{"targetIsolation":"bogus"}"""));
+        // A real migration needs the runtime, which the fixture does not run:
+        // the busy check is fail-safe (unreachable runtime counts as busy),
+        // so migration is refused before the provisioning barrier is touched.
+        Assert.Equal(HttpStatusCode.Conflict, await Migrate("""{"targetIsolation":"container"}"""));
+        Assert.Equal(HttpStatusCode.Conflict, await Migrate("""{}"""));
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
+            var workspace = await db.Workspaces.SingleAsync(candidate => candidate.Id == workspaceId);
+            Assert.Equal("sandbox", workspace.Isolation);
+            Assert.Equal("ready", workspace.ProvisioningState);
+        }
+    }
+
+    [Fact]
     public async Task LoginSetsAnHttpOnlyApiCookie()
     {
         using var client = CreateClient();

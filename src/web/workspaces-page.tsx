@@ -20,12 +20,15 @@ import {
 import type { z } from "zod";
 import type { HarnessDescriptor, HarnessId } from "../shared/harness.ts";
 import {
+  type MigrationPlan,
+  migrationPlan,
   type PublicWorkspace,
   publicWorkspace,
   runtimeWorkspace,
   type WorkspaceIsolation,
   workspaceProvisioning,
 } from "../shared/portal.ts";
+import { formatBytes } from "./chat-transcript.tsx";
 import { Page } from "./page.tsx";
 import {
   parsePortalResponse as parse,
@@ -505,6 +508,62 @@ function WorkspaceSettingsDialog({
   const [vpnEnabled, setVpnEnabled] = useState(workspace.vpnEnabled);
   const [vpnBusy, setVpnBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [plan, setPlan] = useState<MigrationPlan | null>(null);
+  const [migrateBusy, setMigrateBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void request("GET", `/workspaces/${workspace.id}/migrate/plan`)
+      .then((payload) => {
+        if (!cancelled) setPlan(parse(migrationPlan, payload));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace.id]);
+
+  async function migrate(targetIsolation: string | null): Promise<void> {
+    if (migrateBusy) return;
+    const target =
+      targetIsolation ??
+      (plan?.targetIsolation === "container" ? "sandbox" : "container");
+    const action =
+      targetIsolation === null
+        ? `Upgrade the ${plan?.environmentLabel ?? "environment"} in place`
+        : `Migrate this workspace to ${target === "container" ? "Docker container" : "Docker Sandbox"}`;
+    const details = [
+      ...(plan
+        ? [
+            `Home directory: ${plan.homeBytes >= 0 ? formatBytes(plan.homeBytes) : "unknown size"}`,
+            ...plan.steps,
+          ]
+        : []),
+    ].join("\n");
+    if (
+      !window.confirm(
+        `${action}? The workspace will stop during the operation.\n\n${details}`,
+      )
+    )
+      return;
+    setMigrateBusy(true);
+    setNotice(null);
+    try {
+      await request("POST", `/workspaces/${workspace.id}/migrate`, {
+        targetIsolation,
+      });
+      await onSaved();
+      onClose();
+    } catch (failure) {
+      setNotice(
+        failure instanceof Error
+          ? failure.message
+          : "The workspace migration failed.",
+      );
+    } finally {
+      setMigrateBusy(false);
+    }
+  }
 
   async function saveAutoStop(enabled: boolean): Promise<void> {
     if (autoStopBusy) return;
@@ -662,6 +721,47 @@ function WorkspaceSettingsDialog({
                 ? "Kill switch and VPN routing are on. Only the VPN endpoints and model gateway are allowed; takes effect on the next workspace start."
                 : "Kill switch and VPN routing are off. This workspace uses direct egress on the next start; the saved profile stays attached."}
           </small>
+        </section>
+        <section
+          className="settings-group"
+          aria-labelledby="settings-environment-title"
+        >
+          <h3 id="settings-environment-title">Environment</h3>
+          <small>
+            {workspace.isolation === "container"
+              ? "Docker container"
+              : "Docker Sandbox"}
+            {plan ? ` (${plan.environmentLabel} ${plan.environmentName})` : ""}.
+            Upgrading rebuilds the environment from the operator’s current{" "}
+            {plan?.environmentLabel ?? "image/template"} while keeping this
+            workspace’s files and native history. Migrating moves the workspace
+            to the other isolation type.
+          </small>
+          <div className="settings-detail-actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={migrateBusy || !plan}
+              onClick={() => void migrate(null)}
+            >
+              {migrateBusy
+                ? "Working…"
+                : `Upgrade ${plan?.environmentLabel ?? "environment"}`}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={migrateBusy || !plan}
+              onClick={() => void migrate(plan?.targetIsolation ?? null)}
+            >
+              {(plan?.targetIsolation ??
+                (workspace.isolation === "container"
+                  ? "sandbox"
+                  : "container")) === "container"
+                ? "Migrate to Docker container"
+                : "Migrate to Docker Sandbox"}
+            </button>
+          </div>
         </section>
         {notice && <div className="notice">{notice}</div>}
       </section>

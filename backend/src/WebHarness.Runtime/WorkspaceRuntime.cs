@@ -116,7 +116,52 @@ internal interface IWorkspaceRuntime
     Task<IReadOnlyList<Guid>> SweepIdleAsync(CancellationToken cancellationToken);
 
     void Close();
+
+    // --- Migration / upgrade (Batch 8) -----------------------------------
+    // Default implementations throw; RoutingWorkspaceRuntime overrides the
+    // orchestration methods, and each driver overrides the primitives it
+    // supports. Export/import use one interchange format: a gzipped tar of
+    // the workspace home directory written to a host-side file.
+
+    Task<MigrationPlan> PlanMigrationAsync(
+        Guid workspaceId, CancellationToken cancellationToken) =>
+        throw new WorkspaceConflictException("Migration planning is not supported by this backend.");
+
+    Task MigrateAsync(
+        Guid workspaceId, MigrationRequest request, CancellationToken cancellationToken) =>
+        throw new WorkspaceConflictException("Migration is not supported by this backend.");
+
+    Task ExportHomeAsync(
+        Guid workspaceId, string archivePath, CancellationToken cancellationToken) =>
+        throw new WorkspaceConflictException("Home export is not supported by this backend.");
+
+    Task ImportHomeAsync(
+        Guid workspaceId,
+        WorkspaceRegistration registration,
+        string archivePath,
+        CancellationToken cancellationToken) =>
+        throw new WorkspaceConflictException("Home import is not supported by this backend.");
+
+    Task UpgradeEnvironmentAsync(
+        Guid workspaceId, CancellationToken cancellationToken) =>
+        throw new WorkspaceConflictException("Environment upgrade is not supported by this backend.");
+
+    Task<EnvironmentInfo> EnvironmentInfoAsync(
+        Guid workspaceId, CancellationToken cancellationToken) =>
+        throw new WorkspaceConflictException("Environment info is not supported by this backend.");
 }
+
+internal sealed record EnvironmentInfo(string Label, string Name, long HomeBytes);
+
+internal sealed record MigrationRequest(string? TargetIsolation = null);
+
+internal sealed record MigrationPlan(
+    string CurrentIsolation,
+    string EnvironmentLabel,
+    string EnvironmentName,
+    long HomeBytes,
+    string TargetIsolation,
+    IReadOnlyList<string> Steps);
 
 internal sealed class WorkspaceLocks
 {

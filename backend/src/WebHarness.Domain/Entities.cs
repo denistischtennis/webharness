@@ -46,6 +46,7 @@ public static class ProvisioningPhases
     public const string Skills = "skills";
     public const string Mcps = "mcps";
     public const string Tools = "tools";
+    public const string Migrate = "migrate";
     public const string Ready = "ready";
 }
 

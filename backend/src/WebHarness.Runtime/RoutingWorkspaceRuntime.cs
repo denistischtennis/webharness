@@ -14,15 +14,18 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
     private readonly IWorkspaceRuntime _sandboxes;
     private readonly IWorkspaceRuntime _containers;
     private readonly WorkspaceRegistry _registry;
+    private readonly TimeSpan _runnerVerifyDelay;
 
     public RoutingWorkspaceRuntime(
         IWorkspaceRuntime sandboxes,
         IWorkspaceRuntime containers,
-        WorkspaceRegistry registry)
+        WorkspaceRegistry registry,
+        TimeSpan? runnerVerifyDelay = null)
     {
         _sandboxes = sandboxes;
         _containers = containers;
         _registry = registry;
+        _runnerVerifyDelay = runnerVerifyDelay ?? TimeSpan.FromSeconds(2);
     }
 
     public Task VerifyAsync(CancellationToken cancellationToken) =>
@@ -183,6 +186,142 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
             // Container sweep failures must not keep sandbox workspaces awake.
         }
         return stopped.ToArray();
+    }
+
+    // --- Migration / upgrade (Batch 8) -------------------------------------
+
+    private IWorkspaceRuntime BackendFor(string isolation) =>
+        isolation == "container" ? _containers : _sandboxes;
+
+    public async Task<MigrationPlan> PlanMigrationAsync(
+        Guid workspaceId, CancellationToken cancellationToken)
+    {
+        if (!_registry.TryGet(workspaceId, out var registration))
+        {
+            throw new WorkspaceConflictException("Workspace is not registered.");
+        }
+
+        var source = BackendFor(registration.Isolation);
+        var targetIsolation = registration.Isolation == "container" ? "sandbox" : "container";
+        var target = BackendFor(targetIsolation);
+        var current = await source.EnvironmentInfoAsync(workspaceId, cancellationToken);
+        var targetInfo = await target.EnvironmentInfoAsync(workspaceId, cancellationToken);
+        var steps = new[]
+        {
+            "Stop the workspace",
+            "Export its home directory (files and native harness history)",
+            $"Create the {targetIsolation} environment ({targetInfo.Label} {targetInfo.Name})",
+            "Import the home directory",
+            "Start the workspace and verify the runner",
+            "Delete the old environment",
+        };
+        return new MigrationPlan(
+            registration.Isolation,
+            current.Label,
+            current.Name,
+            current.HomeBytes,
+            targetIsolation,
+            steps);
+    }
+
+    public async Task MigrateAsync(
+        Guid workspaceId, MigrationRequest request, CancellationToken cancellationToken)
+    {
+        if (!_registry.TryGet(workspaceId, out var registration))
+        {
+            throw new WorkspaceConflictException("Workspace is not registered.");
+        }
+
+        var targetIsolation = request.TargetIsolation ?? registration.Isolation;
+        if (targetIsolation is not ("sandbox" or "container"))
+        {
+            throw new WorkspaceConflictException(
+                "Target isolation must be sandbox or container.");
+        }
+
+        var source = BackendFor(registration.Isolation);
+        var target = BackendFor(targetIsolation);
+        if (targetIsolation == registration.Isolation)
+        {
+            await source.UpgradeEnvironmentAsync(workspaceId, cancellationToken);
+            await VerifyRunnerAsync(source, workspaceId, cancellationToken);
+            return;
+        }
+
+        var tempDirectory = Path.Combine(
+            Path.GetTempPath(), "wh-migrate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        var archive = Path.Combine(tempDirectory, "home.tar.gz");
+        var migrated = registration with { Isolation = targetIsolation };
+        var imported = false;
+        try
+        {
+            await source.StopAsync(workspaceId, cancellationToken);
+            await source.ExportHomeAsync(workspaceId, archive, cancellationToken);
+            _registry.Register(migrated);
+            await target.ImportHomeAsync(workspaceId, migrated, archive, cancellationToken);
+            imported = true;
+            await target.StartAsync(workspaceId, cancellationToken);
+            await VerifyRunnerAsync(target, workspaceId, cancellationToken);
+            try
+            {
+                await source.DeleteAsync(workspaceId, cancellationToken);
+            }
+            catch (Exception exception) when (
+                exception is not OperationCanceledException)
+            {
+                Console.Error.WriteLine(
+                    $"warning: migrated workspace {workspaceId:D} but deleting the " +
+                    $"source {registration.Isolation} environment failed: {exception.Message}");
+            }
+
+            // The source driver's delete also removes the shared registry
+            // entry; restore the migrated registration afterwards.
+            _registry.Register(migrated);
+        }
+        catch
+        {
+            if (imported || _registry.IsolationOf(workspaceId) == targetIsolation)
+            {
+                try
+                {
+                    await target.DeleteAsync(workspaceId, cancellationToken);
+                }
+                catch (Exception)
+                {
+                    // Best-effort rollback: the original environment is kept.
+                }
+            }
+
+            _registry.Register(registration);
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException)
+            {
+                // Temp cleanup is best-effort; the OS reaps /tmp eventually.
+            }
+        }
+    }
+
+    private async Task VerifyRunnerAsync(
+        IWorkspaceRuntime driver, Guid workspaceId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 45; attempt++)
+        {
+            var diagnostic = await driver.DiagnosticAsync(workspaceId, cancellationToken);
+            if (diagnostic.Runner == RunnerStatus.Ok) return;
+            await Task.Delay(_runnerVerifyDelay, cancellationToken);
+        }
+
+        throw new WorkspaceConflictException(
+            "The workspace runner did not become ready after migration.");
     }
 
     public void Dispose() => Close();

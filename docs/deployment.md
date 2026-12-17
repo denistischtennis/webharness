@@ -366,9 +366,38 @@ A sandbox has a working nested Docker engine and root access, so services and
 images can be built inside it. A container workspace has no nested engine.
 Custom per-workspace image builds and activation are not supported: sandbox
 workspaces use the prepared template and container workspaces use
-`WH_CONTAINER_IMAGE`, so changing either requires recreating affected
-workspaces. Rotating `WH_GATEWAY_SECRET` does not require recreation — see
+`WH_CONTAINER_IMAGE`. Existing workspaces adopt a rebuilt template/image via
+the upgrade flow below instead of recreation. Rotating
+`WH_GATEWAY_SECRET` does not require recreation either — see
 [Rotating secrets](#rotating-secrets).
+
+## Workspace environment upgrades and isolation migration
+
+Existing workspaces can adopt a rebuilt template/image or switch isolation
+type without losing files or native harness history, from **Workspaces →
+Settings → Environment** (the dialog shows a dry-run plan first: current
+environment, target, home-directory size, and the steps that will run).
+
+- **Upgrade in place** rebuilds the environment from the operator’s current
+  `WH_CONTAINER_IMAGE` or `WH_SBX_TEMPLATE`: containers are recreated against
+  the same volume (a rebuilt sidecar follows automatically), sandboxes are
+  exported, recreated from the new template, and re-imported. Publish the new
+  image/template first — the runtime resolves it at upgrade time, no runtime
+  restart needed for containers.
+- **Isolation migration** (sandbox ↔ container) stops the workspace, exports
+  `/home/node` as a gzipped tar, creates the target environment, imports the
+  archive (sandbox imports are re-owned to the `agent` user, since container
+  homes are root-owned), starts it, and verifies the runner responds before
+  the stored isolation flips and the old environment is deleted. Ports, VPN
+  attachment, sessions, and native history carry over.
+- Failure handling is conservative: if any step before verification fails,
+  the target environment is deleted, the original is kept (stopped), and the
+  workspace is left in the `failed` provisioning state with the error shown.
+  The old environment is deleted only after the new runner answers healthily.
+- Very large homes make export/import slow: the copy runs inside the
+  workspace command timeout (`WH_CONTAINER_COMMAND_TIMEOUT_MS` for Docker
+  throwaway containers); raise it for multi-gigabyte homes. `scripts/smoke-runtime.sh --migrate`
+  exercises the full round-trip against throwaway infrastructure.
 
 ## Workspace VPN
 
@@ -499,9 +528,10 @@ scripts/sbx-template.sh workspace-harness-sbx:local
 
 Restart gateway, runtime, and API in that order. Existing workspaces keep their
 own storage and continue on their current template or image until they are
-recreated; they are not migrated automatically. Rebuild the template after any
-change to the sandbox runner bundle, and rebuild `workspace-harness:local` after
-any change used by container workspaces.
+upgraded in place (Settings → Environment) or recreated; they are not migrated
+automatically. Rebuild the template after any change to the sandbox runner
+bundle, and rebuild `workspace-harness:local` after any change used by
+container workspaces.
 
 Always restart both API and runtime after an update that changes account or
 workspace routes. Serving a new `dist/` with an old API process can produce a

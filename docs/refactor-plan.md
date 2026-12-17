@@ -246,6 +246,8 @@ after bundle upgrade; rollback path (existing bundle rollback) still works.
 
 ## Batch 8 — Lifecycle upgrades (no more delete-and-recreate) · size L (~1–2 weeks, depends on 4)
 
+_Status: done 2026-12-17. Container image upgrade recreates only the workspace container against the same volume (runtime re-resolves the image id; the VPN sidecar follows via its image hash). Sandbox template upgrade and sandbox↔container isolation migration share one export/import pipeline (stop → gzipped-tar export of `/home/node` → create target environment → import (re-owned to `agent` for sandbox targets) → start → verify runner → delete source; failures before verification roll back to the untouched original). The API orchestrates with a provisioning barrier and flips the stored isolation only after runtime verification; the settings dialog offers upgrade/migrate with a dry-run plan (environment, home size, steps). Verified live via `scripts/smoke-runtime.sh --migrate` (container → sandbox → container round-trip plus in-place upgrade). Two bugs found and fixed by the smoke harness: workspace-image throwaway containers must override the runner ENTRYPOINT (and run as root), and `du` output parsing must split on tabs._
+
 1. **Container image upgrade in place:** stop workspace, recreate its container
    from the new `WH_CONTAINER_IMAGE` against the same volume/network/sidecar
    rules, verify runner readiness, commit the new image id to registration.

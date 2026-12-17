@@ -173,6 +173,23 @@ public sealed class WorkspaceService(
         return true;
     }
 
+    /// <summary>
+    /// Flips the stored isolation after the runtime has migrated the
+    /// environment (see the migrate endpoint orchestration in the API).
+    /// </summary>
+    public async Task<bool> SetIsolationAsync(
+        Actor actor,
+        Guid id,
+        string isolation,
+        CancellationToken cancellationToken)
+    {
+        var workspace = await FindAccessibleAsync(actor, id, cancellationToken);
+        if (workspace is null) return false;
+        workspace.Isolation = isolation;
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<bool> SetPortsAsync(
         Actor actor,
         Guid id,

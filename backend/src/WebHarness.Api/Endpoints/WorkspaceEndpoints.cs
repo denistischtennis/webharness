@@ -45,6 +45,8 @@ internal static partial class WorkspaceEndpoints
         app.MapPost("/api/workspaces/{id}/ports", SetPortsAsync);
         app.MapPost("/api/workspaces/{id}/stop", StopWorkspaceAsync);
         app.MapPost("/api/workspaces/{id}/delete", DeleteWorkspaceAsync);
+        app.MapGet("/api/workspaces/{id}/migrate/plan", GetMigrationPlanAsync);
+        app.MapPost("/api/workspaces/{id}/migrate", MigrateWorkspaceAsync);
         app.MapPost("/api/workspaces/{id}/sessions", CreateSessionAsync);
         app.MapGet("/api/workspaces/{id}/usage", GetWorkspaceUsageAsync);
         app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/rename", RenameSessionAsync);
@@ -487,6 +489,165 @@ internal static partial class WorkspaceEndpoints
             LogModelBindingCleanupFailed(logger, exception, exception.Message);
         }
         await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task GetMigrationPlanAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        if (id is null ||
+            await workspaceSvc.WorkspaceAsync(actor, id.Value, context.RequestAborted) is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+
+        if (!await operations.RegisterAsync(
+                actor, id.Value, requireReady: false, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace migration plan could not be loaded.");
+            return;
+        }
+
+        var result = await runtime.CallJsonAsync(
+            HttpMethod.Get, $"/api/workspaces/{id:D}/migrate/plan", null,
+            context.RequestAborted);
+        if (!result.Ok || result.Json is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace migration plan could not be loaded.");
+            return;
+        }
+
+        await ApiSupport.JsonAsync(context, result.Json.Value);
+    }
+
+    private static async Task MigrateWorkspaceAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountService>();
+        var workspaceSvc = context.RequestServices.GetRequiredService<WorkspaceService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        if (id is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+
+        var (ok, input) = await ApiSupport.ReadJsonAsync<MigrateWorkspaceRequest>(context);
+        if (!ok || input is null ||
+            (input.TargetIsolation is not null &&
+             input.TargetIsolation is not ("sandbox" or "container")))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid migration request.");
+            return;
+        }
+
+        var workspace = await workspaceSvc.WorkspaceAsync(
+            actor, id.Value, context.RequestAborted);
+        if (workspace is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+
+        if (input.TargetIsolation == workspace.Isolation)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                $"Workspace already uses {workspace.Isolation} isolation; " +
+                "omit targetIsolation to upgrade its environment in place.");
+            return;
+        }
+
+        if (workspace.Provisioning.State != ProvisioningStates.Ready)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status409Conflict,
+                "Wait for workspace provisioning to finish before migrating.");
+            return;
+        }
+
+        if (await operations.WorkspaceBusyAsync(id.Value, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status409Conflict,
+                "Wait for active sessions before migrating the workspace.");
+            return;
+        }
+
+        if (!await operations.RegisterAsync(
+                actor, id.Value, requireReady: false, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace could not be registered for migration.");
+            return;
+        }
+
+        // Barrier first: provisioning state blocks workspace operations while
+        // the runtime swaps environments underneath the stored isolation.
+        await workspaceSvc.SetProvisioningAsync(
+            id.Value, ProvisioningStates.Provisioning, ProvisioningPhases.Migrate,
+            null, context.RequestAborted);
+        try
+        {
+            var result = await runtime.CallJsonAsync(
+                HttpMethod.Post, $"/api/workspaces/{id:D}/migrate",
+                new MigrateWorkspaceRequest(input.TargetIsolation),
+                context.RequestAborted, TimeSpan.FromMinutes(30));
+            if (!result.Ok)
+            {
+                throw new InvalidOperationException(
+                    result.Json is { } errorJson &&
+                    errorJson.TryGetProperty("error", out var errorValue)
+                        ? errorValue.GetString() ?? "Migration failed."
+                        : "Migration failed.");
+            }
+
+            if (input.TargetIsolation is not null &&
+                input.TargetIsolation != workspace.Isolation)
+            {
+                await workspaceSvc.SetIsolationAsync(
+                    actor, id.Value, input.TargetIsolation, context.RequestAborted);
+            }
+
+            await workspaceSvc.SetProvisioningAsync(
+                id.Value, ProvisioningStates.Ready, ProvisioningPhases.Ready,
+                null, context.RequestAborted);
+            await accounts.AuditAsync(
+                actor.Username, "workspace.migrate", id.Value.ToString("D"),
+                "success", context.RequestAborted);
+            await ApiSupport.NoContentAsync(context);
+        }
+        catch (Exception exception) when (
+            exception is not OperationCanceledException)
+        {
+            await workspaceSvc.SetProvisioningAsync(
+                id.Value, ProvisioningStates.Failed, ProvisioningPhases.Migrate,
+                exception.Message, context.RequestAborted);
+            await accounts.AuditAsync(
+                actor.Username, "workspace.migrate", id.Value.ToString("D"),
+                "failed", context.RequestAborted);
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace migration failed; the original environment was kept where possible.");
+        }
     }
 
     private static async Task CreateSessionAsync(HttpContext context)

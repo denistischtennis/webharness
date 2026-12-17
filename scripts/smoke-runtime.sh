@@ -5,8 +5,9 @@
 # deletes it. This exercises the true sbx/docker lifecycle that the browser
 # fixture (a TS reimplementation) cannot.
 #
-# Usage: scripts/smoke-runtime.sh [--sandbox]
+# Usage: scripts/smoke-runtime.sh [--sandbox] [--migrate]
 #   --sandbox   also smoke a Docker Sandbox (sbx) workspace after the container one
+#   --migrate   migrate the container workspace to sbx and back before deleting it
 #
 # Preconditions: Docker, built Release binaries (dotnet build -c Release),
 # workspace-harness:local image (docker build -t workspace-harness:local .),
@@ -17,9 +18,11 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 sandbox=0
+migrate=0
 for arg in "$@"; do
   case "$arg" in
     --sandbox) sandbox=1 ;;
+    --migrate) migrate=1 ;;
     -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -43,6 +46,10 @@ tmp="$(mktemp -d /tmp/wh-smoke.XXXXXX)"
 pg_name="wh-smoke-pg-$$"
 pids=()
 cleanup() {
+  if [ "${WH_SMOKE_KEEP:-0}" = "1" ]; then
+    echo "WH_SMOKE_KEEP=1: leaving logs in $tmp and container $pg_name running" >&2
+    return
+  fi
   for pid in "${pids[@]:-}"; do
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
@@ -175,6 +182,50 @@ smoke_workspace() {
   harness_state="$(curl -s -b "$cookies" "$api/api/workspaces/$ws_id" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)"
   echo "runtime status: $harness_state"
+
+  if [ "$migrate" -eq 1 ] && [ "$isolation" = "container" ]; then
+    log "Planning migration (container -> sandbox)"
+    local plan_json
+    plan_json="$(curl -s -b "$cookies" "$api/api/workspaces/$ws_id/migrate/plan")"
+    echo "plan: $plan_json"
+    printf '%s' "$plan_json" \
+      | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["currentIsolation"]=="container" and d["targetIsolation"]=="sandbox", d; print("plan:", d["environmentLabel"], d["environmentName"], "homeBytes:", d["homeBytes"])'
+    log "Migrating container workspace to sandbox"
+    local migrate_status migrate_body
+    migrate_body="$(curl -s --max-time 600 -w '\n%{http_code}' -b "$cookies" -H "$origin" \
+      -H 'Content-Type: application/json' -d '{"targetIsolation":"sandbox"}' \
+      "$api/api/workspaces/$ws_id/migrate")"
+    migrate_status="$(printf '%s' "$migrate_body" | tail -1)"
+    printf '%s\n' "$migrate_body" | head -n -1
+    [ "$migrate_status" = "204" ] || die "migration to sandbox failed with HTTP $migrate_status"
+    sbx ls 2>/dev/null | grep -q "wh-$ws_id" || die "sandbox wh-$ws_id missing after migration"
+    if docker ps -a --filter "name=wh-$ws_id" --format '{{.Names}}' | grep -q .; then
+      die "container wh-$ws_id still exists after migrating to sandbox"
+    fi
+    log "Migrating sandbox workspace back to container"
+    migrate_body="$(curl -s --max-time 600 -w '\n%{http_code}' -b "$cookies" -H "$origin" \
+      -H 'Content-Type: application/json' -d '{"targetIsolation":"container"}' \
+      "$api/api/workspaces/$ws_id/migrate")"
+    migrate_status="$(printf '%s' "$migrate_body" | tail -1)"
+    printf '%s\n' "$migrate_body" | head -n -1
+    [ "$migrate_status" = "204" ] || die "migration back to container failed with HTTP $migrate_status"
+    docker ps --filter "name=wh-$ws_id" --format '{{.Names}} {{.Status}}' | grep -q "Up" \
+      || die "container wh-$ws_id not running after migrating back"
+    if sbx ls 2>/dev/null | grep -q "wh-$ws_id"; then
+      die "sandbox wh-$ws_id still exists after migrating back to container"
+    fi
+    log "Container -> sandbox -> container round-trip OK"
+    log "Upgrading the container environment in place (same image)"
+    migrate_body="$(curl -s --max-time 600 -w '\n%{http_code}' -b "$cookies" -H "$origin" \
+      -H 'Content-Type: application/json' -d '{}' \
+      "$api/api/workspaces/$ws_id/migrate")"
+    migrate_status="$(printf '%s' "$migrate_body" | tail -1)"
+    printf '%s\n' "$migrate_body" | head -n -1
+    [ "$migrate_status" = "204" ] || die "in-place upgrade failed with HTTP $migrate_status"
+    docker ps --filter "name=wh-$ws_id" --format '{{.Names}} {{.Status}}' | grep -q "Up" \
+      || die "container wh-$ws_id not running after in-place upgrade"
+    log "In-place upgrade OK"
+  fi
 
   log "Deleting the $isolation workspace"
   local delete_status
