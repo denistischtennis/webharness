@@ -211,6 +211,8 @@ _Status: done 2026-12-17. `ProxyEndpoints` is split into partial files by resour
 
 ## Batch 6 — Frontend structure · size L (~1–2 weeks, parallel-safe with 4/5)
 
+_Status: done 2026-12-17 with one deferral. `portal.tsx` (4,131 lines) is split into the shell/`AccountHome` core (1,244) plus `auth-panel.tsx`, `settings-page.tsx`, `archive-page.tsx`, `extensions-pages.tsx`, `admin-pages.tsx`, and `view.ts` (view/URL state). `chat.tsx` (3,075) is split into the composer/conversation core plus `chat-transcript.tsx` (transcript, tool cards, process view, attachments) and `chat-activity.tsx`. A small data layer (`src/web/resource.ts`: `useResource` + `schedulePolling`) replaces the hand-rolled poll loop in workspace provisioning and the fetch boilerplate in Diagnostics, with unit tests. CSS: the notice/status color rules are consolidated into the base layer (theme duplicates deleted; computed colors verified unchanged at desktop/mobile). Deferred: full retirement of the base/theme/files/changes layer stack — the remaining overrides are entangled with the ompweb-derived component styles and need a dedicated visual-regression pass beyond this batch._
+
 1. **Split god-components:** `portal.tsx` (4,108 lines) into shell/nav,
    account menu, settings domains, admin pages, diagnostics/activity;
    `chat.tsx` (3,075) into transcript, composer, tool-call/activity rendering,

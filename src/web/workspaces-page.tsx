@@ -31,6 +31,7 @@ import {
   parsePortalResponse as parse,
   portalRequest as request,
 } from "./portal-client.ts";
+import { schedulePolling } from "./resource.ts";
 
 type RuntimeStatus = z.infer<typeof runtimeWorkspace>["status"];
 
@@ -61,33 +62,25 @@ function WorkspaceCreationProgress({
   workspaceRef.current = current;
   useEffect(() => {
     if (workspace.provisioning.state !== "provisioning") return;
-    let cancelled = false;
-    let timer = 0;
-    const poll = async () => {
-      try {
+    return schedulePolling(
+      async () => {
         const provisioning = parse(
           workspaceProvisioning,
           await request("GET", `/workspaces/${workspace.id}/provisioning`),
         );
-        if (cancelled) return;
         const next = { ...workspaceRef.current, provisioning };
         setCurrent(next);
-        if (provisioning.state === "provisioning") {
-          timer = window.setTimeout(() => void poll(), 400);
-        } else {
-          settledRef.current(next);
-        }
-      } catch (failure) {
-        if (cancelled) return;
-        errorRef.current(failure);
-        timer = window.setTimeout(() => void poll(), 1_000);
-      }
-    };
-    timer = window.setTimeout(() => void poll(), 400);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+        if (provisioning.state === "provisioning") return "continue";
+        settledRef.current(next);
+        return "stop";
+      },
+      {
+        initialDelayMs: 400,
+        intervalMs: 400,
+        errorIntervalMs: 1_000,
+        onError: (failure) => errorRef.current(failure),
+      },
+    );
   }, [workspace.id, workspace.provisioning.state]);
   const status = current.provisioning;
   const failed = status.state === "failed";

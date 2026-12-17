@@ -26,6 +26,7 @@ import {
   parsePortalResponse as parse,
   portalRequest as request,
 } from "./portal-client.ts";
+import { useResource } from "./resource.ts";
 
 function downloadJson(name: string, value: unknown): void {
   const url = URL.createObjectURL(
@@ -238,21 +239,13 @@ export function ActivityPage({
 }
 
 export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
-  const [report, setReport] = useState<DiagnosticReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try {
-      setReport(diagnosticReport.parse(await request("GET", "/diagnostics")));
-      setError(null);
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Diagnostics could not be loaded.",
-      );
-    }
-  }, []);
-  useEffect(() => void load(), [load]);
+  const {
+    data: report,
+    error,
+    refresh: load,
+  } = useResource(async () =>
+    diagnosticReport.parse(await request("GET", "/diagnostics")),
+  );
   return (
     <Page
       title="Diagnostics"
