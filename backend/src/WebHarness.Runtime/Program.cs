@@ -46,6 +46,10 @@ app.Use(async (context, next) =>
             ? incoming[0]!
             : Guid.NewGuid().ToString("N");
     using var correlation = CorrelationContext.Push(requestId);
+    using var logScope = context.RequestServices
+        .GetRequiredService<ILoggerFactory>()
+        .CreateLogger("WebHarness.Runtime")
+        .BeginScope(new RequestLogScope(requestId));
     try
     {
         await next(context);

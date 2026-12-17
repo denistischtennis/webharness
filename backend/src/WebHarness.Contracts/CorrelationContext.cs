@@ -41,3 +41,13 @@ public static class CorrelationContext
         public void Dispose() => CurrentValue.Value = previous;
     }
 }
+
+/// <summary>
+/// Log scope carrying the correlation id. A dedicated record (rather than a
+/// dictionary) so both the simple console formatter (via ToString) and the
+/// JSON formatter (via properties) render the RequestId usefully.
+/// </summary>
+public sealed record RequestLogScope(string RequestId)
+{
+    public override string ToString() => $"RequestId={RequestId}";
+}

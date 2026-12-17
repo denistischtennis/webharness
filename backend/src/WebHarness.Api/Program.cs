@@ -115,7 +115,7 @@ app.Use(async (context, next) =>
     apiMetrics.RecordHttpRequest();
     using var scope = requestLoggerFactory
         .CreateLogger("WebHarness.Api")
-        .BeginScope(new Dictionary<string, object> { ["RequestId"] = requestId });
+        .BeginScope(new RequestLogScope(requestId));
     using var correlation = CorrelationContext.Push(requestId);
     await next();
 });
