@@ -1,9 +1,8 @@
 # Refactor & Hardening Plan
 
-_Status: batches 0–11 complete (2026-12-17). Decision records from the
-program live in [docs/adr/](adr/README.md). Remaining known follow-ups are
-the deferred CSS layer-stack retirement (Batch 6 note) and endpoint-level
-OpenAPI metadata (ADR 0004)._
+_Status: batches 0–12 complete (2026-12-17). Decision records from the
+program live in [docs/adr/](adr/README.md). Remaining known follow-up is
+endpoint-level OpenAPI metadata (ADR 0004)._
 
 A batched engineering-quality program for webharness: keep the confirmed-good
 boundaries (browser → API → private runtime → runner → ACP; native harness
@@ -317,6 +316,10 @@ _Status: done 2026-12-17 (ADRs 0001–0005, release checklist, program completio
   (AGENTS.md requirement) land _in_ each batch, not at the end.
 - Release checklist: gates, template/image rebuild order, rotation runbook
   reference, rollback tags.
+
+## Batch 12 — CSS unification & Conversation remainder · size M (follow-up to Batch 6)
+
+_Status: done 2026-12-17. The base/theme/files/changes `@layer` stack is retired: `styles-entry.css` is now a single cascade by source order (the same precedence the layer order produced), design tokens are merged into one `:root` in `styles.css` (theme values, which already won under layering), and the duplicate theme `:root` block is deleted. Verified by computed-style probes (13 tokens + 10 component classes identical before/after) and screenshots at desktop/mobile. This removes the class of bug where a later layer silently beat higher-specificity base rules (the Batch 6 notice bug). `ContextControl` also moved out of `chat.tsx` into `chat-context.tsx` (with `downloadText`); the remaining `Conversation` component (~1,870-line file) is one cohesive stateful component whose splitting would need extensive prop drilling for little gain, so it stays._
 
 ## Definition of done (whole program)
 

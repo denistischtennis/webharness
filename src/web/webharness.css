@@ -1,44 +1,4 @@
-/* OMP Midnight surfaces and accent, with semantic status colors. */
-:root {
-  --bg: #000;
-  --bg-panel: #0a0a0c;
-  --bg-hover: #151518;
-  --bg-selected: #202024;
-  --border: #29292e;
-  --text: #f0edf2;
-  --text-muted: #a7a1aa;
-  --text-dim: #716b74;
-  --accent: #ec5bab;
-  --accent-strong: #d9469a;
-  --accent-hover: #f07cbd;
-  --accent-2: #7dd7e8;
-  --user-bg: #111114;
-  --tool-bg: #0a0a0c;
-  --bg-subtle: rgba(255, 255, 255, 0.032);
-  --status-error: #fb7185;
-  --status-success: #6ee7b7;
-  --status-warning: #fbbf24;
-  --status-modified: #f59e0b;
-  --status-renamed: #93c5fd;
-  --on-accent: #fff;
-  --sidebar: var(--bg-panel);
-  --panel: var(--bg-panel);
-  --raised: var(--bg-hover);
-  --muted: var(--text-muted);
-  --warning: var(--status-warning);
-  --danger: var(--status-error);
-  --radius-control: 7px;
-  --radius-card: 10px;
-  --shadow-card:
-    0 1px 2px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.018);
-  --shadow-pop:
-    0 10px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.035);
-  color-scheme: dark;
-  font-family: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  font-size: 14px;
-  background: var(--bg);
-  color: var(--text);
-}
+/* Theme component overrides (tokens live in styles.css :root). */
 
 html,
 body,

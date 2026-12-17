@@ -1,6 +1,8 @@
-@layer base, theme, files, changes;
-
-@import url("./styles.css") layer(base);
-@import url("./webharness.css") layer(theme);
-@import url("./files.css") layer(files);
-@import url("./changes.css") layer(changes);
+/* Single cascade by source order (Batch 12): base styles first, then the
+   theme overrides, then file-explorer and changes panels. There are no
+   @layers anymore — later files win at equal specificity, matching the
+   precedence the old layer order (base, theme, files, changes) produced. */
+@import url("./styles.css");
+@import url("./webharness.css");
+@import url("./files.css");
+@import url("./changes.css");
