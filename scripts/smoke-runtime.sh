@@ -63,7 +63,7 @@ gateway_port="${WH_SMOKE_GATEWAY_PORT:-14320}"
 pg_port="${WH_SMOKE_PG_PORT:-15432}"
 pg_password="$(openssl rand -hex 16)"
 lan_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9][0-9.]*\).*/\1/p')"
-[ -n "$lan_ip" ] || lan_ip="127.0.0.1"
+[ -n "$lan_ip" ] || lan_ip="172.17.0.1"
 
 export DATABASE_URL="postgresql://workspace_harness:$pg_password@127.0.0.1:$pg_port/workspace_harness"
 export WH_STATE_DIR="$tmp/state"

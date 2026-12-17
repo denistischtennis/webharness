@@ -325,6 +325,16 @@ _Status: done 2026-12-17. The base/theme/files/changes `@layer` stack is retired
 
 _Status: done 2026-12-17. All API-layer registrations carry `Produces`/`Accepts` metadata (local extensions emitting the standard metadata interfaces, since the built-in package's extensions conflict with Swashbuckle's OpenApi 3.x); registrations go through the typed minimal-API overloads via a `Delegate` cast so generators can discover them (the overloaded `LoginAsync` is cast via `Func<HttpContext, Task>`). Swashbuckle 11 generates the document in Development only (the built-in generator skips `Func<HttpContext, Task>` handlers); `scripts/generate-openapi.sh` boots the real API against a throwaway PostgreSQL, and `pnpm contracts:openapi` derives `src/shared/generated/api-types.ts` — both artifacts committed, CI drift-checked, and operation responses asserted against the zod schemas. Proxy passthrough and dynamic responses stay schemaless by design. See ADR 0006._
 
+## Batch 14 — CI runtime smoke & data-layer completion · size S (follow-up to Batches 4/6)
+
+_Status: done 2026-12-17. The `runtime-smoke` CI job builds the workspace
+image and runs `scripts/smoke-runtime.sh` (real container lifecycle) on every
+push/PR, closing the gap where browser e2e only exercises the TypeScript
+fixture runtime. `useResource` gained a deps key + promise-returning refresh
+and now also backs the Usage page (replacing its bespoke race-guard logic);
+Activity/admin pages keep their bespoke loaders (interval polling and
+multi-fetch flows)._
+
 ## Definition of done (whole program)
 
 - All gates green on `main`; every batch's acceptance criteria demonstrated

@@ -13,7 +13,6 @@ import {
   type DiagnosticReport,
   diagnosticReport,
   type PublicWorkspace,
-  type UsageReport,
   usageReport,
 } from "../shared/portal.ts";
 import {
@@ -395,36 +394,27 @@ export function UsagePage({
   workspaces: PublicWorkspace[];
   menuButton: ReactNode;
 }) {
-  const [report, setReport] = useState<UsageReport | null>(null);
   const [workspaceId, setWorkspaceId] = useState("");
   const [modelInput, setModelInput] = useState("");
   const [model, setModel] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const requestId = useRef(0);
-  const load = useCallback(async () => {
-    const current = ++requestId.current;
-    try {
-      const next = usageReport.parse(
+  const {
+    data: report,
+    error: loadError,
+    refresh: load,
+  } = useResource(
+    async () =>
+      usageReport.parse(
         await request("POST", "/account/usage", {
           ...(workspaceId ? { workspaceId } : {}),
           ...(model ? { model } : {}),
           limit: 500,
         }),
-      );
-      if (current !== requestId.current) return;
-      setReport(next);
-      setError(null);
-    } catch (failure) {
-      if (current !== requestId.current) return;
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Usage could not be loaded.",
-      );
-    }
-  }, [workspaceId, model]);
-  useEffect(() => void load(), [load]);
+      ),
+    `${workspaceId}\n${model}`,
+  );
+  const error = actionError ?? loadError;
   useEffect(() => {
     const timer = window.setTimeout(() => setModel(modelInput), 250);
     return () => window.clearTimeout(timer);
@@ -440,14 +430,14 @@ export function UsagePage({
     )
       return;
     setDeleting(true);
-    setError(null);
+    setActionError(null);
     try {
       await request("POST", "/account/usage/delete", {
         before: cutoff.toISOString(),
       });
       await load();
     } catch (failure) {
-      setError(
+      setActionError(
         failure instanceof Error
           ? failure.message
           : "Retention could not be applied.",

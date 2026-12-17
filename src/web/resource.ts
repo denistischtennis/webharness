@@ -6,10 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * that fetch once on mount (Diagnostics); pages with filters or partial
  * updates keep their bespoke logic.
  */
-export function useResource<T>(load: () => Promise<T>): {
+export function useResource<T>(
+  load: () => Promise<T>,
+  _depsKey?: string,
+): {
   data: T | null;
   error: string | null;
-  refresh: () => void;
+  refresh: () => Promise<void>;
 } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -17,9 +20,9 @@ export function useResource<T>(load: () => Promise<T>): {
   const loadRef = useRef(load);
   loadRef.current = load;
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((): Promise<void> => {
     const id = ++requestId.current;
-    loadRef.current().then(
+    return loadRef.current().then(
       (result) => {
         if (requestId.current !== id) return;
         setData(result);
@@ -37,7 +40,7 @@ export function useResource<T>(load: () => Promise<T>): {
   }, []);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   return { data, error, refresh };

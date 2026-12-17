@@ -40,6 +40,24 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
+  runtime-smoke:
+    # Real container lifecycle against the actual runtime (the browser
+    # suite's fixture reimplements the runtime protocol in TypeScript).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.405
+      - run: corepack pnpm install --frozen-lockfile
+      - run: dotnet build backend/WebHarness.slnx -c Release
+      - run: docker build -t workspace-harness:local .
+      - run: scripts/smoke-runtime.sh
+
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
