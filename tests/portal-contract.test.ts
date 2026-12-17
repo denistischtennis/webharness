@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { z } from "zod";
+import type { components, paths } from "../src/shared/generated/api-types.ts";
 import type * as Gen from "../src/shared/generated/contracts.ts";
 import type { HarnessDescriptor } from "../src/shared/harness.ts";
 import {
@@ -20,6 +21,7 @@ import {
   type PublicWorkspaceSession,
   portalState,
   type UsageReport,
+  type vpnsResponse,
   type WebVersion,
   type WorkspaceProvisioning,
   webBuildMatchesServer,
@@ -102,6 +104,28 @@ export const contractShapeAssertions = {
   serverVersionExact: true as Exact<
     PortalState["serverVersion"],
     Gen.PortalStateDto["serverVersion"]
+  >,
+  // Operation-level agreement: the OpenAPI responses (generated from the
+  // Produces metadata) must describe the same shapes the zod schemas parse.
+  portalOperation: true as SameKeys<
+    PortalState,
+    paths["/api/portal"]["get"]["responses"]["200"]["content"]["application/json"]
+  >,
+  diagnosticsOperation: true as SameKeys<
+    DiagnosticReport,
+    paths["/api/diagnostics"]["get"]["responses"]["200"]["content"]["application/json"]
+  >,
+  vpnsOperation: true as SameKeys<
+    z.infer<typeof vpnsResponse>,
+    paths["/api/vpns"]["get"]["responses"]["200"]["content"]["application/json"]
+  >,
+  usageOperation: true as SameKeys<
+    UsageReport,
+    paths["/api/account/usage"]["post"]["responses"]["200"]["content"]["application/json"]
+  >,
+  portalOperationSchema: true as Exact<
+    paths["/api/portal"]["get"]["responses"]["200"]["content"]["application/json"],
+    components["schemas"]["PortalStateDto"]
   >,
 };
 

@@ -192,6 +192,10 @@ app.MapDiagnosticsEndpoints();
 app.MapProxyEndpoints();
 if (app.Environment.IsDevelopment())
 {
+    // Built-in generator + WithOpenApi() markers on each registration
+    // (see Endpoints/OpenApiMetadata.cs): the generator only includes
+    // endpoints carrying handler/OpenAPI metadata, which our
+    // Func<HttpContext, Task> handlers otherwise lack.
     app.MapOpenApi();
 }
 

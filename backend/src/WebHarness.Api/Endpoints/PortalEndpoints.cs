@@ -24,13 +24,13 @@ internal static partial class PortalEndpoints
 
     public static void MapPortalEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/portal", GetPortalAsync);
+        app.MapGet("/api/portal", (Delegate)GetPortalAsync).Produces<PortalStateDto>();
         app.MapGet("/api/account/settings", GetAccountSettingsAsync);
-        app.MapPost("/api/account/settings", SaveAccountSettingsAsync);
+        app.MapPost("/api/account/settings", (Delegate)SaveAccountSettingsAsync).Accepts<AccountSettingRequest>("application/json").Produces(204);
         app.MapGet("/api/manifest.webmanifest", SendManifestAsync);
-        app.MapPost("/api/login", LoginAsync);
-        app.MapPost("/api/invitations/redeem", RedeemAsync);
-        app.MapPost("/api/logout", LogoutAsync);
+        app.MapPost("/api/login", (Delegate)(Func<HttpContext, Task>)LoginAsync).Accepts<LoginRequest>("application/json").Produces(204);
+        app.MapPost("/api/invitations/redeem", (Delegate)RedeemAsync).Accepts<RedeemRequest>("application/json").Produces(204);
+        app.MapPost("/api/logout", (Delegate)LogoutAsync).Produces(204);
     }
 
     private static async Task GetPortalAsync(HttpContext context)

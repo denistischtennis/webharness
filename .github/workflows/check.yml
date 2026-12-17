@@ -23,6 +23,10 @@ jobs:
         run: |
           dotnet run --project backend/tools/WebHarness.ContractGen -c Release --no-build
           git diff --exit-code src/shared/generated/contracts.ts
+      - name: OpenAPI drift check
+        run: |
+          corepack pnpm contracts:openapi
+          git diff --exit-code openapi.json src/shared/generated/api-types.ts
       - run: corepack pnpm lint
       - run: corepack pnpm typecheck
       - run: corepack pnpm test

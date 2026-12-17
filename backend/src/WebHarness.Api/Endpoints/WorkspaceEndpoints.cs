@@ -33,27 +33,27 @@ internal static partial class WorkspaceEndpoints
 
     public static void MapWorkspaceEndpoints(this WebApplication app)
     {
-        app.MapPost("/api/workspaces", CreateWorkspaceAsync);
-        app.MapGet("/api/workspaces/{id}/provisioning", GetProvisioningAsync);
-        app.MapPost("/api/workspaces/{id}/auto-stop", SetAutoStopAsync);
-        app.MapPost("/api/workspaces/{id}/vpn", SetWorkspaceVpnAsync);
-        app.MapGet("/api/vpns", ListVpnsAsync);
-        app.MapPost("/api/vpns", CreateVpnAsync);
-        app.MapPost("/api/vpns/{id}/update", UpdateVpnAsync);
-        app.MapPost("/api/vpns/{id}/remove", RemoveVpnAsync);
-        app.MapPost("/api/vpns/{id}/workspaces", AttachVpnAsync);
-        app.MapPost("/api/vpns/{id}/workspaces/remove", DetachVpnAsync);
-        app.MapPost("/api/workspaces/{id}/ports", SetPortsAsync);
-        app.MapPost("/api/workspaces/{id}/stop", StopWorkspaceAsync);
-        app.MapPost("/api/workspaces/{id}/delete", DeleteWorkspaceAsync);
-        app.MapGet("/api/workspaces/{id}/migrate/plan", GetMigrationPlanAsync);
-        app.MapPost("/api/workspaces/{id}/migrate", MigrateWorkspaceAsync);
-        app.MapPost("/api/workspaces/{id}/sessions", CreateSessionAsync);
-        app.MapGet("/api/workspaces/{id}/usage", GetWorkspaceUsageAsync);
-        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/rename", RenameSessionAsync);
-        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/archive", ArchiveSessionAsync);
-        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/restore", RestoreSessionAsync);
-        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/delete", DeleteSessionAsync);
+        app.MapPost("/api/workspaces", (Delegate)CreateWorkspaceAsync).Accepts<CreateWorkspaceRequest>("application/json").Produces<PublicWorkspaceDto>(202);
+        app.MapGet("/api/workspaces/{id}/provisioning", (Delegate)GetProvisioningAsync).Produces<ProvisioningDto>();
+        app.MapPost("/api/workspaces/{id}/auto-stop", (Delegate)SetAutoStopAsync).Accepts<WorkspaceAutoStopRequest>("application/json").Produces(204);
+        app.MapPost("/api/workspaces/{id}/vpn", (Delegate)SetWorkspaceVpnAsync).Accepts<WorkspaceVpnRequest>("application/json").Produces(204);
+        app.MapGet("/api/vpns", (Delegate)ListVpnsAsync).Produces<VpnsResponseDto>();
+        app.MapPost("/api/vpns", (Delegate)CreateVpnAsync).Accepts<CreateVpnRequest>("application/json").Produces<PublicVpnDto>(201);
+        app.MapPost("/api/vpns/{id}/update", (Delegate)UpdateVpnAsync).Accepts<CreateVpnRequest>("application/json").Produces(204);
+        app.MapPost("/api/vpns/{id}/remove", (Delegate)RemoveVpnAsync).Produces(204);
+        app.MapPost("/api/vpns/{id}/workspaces", (Delegate)AttachVpnAsync).Accepts<VpnWorkspaceRequest>("application/json").Produces(204);
+        app.MapPost("/api/vpns/{id}/workspaces/remove", (Delegate)DetachVpnAsync).Accepts<VpnWorkspaceRequest>("application/json").Produces(204);
+        app.MapPost("/api/workspaces/{id}/ports", (Delegate)SetPortsAsync).Accepts<WorkspacePortsRequest>("application/json").Produces(204);
+        app.MapPost("/api/workspaces/{id}/stop", (Delegate)StopWorkspaceAsync).Produces(204);
+        app.MapPost("/api/workspaces/{id}/delete", (Delegate)DeleteWorkspaceAsync).Produces(204);
+        app.MapGet("/api/workspaces/{id}/migrate/plan", (Delegate)GetMigrationPlanAsync).Produces<MigrationPlanDto>();
+        app.MapPost("/api/workspaces/{id}/migrate", (Delegate)MigrateWorkspaceAsync).Accepts<MigrateWorkspaceRequest>("application/json").Produces(204);
+        app.MapPost("/api/workspaces/{id}/sessions", (Delegate)CreateSessionAsync).Accepts<CreateSessionRequest>("application/json").Produces<WorkspaceSessionDto>(201);
+        app.MapGet("/api/workspaces/{id}/usage", (Delegate)GetWorkspaceUsageAsync).Produces<UsageReport>();
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/rename", (Delegate)RenameSessionAsync).Accepts<RenameSessionRequest>("application/json").Produces<WorkspaceSessionDto>();
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/archive", (Delegate)ArchiveSessionAsync).Produces<WorkspaceSessionDto>();
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/restore", (Delegate)RestoreSessionAsync).Produces<WorkspaceSessionDto>();
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/delete", (Delegate)DeleteSessionAsync).Accepts<DeleteSessionRequest>("application/json").Produces(204);
     }
 
     private static async Task CreateWorkspaceAsync(HttpContext context)
@@ -198,7 +198,7 @@ internal static partial class WorkspaceEndpoints
         var actor = await ApiSupport.AuthenticateAsync(context, accounts);
         if (actor is null) return;
         var vpns = await vpnSvc.VpnsAsync(actor, context.RequestAborted);
-        await ApiSupport.JsonAsync(context, new { vpns });
+        await ApiSupport.JsonAsync(context, new VpnsResponseDto(vpns));
     }
 
     private static async Task CreateVpnAsync(HttpContext context)

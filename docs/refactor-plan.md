@@ -1,8 +1,8 @@
 # Refactor & Hardening Plan
 
-_Status: batches 0–12 complete (2026-12-17). Decision records from the
-program live in [docs/adr/](adr/README.md). Remaining known follow-up is
-endpoint-level OpenAPI metadata (ADR 0004)._
+_Status: batches 0–13 complete (2026-12-17). Decision records from the
+program live in [docs/adr/](adr/README.md). Remaining known follow-up is a
+generated typed fetch client on top of the OpenAPI types (ADR 0006)._
 
 A batched engineering-quality program for webharness: keep the confirmed-good
 boundaries (browser → API → private runtime → runner → ACP; native harness
@@ -320,6 +320,10 @@ _Status: done 2026-12-17 (ADRs 0001–0005, release checklist, program completio
 ## Batch 12 — CSS unification & Conversation remainder · size M (follow-up to Batch 6)
 
 _Status: done 2026-12-17. The base/theme/files/changes `@layer` stack is retired: `styles-entry.css` is now a single cascade by source order (the same precedence the layer order produced), design tokens are merged into one `:root` in `styles.css` (theme values, which already won under layering), and the duplicate theme `:root` block is deleted. Verified by computed-style probes (13 tokens + 10 component classes identical before/after) and screenshots at desktop/mobile. This removes the class of bug where a later layer silently beat higher-specificity base rules (the Batch 6 notice bug). `ContextControl` also moved out of `chat.tsx` into `chat-context.tsx` (with `downloadText`); the remaining `Conversation` component (~1,870-line file) is one cohesive stateful component whose splitting would need extensive prop drilling for little gain, so it stays._
+
+## Batch 13 — OpenAPI metadata & generated operation types · size M (follow-up to Batch 3)
+
+_Status: done 2026-12-17. All API-layer registrations carry `Produces`/`Accepts` metadata (local extensions emitting the standard metadata interfaces, since the built-in package's extensions conflict with Swashbuckle's OpenApi 3.x); registrations go through the typed minimal-API overloads via a `Delegate` cast so generators can discover them (the overloaded `LoginAsync` is cast via `Func<HttpContext, Task>`). Swashbuckle 11 generates the document in Development only (the built-in generator skips `Func<HttpContext, Task>` handlers); `scripts/generate-openapi.sh` boots the real API against a throwaway PostgreSQL, and `pnpm contracts:openapi` derives `src/shared/generated/api-types.ts` — both artifacts committed, CI drift-checked, and operation responses asserted against the zod schemas. Proxy passthrough and dynamic responses stay schemaless by design. See ADR 0006._
 
 ## Definition of done (whole program)
 

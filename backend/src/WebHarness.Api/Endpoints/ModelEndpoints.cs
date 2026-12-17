@@ -27,14 +27,14 @@ internal static partial class ModelEndpoints
 
     public static void MapModelEndpoints(this WebApplication app)
     {
-        app.MapPost("/api/account/providers", ConnectProviderAsync);
-        app.MapPost("/api/account/providers/{id}/disconnect", DisconnectProviderAsync);
-        app.MapPost("/api/account/custom-providers", SaveCustomProviderAsync);
-        app.MapPost("/api/account/custom-providers/test", TestCustomProviderAsync);
+        app.MapPost("/api/account/providers", (Delegate)ConnectProviderAsync).Accepts<ProviderConnectRequest>("application/json").Produces(204);
+        app.MapPost("/api/account/providers/{id}/disconnect", (Delegate)DisconnectProviderAsync).Produces(204);
+        app.MapPost("/api/account/custom-providers", (Delegate)SaveCustomProviderAsync).Accepts<CustomProviderRequest>("application/json").Produces(201);
+        app.MapPost("/api/account/custom-providers/test", (Delegate)TestCustomProviderAsync).Accepts<CustomProviderTestRequest>("application/json").Produces<ProviderTestResultDto>();
         app.MapPost(
-            "/api/account/custom-providers/{id}/delete", DeleteCustomProviderAsync);
-        app.MapPost("/api/account/usage", UsageAsync);
-        app.MapPost("/api/account/usage/delete", DeleteUsageAsync);
+            "/api/account/custom-providers/{id}/delete", (Delegate)DeleteCustomProviderAsync).Produces(204);
+        app.MapPost("/api/account/usage", (Delegate)UsageAsync).Accepts<UsageReportRequest>("application/json").Produces<UsageReport>();
+        app.MapPost("/api/account/usage/delete", (Delegate)DeleteUsageAsync).Accepts<UsageDeleteRequest>("application/json").Produces<UsageDeleteResultDto>();
     }
 
     private static async Task ConnectProviderAsync(HttpContext context)
@@ -175,17 +175,15 @@ internal static partial class ModelEndpoints
             }
             using var response = await TestClient.SendAsync(
                 request, context.RequestAborted);
-            await ApiSupport.JsonAsync(context, new
-            {
-                ok = response.IsSuccessStatusCode ||
+            await ApiSupport.JsonAsync(context, new ProviderTestResultDto(
+                response.IsSuccessStatusCode ||
                     (anthropic && (int)response.StatusCode == 404),
-                status = (int?)response.StatusCode,
-            });
+                (int?)response.StatusCode));
         }
         catch (Exception exception) when (
             exception is HttpRequestException or TaskCanceledException or UriFormatException)
         {
-            await ApiSupport.JsonAsync(context, new { ok = false, status = (int?)null });
+            await ApiSupport.JsonAsync(context, new ProviderTestResultDto(false, null));
         }
     }
 
@@ -256,7 +254,7 @@ internal static partial class ModelEndpoints
         await accounts.AuditAsync(
             actor.Username, "account.usage.delete",
             input.Before, "success", context.RequestAborted);
-        await ApiSupport.JsonAsync(context, new { deleted });
+        await ApiSupport.JsonAsync(context, new UsageDeleteResultDto(deleted));
     }
 
     private static async Task<(AccountService Accounts, ModelAccountsService Models,

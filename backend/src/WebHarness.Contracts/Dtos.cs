@@ -172,6 +172,36 @@ public sealed record InviteRequest(string Username);
 
 public sealed record InviteResultDto(string Code, DateTimeOffset ExpiresAt);
 
+public sealed record AdminAccountDto(
+    Guid Id,
+    string Username,
+    string Role,
+    decimal? BudgetUsd,
+    decimal SpendUsd,
+    bool CredentialsActive,
+    bool Disabled,
+    int? WorkspaceLimit,
+    int WorkspaceCount);
+
+public sealed record VpnsResponseDto(IReadOnlyList<PublicVpnDto> Vpns);
+
+public sealed record UsageDeleteResultDto(int Deleted);
+
+public sealed record ProviderTestResultDto(bool Ok, int? Status);
+
+public sealed record AccountBudgetDto(
+    decimal? BudgetUsd,
+    decimal SpendUsd,
+    bool CredentialsActive);
+
+public sealed record MigrationPlanDto(
+    string CurrentIsolation,
+    string EnvironmentLabel,
+    string EnvironmentName,
+    long HomeBytes,
+    string TargetIsolation,
+    IReadOnlyList<string> Steps);
+
 public sealed record AdminAccountRow(
     Guid Id,
     string Username,

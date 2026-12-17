@@ -44,6 +44,12 @@ var roots = new[]
     typeof(UsageReport),
     typeof(UsageEntry),
     typeof(UsageThreshold),
+    typeof(AdminAccountDto),
+    typeof(VpnsResponseDto),
+    typeof(UsageDeleteResultDto),
+    typeof(ProviderTestResultDto),
+    typeof(AccountBudgetDto),
+    typeof(MigrationPlanDto),
 };
 
 var collected = new Dictionary<string, Type>(StringComparer.Ordinal);

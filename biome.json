@@ -9,7 +9,9 @@
       "!!**/test-results",
       "!!**/.workspace-harness",
       "!!defaults/*/skills",
-      "!**/pnpm-lock.yaml"
+      "!**/pnpm-lock.yaml",
+      "!!openapi.json",
+      "!!src/shared/generated"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space" },

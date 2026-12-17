@@ -17,15 +17,15 @@ internal static partial class AdminEndpoints
 
     public static void MapAdminEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/admin/accounts", ListAccountsAsync);
-        app.MapGet("/api/admin/audit", AuditAsync);
-        app.MapPost("/api/admin/invites", InviteAsync);
-        app.MapPost("/api/admin/accounts/{id}/budget", SetBudgetAsync);
-        app.MapPost("/api/admin/accounts/{id}/workspace-limit", SetWorkspaceLimitAsync);
-        app.MapPost("/api/admin/accounts/{id}/disable", DisableAsync);
-        app.MapPost("/api/admin/accounts/{id}/enable", EnableAsync);
-        app.MapPost("/api/admin/accounts/{id}/revoke-model", RevokeModelAsync);
-        app.MapPost("/api/admin/accounts/{id}/restore-model", RestoreModelAsync);
+        app.MapGet("/api/admin/accounts", (Delegate)ListAccountsAsync).Produces<AdminAccountDto[]>();
+        app.MapGet("/api/admin/audit", (Delegate)AuditAsync).Produces<AuditEntryDto[]>();
+        app.MapPost("/api/admin/invites", (Delegate)InviteAsync).Accepts<InviteRequest>("application/json").Produces<InviteResultDto>(201);
+        app.MapPost("/api/admin/accounts/{id}/budget", (Delegate)SetBudgetAsync).Accepts<AccountBudgetRequest>("application/json").Produces<AccountBudgetDto>();
+        app.MapPost("/api/admin/accounts/{id}/workspace-limit", (Delegate)SetWorkspaceLimitAsync).Accepts<AccountWorkspaceLimitRequest>("application/json").Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/disable", (Delegate)DisableAsync).Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/enable", (Delegate)EnableAsync).Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/revoke-model", (Delegate)RevokeModelAsync).Produces(204);
+        app.MapPost("/api/admin/accounts/{id}/restore-model", (Delegate)RestoreModelAsync).Produces(204);
     }
 
     private static async Task ListAccountsAsync(HttpContext context)
@@ -44,18 +44,16 @@ internal static partial class AdminEndpoints
                 var profile = profiles.TryGetValue(row.Id, out var value)
                     ? value
                     : new ModelState(null, 0m, false);
-                return new
-                {
+                return new AdminAccountDto(
                     row.Id,
                     row.Username,
                     row.Role,
-                    budgetUsd = profile.BudgetUsd,
-                    spendUsd = profile.SpendUsd,
-                    credentialsActive = profile.CredentialsActive,
+                    profile.BudgetUsd,
+                    profile.SpendUsd,
+                    profile.CredentialsActive,
                     row.Disabled,
                     row.WorkspaceLimit,
-                    row.WorkspaceCount,
-                };
+                    row.WorkspaceCount);
             }).ToList());
     }
 
@@ -110,12 +108,10 @@ internal static partial class AdminEndpoints
         await accounts.AuditAsync(
             actor.Username, "account.budget.configure", id.Value.ToString("D"),
             "success", context.RequestAborted);
-        await ApiSupport.JsonAsync(context, new
-        {
-            budgetUsd = configured.BudgetUsd,
-            spendUsd = configured.SpendUsd,
-            credentialsActive = configured.CredentialsActive,
-        });
+        await ApiSupport.JsonAsync(context, new AccountBudgetDto(
+            configured.BudgetUsd,
+            configured.SpendUsd,
+            configured.CredentialsActive));
     }
 
     private static async Task SetWorkspaceLimitAsync(HttpContext context)

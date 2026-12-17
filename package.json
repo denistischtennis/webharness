@@ -31,6 +31,7 @@
     "host:cli": "dotnet run --project backend/src/WebHarness.Cli --",
     "build": "vite build && node scripts/write-version.mjs",
     "contracts:generate": "dotnet run --project backend/tools/WebHarness.ContractGen",
+    "contracts:openapi": "bash scripts/generate-openapi.sh && openapi-typescript openapi.json -o src/shared/generated/api-types.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome ci .",
     "format": "biome check --write .",
@@ -65,6 +66,7 @@
     "@types/react-dom": "^19.2.0",
     "@types/react-syntax-highlighter": "^15.5.13",
     "@vitejs/plugin-react": "^5.1.0",
+    "openapi-typescript": "^7.13.0",
     "pg": "^8.23.1",
     "typescript": "~5.9.3",
     "vite": "^7.3.0"

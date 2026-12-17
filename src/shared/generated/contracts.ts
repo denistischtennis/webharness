@@ -3,6 +3,24 @@
 // Do not edit by hand; run: dotnet run --project backend/tools/WebHarness.ContractGen
 // </auto-generated>
 
+export interface AccountBudgetDto {
+  budgetUsd: number | null;
+  spendUsd: number;
+  credentialsActive: boolean;
+}
+
+export interface AdminAccountDto {
+  id: string;
+  username: string;
+  role: string;
+  budgetUsd: number | null;
+  spendUsd: number;
+  credentialsActive: boolean;
+  disabled: boolean;
+  workspaceLimit: number | null;
+  workspaceCount: number;
+}
+
 export interface AdminAccountRow {
   id: string;
   username: string;
@@ -10,6 +28,16 @@ export interface AdminAccountRow {
   disabled: boolean;
   workspaceLimit: number | null;
   workspaceCount: number;
+}
+
+export interface ApiMetricsDto {
+  httpRequests: number;
+  provisioningCompleted: number;
+  provisioningAverageMs: number;
+  workspacesCreated: number;
+  workspacesDeleted: number;
+  sseConnected: number;
+  sseDisconnected: number;
 }
 
 export interface AuditEntryDto {
@@ -32,6 +60,7 @@ export interface DiagnosticReportDto {
   apiVersion: string;
   runtimeVersion: string | null;
   webVersion: WebVersionDto | null;
+  metrics: MetricsDto | null;
 }
 
 export interface DiagnosticWorkspaceDto {
@@ -44,6 +73,14 @@ export interface DiagnosticWorkspaceDto {
   bundleVersion: string | null;
   harnessVersion: string | null;
   mcp: string | null;
+}
+
+export interface GatewayMetricsDto {
+  requests: number;
+  upstreamErrors: number;
+  settlements: number;
+  reservationsReset: number;
+  averageLatencyMs: number;
 }
 
 export interface GlobalMcpDto {
@@ -108,6 +145,21 @@ export interface InviteResultDto {
   expiresAt: string;
 }
 
+export interface MetricsDto {
+  api: ApiMetricsDto;
+  runtime: RuntimeMetricsDto | null;
+  gateway: GatewayMetricsDto | null;
+}
+
+export interface MigrationPlanDto {
+  currentIsolation: string;
+  environmentLabel: string;
+  environmentName: string;
+  homeBytes: number;
+  targetIsolation: string;
+  steps: Array<string>;
+}
+
 export interface ModelDto {
   id: string;
   name: string;
@@ -143,6 +195,11 @@ export interface ProviderDto {
   baseUrl: string;
   apiFormat: string;
   custom: boolean;
+}
+
+export interface ProviderTestResultDto {
+  ok: boolean;
+  status: number | null;
 }
 
 export interface ProvisioningDto {
@@ -193,9 +250,21 @@ export interface PublicWorkspaceDto {
   sessions: Array<WorkspaceSessionDto>;
 }
 
+export interface RuntimeMetricsDto {
+  starts: number;
+  stops: number;
+  deletes: number;
+  idleStops: number;
+  migrations: number;
+}
+
 export interface ToolCommandDto {
   name: string;
   path: string;
+}
+
+export interface UsageDeleteResultDto {
+  deleted: number;
 }
 
 export interface UsageEntry {
@@ -218,6 +287,10 @@ export interface UsageReport {
 export interface UsageThreshold {
   percent: string;
   reached: boolean;
+}
+
+export interface VpnsResponseDto {
+  vpns: Array<PublicVpnDto>;
 }
 
 export interface WebVersionDto {

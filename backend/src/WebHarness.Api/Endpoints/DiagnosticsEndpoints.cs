@@ -15,7 +15,7 @@ internal static class DiagnosticsEndpoints
 {
     public static void MapDiagnosticsEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/diagnostics", DiagnosticsAsync);
+        app.MapGet("/api/diagnostics", (Delegate)DiagnosticsAsync).Produces<DiagnosticReportDto>();
         app.MapGet("/api/activity", ActivityAsync);
     }
 

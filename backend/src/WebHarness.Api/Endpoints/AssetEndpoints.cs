@@ -19,20 +19,20 @@ internal static partial class AssetEndpoints
 
     public static void MapAssetEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/account/skills", ListSkillsAsync);
+        app.MapGet("/api/account/skills", (Delegate)ListSkillsAsync).Produces<GlobalSkillsDto>();
         app.MapGet("/api/account/skills/{name}/download", DownloadSkillAsync);
-        app.MapPost("/api/account/skills", InstallSkillAsync);
-        app.MapPost("/api/account/skills/remove", RemoveSkillAsync);
-        app.MapGet("/api/account/mcps", ListMcpsAsync);
+        app.MapPost("/api/account/skills", (Delegate)InstallSkillAsync).Produces<GlobalSkillsDto>();
+        app.MapPost("/api/account/skills/remove", (Delegate)RemoveSkillAsync).Produces<GlobalSkillsDto>();
+        app.MapGet("/api/account/mcps", (Delegate)ListMcpsAsync).Produces<GlobalMcpsDto>();
         app.MapGet("/api/account/mcps/{id}/download", DownloadMcpAsync);
-        app.MapPost("/api/account/mcps", ConfigureMcpsAsync);
-        app.MapPost("/api/account/mcps/install", InstallMcpAsync);
-        app.MapPost("/api/account/mcps/remove", RemoveMcpAsync);
-        app.MapGet("/api/account/tools", ListToolsAsync);
+        app.MapPost("/api/account/mcps", (Delegate)ConfigureMcpsAsync).Produces<GlobalMcpsDto>();
+        app.MapPost("/api/account/mcps/install", (Delegate)InstallMcpAsync).Produces<GlobalMcpsDto>();
+        app.MapPost("/api/account/mcps/remove", (Delegate)RemoveMcpAsync).Produces<GlobalMcpsDto>();
+        app.MapGet("/api/account/tools", (Delegate)ListToolsAsync).Produces<GlobalToolsDto>();
         app.MapGet("/api/account/tools/{id}/download", DownloadToolAsync);
-        app.MapPost("/api/account/tools", ConfigureToolsAsync);
-        app.MapPut("/api/account/tools/install", InstallToolAsync);
-        app.MapPost("/api/account/tools/remove", RemoveToolAsync);
+        app.MapPost("/api/account/tools", (Delegate)ConfigureToolsAsync).Produces<GlobalToolsDto>();
+        app.MapPut("/api/account/tools/install", (Delegate)InstallToolAsync).Produces<GlobalToolsDto>();
+        app.MapPost("/api/account/tools/remove", (Delegate)RemoveToolAsync).Produces<GlobalToolsDto>();
     }
 
     private static async Task ListSkillsAsync(HttpContext context)
