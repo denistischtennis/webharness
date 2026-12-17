@@ -568,7 +568,7 @@ internal sealed partial class DockerWorkspaceRuntime : IWorkspaceRuntime, IDispo
         if (existing is null)
         {
             await RunDockerAsync(
-                ["network", "create", "--driver", "bridge",
+                ["network", "create", "--driver", "bridge", "--ipv6=false",
                     .. ObjectLabels(workspaceId).SelectMany(
                         label => new[] { "--label", label }),
                     name],

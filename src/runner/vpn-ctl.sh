@@ -59,6 +59,13 @@ allow_pin() {
 if [ "$mode" = "off" ]; then
   # No tunnel attached yet: keep loopback, inbound replies and the configured
   # LAN alive, drop everything else so the workspace cannot reach the internet.
+  # Docker's embedded resolver (127.0.0.11) forwards queries to the host's
+  # upstream resolvers from outside this namespace, which would leak queried
+  # names in cleartext past the killswitch; block it (the model gateway is
+  # reached by its pinned address, never by name).
+  iptables -A OUTPUT -d 127.0.0.11 -p udp --dport 53 -j DROP 2>/dev/null || true
+  iptables -A OUTPUT -d 127.0.0.11 -p tcp --dport 53 -j DROP 2>/dev/null || true
+  ip6tables -P OUTPUT DROP 2>/dev/null || true
   iptables -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
   iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
   for net in $(echo "$lan" | tr ',' ' '); do
@@ -88,7 +95,12 @@ dev="${2:-}"
 [ -n "$gw" ] && [ -n "$dev" ] || die "no default route to anchor the tunnel"
 
 # firewall-first: install accepts, then drop everything else BEFORE dialing,
-# so there is no window where traffic could leave unencrypted
+# so there is no window where traffic could leave unencrypted. The embedded
+# Docker resolver is blocked for the same reason as in off mode: it would
+# forward queries outside the tunnel via the host's upstream resolvers.
+iptables -A OUTPUT -d 127.0.0.11 -p udp --dport 53 -j DROP 2>/dev/null || true
+iptables -A OUTPUT -d 127.0.0.11 -p tcp --dport 53 -j DROP 2>/dev/null || true
+ip6tables -P OUTPUT DROP 2>/dev/null || true
 iptables -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
 iptables -A OUTPUT -o tun0 -j ACCEPT 2>/dev/null || true
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true

@@ -285,11 +285,15 @@ The manager keeps egress control on the host. With the kill switch off, a
 workspace gets a sandbox-scoped allow rule for `**`, because it is an ordinary
 internet client. With the kill switch on and no VPN profile, the only allow rule
 is the model gateway host (plus its resolved addresses); all other egress is
-blocked. With the kill switch on and a profile, the allow rule contains every
-`remote` endpoint in the profile (plus its resolved addresses) and the model
-gateway host. The in-VM OpenVPN client can then be the only way out, and a root
-agent cannot widen the host-side policy. Disabling the kill switch swaps the rule
-back to `**`. `WH_SBX_ALLOW_DEFAULT_EGRESS=1` skips these policy checks and is
+blocked. With the kill switch on and a profile, the sandbox-scoped rule allows
+`**`: the sbx proxy intercepts connects by destination, so restricting a
+tunneled workspace to the profile endpoints produced per-domain approval
+prompts. In that mode the in-VM OpenVPN routing — not the host policy — keeps
+traffic in the tunnel, which protects against accidental egress but not
+against a root process inside the VM (it can stop OpenVPN or flush routes and
+egress directly). See [Workspace VPN](#workspace-vpn); container workspaces
+get the host-enforced variant. Disabling the kill switch swaps the rule back
+to `**`. `WH_SBX_ALLOW_DEFAULT_EGRESS=1` skips these policy checks and is
 only appropriate when network isolation is provided elsewhere.
 
 Set `WH_GLOBAL_TOOLS_ROOT` when using global Tool packages: its per-account
@@ -361,19 +365,41 @@ Tunneled container workspaces resolve names through the provider DNS declared
 by `WH_CONTAINER_VPN_DNS` or the profile's `dhcp-option DNS`. The runtime
 rewrites the workspace resolver to that address after start and the sidecar
 permits only that resolver through the tunnel. If neither source declares a
-resolver, Docker's embedded resolver stays in use; configure
-`WH_CONTAINER_VPN_DNS` when the provider does not publish it in the profile.
+resolver, name resolution fails closed: the sidecar blocks Docker's embedded
+resolver (`127.0.0.11`) in both modes because Docker forwards its queries to
+the host's upstream resolvers from outside the namespace, which would leak
+queried names in cleartext past the killswitch. Configure
+`WH_CONTAINER_VPN_DNS` when the provider does not publish it in the profile,
+and use an IP-literal `WH_MODEL_GATEWAY_URL` (with the kill switch on and no
+profile there is no working resolver for a gateway hostname).
 The runtime's killswitch pins only IPv4 model-gateway addresses, so a tunneled
 workspace with an IPv6-only gateway URL is rejected instead of leaking.
 
-OpenVPN runs as root inside the sandbox microVM or the container VPN sidecar
-and is subject to the runtime-installed policy. With the kill switch off, a
-workspace is allowed to reach `**`. With the kill switch on and no profile, only
-the model gateway is allowed. With the kill switch on and a profile, only the
-profile's resolved `remote` endpoints and the model gateway are allowed. If
-OpenVPN dies, the policy still permits only those endpoints, so new connections
-fail closed — agent code inside the workspace cannot flush rules or route around
-the tunnel. Disabling the kill switch restores the `**` rule on the next start.
+OpenVPN runs as root inside the sandbox microVM or the container VPN sidecar.
+With the kill switch off, a workspace is allowed to reach `**` in both modes.
+With the kill switch on and no profile, only the model gateway is allowed in
+both modes: the sbx proxy rejects everything else for sandboxes, and the
+container sidecar runs with an `OUTPUT DROP` policy (loopback, established
+replies, configured LANs, and the pinned gateway only).
+
+With a profile attached the modes diverge. For container workspaces the
+sidecar — which owns the shared network namespace — installs its firewall
+before OpenVPN dials (firewall-first), permits only the tunnel, the profile's
+resolved `remote` endpoints, the pinned gateway, configured LANs, and the
+provider resolver, and drops IPv6 egress (`ip6tables` OUTPUT DROP; the
+workspace network is also created with `--ipv6=false`). If OpenVPN dies, the
+rules persist and new connections fail closed; the workspace container has no
+`NET_ADMIN` and a separate PID namespace, so agent code inside it cannot
+flush the rules, kill OpenVPN, or route around the tunnel.
+
+For sandbox workspaces the host rule allows `**` while tunneled (see
+[Sandbox runtime](#sandbox-runtime) for why), so the in-VM OpenVPN routing is
+the only thing keeping traffic in the tunnel. That stops accidental egress
+from ordinary processes, but a root process inside the microVM can stop
+OpenVPN or flush routes and egress directly, and if OpenVPN exits on its own
+the direct route returns — treat the sandbox tunneled kill switch as routing
+guidance under the trusted-code model, not as a boundary against root inside
+the VM. Disabling the kill switch restores the `**` rule on the next start.
 
 The manager resolves every `remote` host so `remote-random` works, and pins
 them in the workspace's `/etc/hosts` so OpenVPN does not need DNS to dial out.
@@ -385,8 +411,9 @@ comes up. Prefer a TCP profile: Docker Sandboxes only forwards UDP after
 `sbx settings set feature.udp-egress true` and a daemon restart. The manager
 normalizes `user:password` credentials to the two-line `auth-user-pass` format.
 
-For container workspaces with an enabled VPN profile, the runtime starts a
-separate `wh-<id>-vpn` sidecar with `NET_ADMIN` and `/dev/net/tun`. The
+For container workspaces with the kill switch on, the runtime starts a
+separate `wh-<id>-vpn` sidecar with `NET_ADMIN` and `/dev/net/tun` (in
+firewall-only mode when no profile is attached). The
 workspace shares the sidecar's network namespace, so OpenVPN and the fail-closed
 firewall apply to workspace traffic, while the workspace container itself never
 receives those capabilities. The sidecar uses the same

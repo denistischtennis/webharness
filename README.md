@@ -36,7 +36,8 @@ Sandboxes microVMs (the default) or plain Docker containers for a trusted team.
 - Optional Docker container workspaces for trusted code when host-kernel
   isolation is acceptable; they use the same workspace image but have weaker
   isolation.
-- Per-workspace OpenVPN egress with a host-enforced, fail-closed kill switch.
+- Per-workspace OpenVPN egress with a fail-closed kill switch (host-enforced
+  for container workspaces and for profile-less sandboxes).
 - An installable app shell, browser notifications, and explicit idle shutdown.
 
 Local Mode has been removed. The browser always talks to the authenticated
@@ -174,9 +175,14 @@ workspaces.
 
 Manage profiles under **VPN**: create one with a name, an `.ovpn` client config,
 and optional `auth-user-pass` credentials, then attach it to workspaces and
-enable it per workspace. The host runtime resolves the profile's `remote`
-endpoints and admits only those plus the model gateway; the policy stays in
-place if OpenVPN dies, so egress fails closed. TCP profiles on port 443 are
+enable it per workspace. For container workspaces a VPN sidecar owns the
+network namespace and drops all egress except the tunnel, the profile's
+resolved `remote` endpoints, and the model gateway; the policy stays in
+place if OpenVPN dies, so egress fails closed. For sandbox workspaces the
+host proxy enforces gateway-only egress while the kill switch is on without
+a profile; while tunneled it allows all destinations and the in-VM OpenVPN
+routing keeps traffic in the tunnel (see the deployment guide for the
+sbx caveat). TCP profiles on port 443 are
 preferred. See [Workspace VPN](docs/deployment.md#workspace-vpn) for the UDP
 limitation, resolver behavior, and kill-switch details.
 
