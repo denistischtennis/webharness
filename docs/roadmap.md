@@ -1,5 +1,7 @@
 # Roadmap
 
+Engineering-quality batches (operability, contract codegen, runtime hardening, structure) are tracked separately in the [Refactor & Hardening Plan](refactor-plan.md).
+
 | Milestone                            | Scope                                                                                                                                                                      | Acceptance                                                                                                                                                                                     |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | M0: Local ACP chat                   | One trusted workspace. Native skills and operator-configured MCP. Browser chat, tool feedback, approvals, cancellation, and reconnect.                                     | Real omp streams in Chromium; an approval survives API restart and a switch to a mobile viewport; rejection produces no side effect; history reloads after runner restart.                     |
