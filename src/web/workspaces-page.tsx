@@ -335,16 +335,6 @@ export function WorkspacesPage({
                 </option>
               </select>
             </label>
-            {isolation === "container" && (
-              <span
-                className="isolation-warning"
-                id={isolationWarningId}
-                role="note"
-              >
-                Container workspaces share the host kernel and are weaker
-                isolation than Docker Sandbox microVMs.
-              </span>
-            )}
             <button
               type="submit"
               className="primary"
@@ -366,6 +356,19 @@ export function WorkspacesPage({
         </>
       }
     >
+      {isolation === "container" && (
+        <div
+          className="notice isolation-warning"
+          id={isolationWarningId}
+          role="note"
+        >
+          <CircleAlert size={16} />
+          <span>
+            Container workspaces share the host kernel and are weaker isolation
+            than Docker Sandbox microVMs.
+          </span>
+        </div>
+      )}
       {error && (
         <div className="notice error" role="alert">
           <CircleAlert size={16} />

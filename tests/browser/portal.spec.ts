@@ -82,7 +82,13 @@ test("selects container isolation, warns accessibly, and fits mobile", async ({
     await page.goto(runtime.url);
     await redeem(page, runtime.invitation);
     const select = page.getByLabel("Isolation");
+    const topbarHeight = () =>
+      page.evaluate(
+        () => document.querySelector(".topbar")?.getBoundingClientRect().height,
+      );
+    const sandboxTopbarHeight = await topbarHeight();
     await select.selectOption("container");
+    await expect.poll(topbarHeight).toBe(sandboxTopbarHeight);
     const warning = page.getByRole("note");
     await expect(warning).toContainText("weaker isolation");
     const warningId = await warning.getAttribute("id");
@@ -104,6 +110,11 @@ test("selects container isolation, warns accessibly, and fits mobile", async ({
         ),
       )
       .toBe(true);
+    const mobileContainerTopbarHeight = await topbarHeight();
+    await select.selectOption("sandbox");
+    await expect.poll(topbarHeight).toBe(mobileContainerTopbarHeight);
+    await select.selectOption("container");
+    await expect.poll(topbarHeight).toBe(mobileContainerTopbarHeight);
     await page.getByRole("button", { name: "New workspace" }).click();
     await expect(
       page.getByRole("textbox", { name: "Message omp" }),

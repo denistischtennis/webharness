@@ -606,6 +606,9 @@ pre {
 .file-tree-error {
   color: var(--status-error);
 }
+.notice.isolation-warning {
+  color: var(--status-warning);
+}
 
 .auth {
   background: var(--bg);

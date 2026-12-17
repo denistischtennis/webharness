@@ -2352,11 +2352,6 @@ select:focus-visible {
   border-color: var(--warning);
   color: var(--warning);
 }
-.isolation-warning {
-  flex: 1 0 100%;
-  color: var(--warning);
-  font-size: 12px;
-}
 .card-actions {
   display: flex;
   gap: 6px;
