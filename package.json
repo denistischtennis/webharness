@@ -43,7 +43,7 @@
     "@fontsource-variable/jetbrains-mono": "5.2.8",
     "@xterm/addon-fit": "0.10.0",
     "@xterm/xterm": "5.5.0",
-    "fastify": "^5.8.0",
+    "fastify": "^5.12.9",
     "jszip": "3.10.2",
     "lucide-react": "^0.577.0",
     "mammoth": "^1.13.0",
