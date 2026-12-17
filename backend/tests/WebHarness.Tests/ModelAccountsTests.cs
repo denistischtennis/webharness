@@ -108,6 +108,50 @@ public sealed class ModelAccountsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PreviousGatewaySecretIsAcceptedDuringRotationOverlap()
+    {
+        var rotated = new ModelAccountsService(
+            _db,
+            Gateway,
+            new AesGcmSecretBox("test-credential-key-with-at-least-32-bytes"),
+            TimeProvider.System,
+            new WebHarnessOptions
+            {
+                GatewaySecret = "rotated-gateway-secret-with-32-bytes!",
+                GatewaySecretPrevious = "test-gateway-secret-with-at-least-32-bytes!",
+                CredentialKey = "test-credential-key-with-at-least-32-bytes",
+            });
+
+        // Keys signed with the previous secret keep working during overlap...
+        var oldKey = _models.WorkspaceKey(_workspaceId);
+        Assert.Equal(
+            _workspaceId,
+            (await rotated.AuthenticateAsync(oldKey, CancellationToken.None)).WorkspaceId);
+        // ...new keys are signed with the current secret...
+        var newKey = rotated.WorkspaceKey(_workspaceId);
+        Assert.Equal(
+            _workspaceId,
+            (await rotated.AuthenticateAsync(newKey, CancellationToken.None)).WorkspaceId);
+        // ...and unrelated secrets are still rejected.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            rotated.AuthenticateAsync(
+                Tokens.WorkspaceKey("unrelated-secret-with-32-bytes!!", _workspaceId),
+                CancellationToken.None));
+
+        Assert.Throws<InvalidOperationException>(() => new ModelAccountsService(
+            _db,
+            Gateway,
+            new AesGcmSecretBox("test-credential-key-with-at-least-32-bytes"),
+            TimeProvider.System,
+            new WebHarnessOptions
+            {
+                GatewaySecret = "rotated-gateway-secret-with-32-bytes!",
+                GatewaySecretPrevious = "rotated-gateway-secret-with-32-bytes!",
+                CredentialKey = "test-credential-key-with-at-least-32-bytes",
+            }));
+    }
+
+    [Fact]
     public async Task WorkspaceCredentialsRejectWrongKeysAndRevokedAccounts()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

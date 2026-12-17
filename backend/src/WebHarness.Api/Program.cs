@@ -22,6 +22,11 @@ var options = WebHarnessOptions.FromConfiguration(builder.Configuration);
 options.ValidateStateDirectory();
 // Validate the gateway credential before the catalog or the listener.
 ModelAccountsService.ValidateSecret(options.GatewaySecret);
+if (options.GatewaySecretPrevious.Length > 0)
+{
+    ModelAccountsService.ValidateSecret(
+        options.GatewaySecretPrevious, "WH_GATEWAY_SECRET_PREVIOUS");
+}
 var gateway = await GatewayConfigLoader.LoadAsync(
     options.ModelsFile, CancellationToken.None);
 var secretBox = new AesGcmSecretBox(options.CredentialKey);

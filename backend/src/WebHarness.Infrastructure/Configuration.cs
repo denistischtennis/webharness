@@ -11,6 +11,12 @@ public sealed class WebHarnessOptions
     public string RuntimeSocket { get; init; } = "";
     public string ModelsFile { get; init; } = "";
     public string GatewaySecret { get; init; } = "";
+
+    /// <summary>
+    /// Previous gateway signing secret accepted only during rotation overlap
+    /// (see docs/deployment.md "Rotating secrets"). Empty when not rotating.
+    /// </summary>
+    public string GatewaySecretPrevious { get; init; } = "";
     public string CredentialKey { get; init; } = "";
     public string StateDir { get; init; } = "";
     public string? GlobalSkillsSource { get; init; }
@@ -111,6 +117,7 @@ public sealed class WebHarnessOptions
                 ? ResolvePath(modelsFile)
                 : "",
             GatewaySecret = Read("WH_GATEWAY_SECRET"),
+            GatewaySecretPrevious = Read("WH_GATEWAY_SECRET_PREVIOUS"),
             CredentialKey = Read("WH_CREDENTIAL_KEY"),
             StateDir = ResolvePath(Read("WH_STATE_DIR", ".workspace-harness")),
             GlobalSkillsSource = Read(

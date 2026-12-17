@@ -18,6 +18,9 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
                            Optional: --sqlite <path> (default: WH_STATE_DIR/accounts.sqlite)
           create-admin     Create the initial administrator account.
           migrate          Apply EF Core database migrations.
+          rotate-credential-key
+                           Re-seal provider credentials and VPN secrets from
+                           WH_CREDENTIAL_KEY_PREVIOUS to WH_CREDENTIAL_KEY.
 
         create-admin takes one argument: webharness create-admin <username>
         """);
@@ -116,6 +119,56 @@ switch (args[0])
                 Console.Error.WriteLine($"warning: {warning}");
         }
         return 0;
+
+    case "rotate-credential-key":
+        {
+            var previous = configuration["WH_CREDENTIAL_KEY_PREVIOUS"];
+            if (string.IsNullOrWhiteSpace(previous))
+            {
+                Console.Error.WriteLine(
+                    "WH_CREDENTIAL_KEY_PREVIOUS must contain the currently configured credential key.");
+                return 2;
+            }
+            if (string.Equals(previous, options.CredentialKey, StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine(
+                    "WH_CREDENTIAL_KEY_PREVIOUS must differ from WH_CREDENTIAL_KEY.");
+                return 2;
+            }
+
+            ISecretBox oldBox;
+            try
+            {
+                oldBox = new AesGcmSecretBox(previous);
+            }
+            catch (InvalidOperationException exception)
+            {
+                Console.Error.WriteLine(exception.Message);
+                return 2;
+            }
+
+            options.ValidateStateDirectory();
+            await using (var scope = provider.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<WebHarnessDbContext>();
+                await db.Database.MigrateAsync();
+                var newBox = scope.ServiceProvider.GetRequiredService<ISecretBox>();
+                var rotation = new CredentialRotationService(db, oldBox, newBox);
+                try
+                {
+                    var result = await rotation.RotateAsync(CancellationToken.None);
+                    Console.WriteLine(
+                        $"Credential rotation complete: {result.ProviderCredentials} provider credentials, " +
+                        $"{result.VpnValues} VPN values resealed.");
+                }
+                catch (InvalidOperationException exception)
+                {
+                    Console.Error.WriteLine($"Credential rotation failed: {exception.Message}");
+                    return 1;
+                }
+            }
+            return 0;
+        }
 
     default:
         Console.Error.WriteLine($"Unknown command: {args[0]}");

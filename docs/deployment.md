@@ -366,8 +366,8 @@ images can be built inside it. A container workspace has no nested engine.
 Custom per-workspace image builds and activation are not supported: sandbox
 workspaces use the prepared template and container workspaces use
 `WH_CONTAINER_IMAGE`, so changing either requires recreating affected
-workspaces. Rotating `WH_GATEWAY_SECRET` also requires recreating existing
-workspaces.
+workspaces. Rotating `WH_GATEWAY_SECRET` does not require recreation — see
+[Rotating secrets](#rotating-secrets).
 
 ## Workspace VPN
 
@@ -505,6 +505,46 @@ any change used by container workspaces.
 Always restart both API and runtime after an update that changes account or
 workspace routes. Serving a new `dist/` with an old API process can produce a
 new UI that receives `404 Not Found` from routes the old process does not know.
+
+## Rotating secrets
+
+Two secrets protect stored credentials, and they rotate differently.
+
+### Gateway signing secret (`WH_GATEWAY_SECRET`)
+
+Workspace model credentials are HMACs of this secret. Rotating it does **not**
+require recreating workspaces: during a rotation overlap the gateway accepts
+keys signed with either secret, and the runtime injects only the current
+secret into workspaces as they (re)start.
+
+1. Set `WH_GATEWAY_SECRET_PREVIOUS` to the current value and
+   `WH_GATEWAY_SECRET` to the new one (independent, ≥32 bytes, not a template
+   value; the two must differ — startup fails fast otherwise).
+2. Restart gateway, runtime, and API in that order.
+3. Restart each workspace (or let it restart naturally) so it picks up a key
+   signed with the new secret.
+4. Verify model calls succeed, then remove `WH_GATEWAY_SECRET_PREVIOUS` and
+   restart the gateway. Any workspace still presenting an old key fails model
+   calls until it is restarted.
+
+### Credential encryption key (`WH_CREDENTIAL_KEY`)
+
+This key AES-GCM-seals provider API keys and VPN configs/auth at rest.
+Rotation re-seals every value in one transaction:
+
+1. Take a backup first (below). Stop the API and gateway (the runtime never
+   decrypts these values and can stay up).
+2. Set `WH_CREDENTIAL_KEY` to the new key and `WH_CREDENTIAL_KEY_PREVIOUS` to
+   the currently configured key.
+3. Run `corepack pnpm host:cli rotate-credential-key`. It prints how many
+   provider credentials and VPN values were re-sealed. If any value does not
+   open with the previous key the rotation aborts unchanged — re-save that
+   credential through the UI/API (still sealed with the previous key) and
+   retry.
+4. Remove `WH_CREDENTIAL_KEY_PREVIOUS`, start the gateway and API with the new
+   key, and verify a provider still connects. Keep the old key with your
+   backups until the new key is proven; without it, sealed values from before
+   the rotation are unrecoverable.
 
 ## Backups
 

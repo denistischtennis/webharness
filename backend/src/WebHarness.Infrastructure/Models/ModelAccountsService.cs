@@ -46,6 +46,25 @@ public sealed partial class ModelAccountsService(
     private const decimal ReservationUsd = 0.25m;
     private static readonly int[] ThresholdPercents = [50, 80, 95];
     private readonly string _gatewaySecret = ValidateSecret(options.GatewaySecret);
+    private readonly string? _gatewaySecretPrevious = ResolvePreviousSecret(options);
+
+    private static string? ResolvePreviousSecret(WebHarnessOptions options)
+    {
+        if (options.GatewaySecretPrevious.Length == 0)
+        {
+            return null;
+        }
+
+        var previous = ValidateSecret(
+            options.GatewaySecretPrevious, "WH_GATEWAY_SECRET_PREVIOUS");
+        if (string.Equals(previous, options.GatewaySecret, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "WH_GATEWAY_SECRET_PREVIOUS must differ from WH_GATEWAY_SECRET.");
+        }
+
+        return previous;
+    }
 
     [GeneratedRegex("^wh_([0-9a-f-]{36})_([A-Za-z0-9_-]{43})$")]
     private static partial Regex WorkspaceKeyPattern();
@@ -451,14 +470,29 @@ public sealed partial class ModelAccountsService(
     public string WorkspaceKey(Guid workspaceId) =>
         Tokens.WorkspaceKey(_gatewaySecret, workspaceId);
 
-    public static string ValidateSecret(string secret)
+    /// <summary>
+    /// Current secret first, then the previous one while a rotation overlap
+    /// is configured. Workspaces restarted during the overlap receive keys
+    /// signed with the current secret; keys signed with the previous secret
+    /// keep working until the overlap is removed.
+    /// </summary>
+    private IEnumerable<string> AcceptedGatewaySecrets()
+    {
+        yield return _gatewaySecret;
+        if (_gatewaySecretPrevious is not null)
+        {
+            yield return _gatewaySecretPrevious;
+        }
+    }
+
+    public static string ValidateSecret(string secret, string name = "WH_GATEWAY_SECRET")
     {
         if (Encoding.UTF8.GetByteCount(secret) < 32)
             throw new InvalidOperationException(
-                "WH_GATEWAY_SECRET must contain at least 32 bytes.");
+                $"{name} must contain at least 32 bytes.");
         if (secret.StartsWith("change-me", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(
-                "WH_GATEWAY_SECRET must not be the known template value from .env.example.");
+                $"{name} must not be the known template value from .env.example.");
         return secret;
     }
 
@@ -469,11 +503,20 @@ public sealed partial class ModelAccountsService(
         var match = WorkspaceKeyPattern().Match(key);
         if (!match.Success || !Guid.TryParse(match.Groups[1].Value, out var workspaceId))
             throw new InvalidOperationException("Invalid workspace credential.");
-        var expected = WorkspaceKey(workspaceId);
-        var expectedBytes = Encoding.UTF8.GetBytes(expected);
         var suppliedBytes = Encoding.UTF8.GetBytes(key);
-        if (expectedBytes.Length != suppliedBytes.Length ||
-            !CryptographicOperations.FixedTimeEquals(expectedBytes, suppliedBytes))
+        var accepted = false;
+        foreach (var secret in AcceptedGatewaySecrets())
+        {
+            var expectedBytes = Encoding.UTF8.GetBytes(Tokens.WorkspaceKey(secret, workspaceId));
+            if (expectedBytes.Length == suppliedBytes.Length &&
+                CryptographicOperations.FixedTimeEquals(expectedBytes, suppliedBytes))
+            {
+                accepted = true;
+                break;
+            }
+        }
+
+        if (!accepted)
         {
             throw new InvalidOperationException("Invalid workspace credential.");
         }

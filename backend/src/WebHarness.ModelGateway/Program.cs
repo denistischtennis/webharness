@@ -16,6 +16,11 @@ builder.Configuration.AddEnvironmentVariables();
 var options = WebHarnessOptions.FromConfiguration(builder.Configuration);
 // Fail before listening, exactly as the Node entry point did.
 ModelAccountsService.ValidateSecret(options.GatewaySecret);
+if (options.GatewaySecretPrevious.Length > 0)
+{
+    ModelAccountsService.ValidateSecret(
+        options.GatewaySecretPrevious, "WH_GATEWAY_SECRET_PREVIOUS");
+}
 var gateway = await GatewayConfigLoader.LoadAsync(
     options.ModelsFile, CancellationToken.None);
 

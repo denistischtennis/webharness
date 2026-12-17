@@ -112,6 +112,8 @@ version mismatch between a stale `dist` and a new API is visible in the UI.
 
 ## Batch 2 — Secret rotation without recreation · size M (~2–3 days, depends on Batch 1 validation)
 
+_Status: done 2026-12-17._
+
 **Goal:** rotating credentials is an operation, not a rebuild.
 
 1. **Gateway dual-secret acceptance.** `WH_GATEWAY_SECRET_PREVIOUS` (optional):
