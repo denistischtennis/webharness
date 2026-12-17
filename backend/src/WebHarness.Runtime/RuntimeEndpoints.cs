@@ -107,9 +107,11 @@ internal static partial class RuntimeEndpoints
     public static void MapRuntimeEndpoints(
         WebApplication app,
         IWorkspaceRuntime manager,
-        RuntimeOptions options)
+        RuntimeOptions options,
+        RuntimeMetrics metrics)
     {
         app.MapGet("/healthz", () => Results.Text("ok"));
+        app.MapGet("/metrics", () => Results.Json(metrics.Snapshot()));
         app.MapGet(
             "/version",
             () => Results.Json(new { version = BuildInfo.Version }));

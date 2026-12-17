@@ -4,7 +4,7 @@ using WebHarness.Contracts;
 
 namespace WebHarness.Infrastructure.Runtime;
 
-public sealed class LiveConnections
+public sealed class LiveConnections(ApiMetrics metrics)
 {
     private readonly ConcurrentDictionary<long, Entry> _entries = new();
     private long _nextId;
@@ -27,6 +27,7 @@ public sealed class LiveConnections
         var id = Interlocked.Increment(ref _nextId);
         var entry = new Entry(id, actor.Id, actor.Session, cancellation);
         _entries[id] = entry;
+        metrics.RecordSseConnected();
 
         context.Response.OnCompleted(() =>
         {
@@ -50,7 +51,11 @@ public sealed class LiveConnections
 
     private void Remove(long id)
     {
-        if (_entries.TryRemove(id, out var entry)) entry.Dispose();
+        if (_entries.TryRemove(id, out var entry))
+        {
+            entry.Dispose();
+            metrics.RecordSseDisconnected();
+        }
     }
 
     private sealed record Entry(

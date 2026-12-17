@@ -1,9 +1,11 @@
+using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using WebHarness.Contracts;
 using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Models;
@@ -12,6 +14,17 @@ using WebHarness.ModelGateway;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddEnvironmentVariables();
+builder.Logging.ClearProviders();
+if (string.Equals(
+        Environment.GetEnvironmentVariable("WH_LOG_FORMAT"), "json",
+        StringComparison.OrdinalIgnoreCase))
+{
+    builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+}
+else
+{
+    builder.Logging.AddSimpleConsole(options => options.IncludeScopes = true);
+}
 
 var options = WebHarnessOptions.FromConfiguration(builder.Configuration);
 // Fail before listening, exactly as the Node entry point did.
@@ -26,6 +39,7 @@ var gateway = await GatewayConfigLoader.LoadAsync(
 
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton(gateway);
+builder.Services.AddSingleton<GatewayMetrics>();
 builder.Services.AddSingleton<ISecretBox>(new AesGcmSecretBox(options.CredentialKey));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ModelAccountsService>();
@@ -45,6 +59,17 @@ builder.WebHost.ConfigureKestrel(server =>
 builder.WebHost.UseUrls($"http://{options.ModelGatewayHost}:{options.ModelGatewayPort}");
 
 var app = builder.Build();
+
+app.Use(async (context, next) =>
+{
+    var requestId =
+        context.Request.Headers.TryGetValue("X-Request-Id", out var incoming) &&
+        incoming.Count == 1 && CorrelationContext.IsValid(incoming[0])
+            ? incoming[0]!
+            : Guid.NewGuid().ToString("N");
+    using var correlation = CorrelationContext.Push(requestId);
+    await next();
+});
 
 // Any escaping failure keeps the documented error envelope instead of an empty 500.
 app.Use(async (context, next) =>
@@ -87,11 +112,26 @@ await using (var scope = app.Services.CreateAsyncScope())
     await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
     // A gateway-only restart must not strand reservations taken before it died.
     var models = scope.ServiceProvider.GetRequiredService<ModelAccountsService>();
-    await models.ResetReservationsAsync(CancellationToken.None);
+    var resetCount = await models.ResetReservationsAsync(CancellationToken.None);
+    scope.ServiceProvider.GetRequiredService<GatewayMetrics>()
+        .RecordReservationsReset(resetCount);
 }
 
 app.MapGet("/healthz", () => Results.Text("ok"));
 app.MapGet("/version", () => Results.Json(new { version = BuildInfo.Version }));
+app.MapGet("/metrics", (HttpContext context, GatewayMetrics metrics) =>
+{
+    // Loopback-only: workspace networks reach the gateway by LAN address and
+    // must not read operational counters. Null remote address is the
+    // in-process test host, treated as loopback.
+    var remote = context.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote))
+    {
+        return Results.NotFound();
+    }
+
+    return Results.Json(metrics.Snapshot());
+});
 app.MapGet("/readyz", async (WebHarnessDbContext db, CancellationToken cancellationToken) =>
 {
     var database = false;

@@ -122,6 +122,35 @@ public sealed record DiagnosticWorkspaceDto(
     string? HarnessVersion,
     string? Mcp);
 
+public sealed record ApiMetricsDto(
+    long HttpRequests,
+    long ProvisioningCompleted,
+    double ProvisioningAverageMs,
+    long WorkspacesCreated,
+    long WorkspacesDeleted,
+    long SseConnected,
+    long SseDisconnected);
+
+public sealed record RuntimeMetricsDto(
+    long Starts,
+    long Stops,
+    long Deletes,
+    long IdleStops,
+    long Migrations);
+
+public sealed record GatewayMetricsDto(
+    long Requests,
+    long UpstreamErrors,
+    long Settlements,
+    long ReservationsReset,
+    double AverageLatencyMs);
+
+/// <summary>Content-free operational counters from each host process.</summary>
+public sealed record MetricsDto(
+    ApiMetricsDto Api,
+    RuntimeMetricsDto? Runtime,
+    GatewayMetricsDto? Gateway);
+
 public sealed record DiagnosticReportDto(
     DateTimeOffset GeneratedAt,
     string Api,
@@ -132,7 +161,8 @@ public sealed record DiagnosticReportDto(
     IReadOnlyList<DiagnosticWorkspaceDto> Workspaces,
     string ApiVersion,
     string? RuntimeVersion,
-    WebVersionDto? WebVersion);
+    WebVersionDto? WebVersion,
+    MetricsDto? Metrics);
 
 public sealed record LoginRequest(string Username, string Password);
 

@@ -270,6 +270,8 @@ runnable.
 
 ## Batch 9 — Observability · size M (~3–5 days, depends on 4c for metric sources)
 
+_Status: done 2026-12-17. `WH_LOG_FORMAT=json` switches all host processes to structured JSON logs with scopes; every API request carries a correlation id (`X-Request-Id` adopted when valid, else minted) that scopes its log lines and propagates API → runtime over the private socket via `CorrelationContext` (Contracts) + RuntimeClient headers. Content-free counters per process (`ApiMetrics`, `RuntimeMetrics`, `GatewayMetrics`) surface in the authenticated Diagnostics payload and page: HTTP requests, provisioning completions with mean duration, workspace create/delete counts, SSE connect/disconnect (API); starts/stops/deletes/idle-stops/migrations (runtime); requests, upstream errors, settlements, mean proxy latency, startup reservation resets (gateway, whose `/metrics` is loopback-only). Log-site audit found no prompt/secret interpolations. Systemd units gained burst rate limits plus a journald retention example._
+
 - Structured logging option (JSON lines) with correlation scope
   (`requestId`, `workspaceId`, `sessionId`) propagated API → runtime socket →
   runner where the protocol allows; hard rule maintained: no prompts, tool

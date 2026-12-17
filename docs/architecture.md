@@ -147,7 +147,17 @@ every problem (`WebHarnessOptions`, `RuntimeOptions`). Persistent deployments
 run the three host services under the shipped systemd units
 (`deploy/systemd/`), installed and upgraded by `scripts/setup.sh` /
 `scripts/upgrade.sh`, which also republish binaries and regenerate
-`version.env` so the version stamp tracks the checkout.
+`version.env` so the version stamp tracks the checkout. Every API request
+carries a correlation id (`X-Request-Id`, adopted when valid else minted)
+that scopes its log lines and propagates over the private socket to the
+runtime; `WH_LOG_FORMAT=json` switches all host processes to structured JSON
+logs with scopes. Content-free counters (HTTP requests, provisioning
+durations, workspace lifecycle, SSE connect/disconnect on the API; start/
+stop/delete/idle-stop/migration counts on the runtime; request volume,
+upstream errors, settlements, mean latency, and startup reservation resets
+on the gateway) are aggregated into the Diagnostics payload, with the
+gateway’s `/metrics` endpoint restricted to loopback callers. Log sites are
+audited to never interpolate prompts, tool payloads, tokens, or credentials.
 
 ## Trust boundary
 

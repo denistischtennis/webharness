@@ -9,6 +9,7 @@ import {
   type auditEntries,
   createWorkspaceInput,
   type DiagnosticReport,
+  diagnosticReport,
   type inviteResult,
   type ModelCatalog,
   type PortalState,
@@ -181,6 +182,37 @@ test("portal versions default for older API payloads", () => {
   });
   assert.equal(parsed.serverVersion, "unknown");
   assert.equal(parsed.webVersion, null);
+});
+
+test("diagnostic metrics default to null for older API payloads", () => {
+  const base = {
+    generatedAt: "2026-12-17T00:00:00.000Z",
+    api: "ok",
+    database: "ok",
+    runtime: "ok",
+    modelGateway: "ok",
+    nodeVersion: "v24.0.0",
+    workspaces: [],
+  };
+  assert.equal(diagnosticReport.parse(base).metrics, null);
+  const withMetrics = diagnosticReport.parse({
+    ...base,
+    metrics: {
+      api: {
+        httpRequests: 3,
+        provisioningCompleted: 1,
+        provisioningAverageMs: 42,
+        workspacesCreated: 1,
+        workspacesDeleted: 0,
+        sseConnected: 2,
+        sseDisconnected: 1,
+      },
+      runtime: null,
+      gateway: null,
+    },
+  });
+  assert.equal(withMetrics.metrics?.api.httpRequests, 3);
+  assert.equal(withMetrics.metrics?.runtime, null);
 });
 
 test("web build matching only fails when both git SHAs are known and differ", () => {

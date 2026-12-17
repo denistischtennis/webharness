@@ -300,6 +300,67 @@ export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
               <span>{value}</span>
             </section>
           ))}
+          {report.metrics &&
+            (
+              [
+                ["HTTP requests", String(report.metrics.api.httpRequests)],
+                [
+                  "Provisioning completed",
+                  `${report.metrics.api.provisioningCompleted} (avg ${Math.round(report.metrics.api.provisioningAverageMs)} ms)`,
+                ],
+                [
+                  "Workspaces created / deleted",
+                  `${report.metrics.api.workspacesCreated} / ${report.metrics.api.workspacesDeleted}`,
+                ],
+                [
+                  "SSE connected / disconnected",
+                  `${report.metrics.api.sseConnected} / ${report.metrics.api.sseDisconnected}`,
+                ],
+                ...(report.metrics.runtime
+                  ? [
+                      ["Runtime starts", String(report.metrics.runtime.starts)],
+                      ["Runtime stops", String(report.metrics.runtime.stops)],
+                      [
+                        "Runtime idle stops",
+                        String(report.metrics.runtime.idleStops),
+                      ],
+                      [
+                        "Runtime migrations",
+                        String(report.metrics.runtime.migrations),
+                      ],
+                    ]
+                  : []),
+                ...(report.metrics.gateway
+                  ? [
+                      [
+                        "Gateway requests",
+                        String(report.metrics.gateway.requests),
+                      ],
+                      [
+                        "Gateway upstream errors",
+                        String(report.metrics.gateway.upstreamErrors),
+                      ],
+                      [
+                        "Gateway settlements",
+                        String(report.metrics.gateway.settlements),
+                      ],
+                      [
+                        "Gateway avg latency",
+                        `${Math.round(report.metrics.gateway.averageLatencyMs)} ms`,
+                      ],
+                      [
+                        "Reservations reset at startup",
+                        String(report.metrics.gateway.reservationsReset),
+                      ],
+                    ]
+                  : []),
+              ] as const
+            ).map(([label, value]) => (
+              <section className="operation-card" key={label}>
+                <strong>{label}</strong>
+                <span>{value}</span>
+              </section>
+            ))}
           {report.workspaces.map((workspace) => (
             <section className="operation-card wide" key={workspace.id}>
               <h2>{workspace.name}</h2>

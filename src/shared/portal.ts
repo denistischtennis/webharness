@@ -95,6 +95,38 @@ export const diagnosticReport = z.object({
   apiVersion: z.string().default("unknown"),
   runtimeVersion: z.string().nullable().default(null),
   webVersion: webVersion.nullable().default(null),
+  metrics: z
+    .object({
+      api: z.object({
+        httpRequests: z.number(),
+        provisioningCompleted: z.number(),
+        provisioningAverageMs: z.number(),
+        workspacesCreated: z.number(),
+        workspacesDeleted: z.number(),
+        sseConnected: z.number(),
+        sseDisconnected: z.number(),
+      }),
+      runtime: z
+        .object({
+          starts: z.number(),
+          stops: z.number(),
+          deletes: z.number(),
+          idleStops: z.number(),
+          migrations: z.number(),
+        })
+        .nullable(),
+      gateway: z
+        .object({
+          requests: z.number(),
+          upstreamErrors: z.number(),
+          settlements: z.number(),
+          reservationsReset: z.number(),
+          averageLatencyMs: z.number(),
+        })
+        .nullable(),
+    })
+    .nullable()
+    .default(null),
   workspaces: z.array(
     z.object({
       id: workspaceId,

@@ -28,6 +28,8 @@ ProtectSystem=full
 ProtectHome=read-only
 ReadWritePaths=/opt/webharness /tmp
 SyslogIdentifier=webharness-runtime
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=10000
 
 [Install]
 WantedBy=multi-user.target

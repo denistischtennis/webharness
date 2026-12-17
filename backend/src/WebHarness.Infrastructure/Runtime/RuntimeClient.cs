@@ -48,9 +48,21 @@ public sealed class RuntimeClient : IDisposable
     /// <summary>Sends a streaming request without imposing a response deadline.</summary>
     public Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken) =>
-        _http.SendAsync(
+        CancellationToken cancellationToken)
+    {
+        ApplyCorrelationHeader(request);
+        return _http.SendAsync(
             request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+    }
+
+    private static void ApplyCorrelationHeader(HttpRequestMessage request)
+    {
+        if (CorrelationContext.Current is { } requestId &&
+            !request.Headers.Contains("X-Request-Id"))
+        {
+            request.Headers.TryAddWithoutValidation("X-Request-Id", requestId);
+        }
+    }
 
     public async Task<RuntimeResult> CallJsonAsync(
         HttpMethod method,
@@ -63,6 +75,7 @@ public sealed class RuntimeClient : IDisposable
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(30));
         using var request = new HttpRequestMessage(method, path);
+        ApplyCorrelationHeader(request);
         if (body is not null)
         {
             request.Content = new StringContent(
@@ -125,6 +138,7 @@ public static class RuntimeProxy
             "content-type",
             "last-event-id",
             "if-none-match",
+            "x-request-id",
         };
 
     public static async Task ForwardAsync(

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using WebHarness.Domain;
+using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Accounts;
 using WebHarness.Infrastructure.Runtime;
 
@@ -27,7 +28,8 @@ public sealed class ProvisioningJobs
 public sealed partial class ProvisioningWorker(
     ProvisioningJobs queue,
     IServiceScopeFactory scopeFactory,
-    ILogger<ProvisioningWorker> logger) : BackgroundService
+    ILogger<ProvisioningWorker> logger,
+    ApiMetrics metrics) : BackgroundService
 {
     private const int MaxConcurrentProvisioning = 4;
     private readonly SemaphoreSlim _slots = new(MaxConcurrentProvisioning);
@@ -64,10 +66,12 @@ public sealed partial class ProvisioningWorker(
 
     private async Task ProcessAsync(ProvisioningJob job, CancellationToken stoppingToken)
     {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         await using var scope = scopeFactory.CreateAsyncScope();
         var accounts = scope.ServiceProvider.GetRequiredService<WorkspaceService>();
         var operations = scope.ServiceProvider.GetRequiredService<WorkspaceOperations>();
         var phase = ProvisioningPhases.Database;
+        var completed = false;
         try
         {
             await operations.ProvisionAsync(
@@ -87,6 +91,7 @@ public sealed partial class ProvisioningWorker(
                         stoppingToken);
                 },
                 stoppingToken);
+            completed = true;
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -108,6 +113,11 @@ public sealed partial class ProvisioningWorker(
             {
                 LogFailureStateStoredFailed(updateFailure, job.WorkspaceId);
             }
+        }
+
+        if (completed)
+        {
+            metrics.RecordProvisioning(stopwatch.Elapsed);
         }
     }
 

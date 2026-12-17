@@ -5,7 +5,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.FileProviders;
+using WebHarness.Contracts;
 using WebHarness.Api;
 using WebHarness.Api.Endpoints;
 using WebHarness.Infrastructure;
@@ -17,6 +19,17 @@ using WebHarness.Infrastructure.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddEnvironmentVariables();
+builder.Logging.ClearProviders();
+if (string.Equals(
+        Environment.GetEnvironmentVariable("WH_LOG_FORMAT"), "json",
+        StringComparison.OrdinalIgnoreCase))
+{
+    builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+}
+else
+{
+    builder.Logging.AddSimpleConsole(options => options.IncludeScopes = true);
+}
 
 var options = WebHarnessOptions.FromConfiguration(builder.Configuration);
 options.ValidateStateDirectory();
@@ -36,6 +49,7 @@ builder.Services.AddSingleton(gateway);
 builder.Services.AddSingleton<ISecretBox>(secretBox);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PasswordService>();
+builder.Services.AddSingleton<ApiMetrics>();
 builder.Services.AddSingleton<RuntimeClient>();
 builder.Services.AddSingleton<LiveConnections>();
 builder.Services.AddSingleton<LoginLimiter>();
@@ -83,6 +97,28 @@ await using (var startupScope = app.Services.CreateAsyncScope())
             CancellationToken.None);
     }
 }
+
+// Correlation: adopt a valid incoming X-Request-Id or mint one, echo it on
+// the response, count the request, and scope every log line of this request
+// (and downstream runtime calls) with it.
+var apiMetrics = app.Services.GetRequiredService<ApiMetrics>();
+var requestLoggerFactory = app.Services.GetRequiredService<ILoggerFactory>();
+app.Use(async (context, next) =>
+{
+    var requestId =
+        context.Request.Headers.TryGetValue("X-Request-Id", out var incoming) &&
+        incoming.Count == 1 && CorrelationContext.IsValid(incoming[0])
+            ? incoming[0]!
+            : Guid.NewGuid().ToString("N");
+    context.Items["requestId"] = requestId;
+    context.Response.Headers["X-Request-Id"] = requestId;
+    apiMetrics.RecordHttpRequest();
+    using var scope = requestLoggerFactory
+        .CreateLogger("WebHarness.Api")
+        .BeginScope(new Dictionary<string, object> { ["RequestId"] = requestId });
+    using var correlation = CorrelationContext.Push(requestId);
+    await next();
+});
 
 app.UseMiddleware<ApiSecurityMiddleware>();
 

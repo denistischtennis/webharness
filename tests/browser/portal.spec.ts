@@ -174,6 +174,7 @@ test("diagnostics shows api, runtime, and web build versions", async ({
     await expect(page.getByText("API version")).toBeVisible();
     await expect(page.getByText("Runtime version")).toBeVisible();
     await expect(page.getByText("Web version")).toBeVisible();
+    await expect(page.getByText("HTTP requests")).toBeVisible();
     const cards = page.locator(".operation-card");
     await expect(cards.filter({ hasText: "API version" })).toContainText(
       "0.1.0",

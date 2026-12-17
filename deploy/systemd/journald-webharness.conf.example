@@ -1,0 +1,12 @@
+# Example journald caps for hosts running the webharness units.
+# Install as /etc/systemd/journald.conf.d/webharness.conf, then:
+#   sudo systemctl restart systemd-journald
+#
+# The units also self-limit burst logging (LogRateLimitIntervalSec/Burst);
+# these caps bound total journal retention on dedicated hosts.
+
+[Journal]
+SystemMaxUse=500M
+SystemKeepFree=1G
+SystemMaxFileSize=50M
+MaxRetentionSec=30day

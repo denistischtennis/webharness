@@ -47,6 +47,16 @@ has Docker access); the API and gateway can stay on the service user.
 ## Operations
 
 - Logs: `journalctl -u webharness-api -f` (and likewise for the other units).
+  The units rate-limit burst logging (`LogRateLimitIntervalSec/Burst`); for
+  retention caps copy `journald-webharness.conf.example` to
+  `/etc/systemd/journald.conf.d/webharness.conf` and restart
+  `systemd-journald`. Set `WH_LOG_FORMAT=json` in `.env` for structured JSON
+  logs (with the per-request `RequestId` scope on every line); every API
+  response also echoes the correlation id in `X-Request-Id`, and the runtime
+  propagates it over the private socket so one browser action is traceable
+  across processes. EF Core SQL logging is verbose at the default level —
+  for quieter production logs set
+  `Logging__LogLevel__Microsoft.EntityFrameworkCore=Warning` in `.env`.
 - Liveness vs readiness: `/healthz` is a pure liveness probe; `/readyz`
   checks PostgreSQL, the runtime socket, and the gateway catalog and returns
   `503` with per-dependency detail when anything is down.

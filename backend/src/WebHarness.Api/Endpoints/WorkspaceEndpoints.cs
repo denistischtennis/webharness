@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WebHarness.Contracts;
 using WebHarness.Domain;
+using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Accounts;
 using WebHarness.Infrastructure.Models;
 using WebHarness.Infrastructure.Runtime;
@@ -97,6 +98,8 @@ internal static partial class WorkspaceEndpoints
         await queue.EnqueueAsync(
             new ProvisioningJob(workspace.Id, actor.Id, input.Harness),
             context.RequestAborted);
+        context.RequestServices.GetRequiredService<ApiMetrics>()
+            .RecordWorkspaceCreated();
         await ApiSupport.JsonAsync(
             context, workspace, StatusCodes.Status202Accepted);
     }
@@ -488,6 +491,8 @@ internal static partial class WorkspaceEndpoints
         {
             LogModelBindingCleanupFailed(logger, exception, exception.Message);
         }
+        context.RequestServices.GetRequiredService<ApiMetrics>()
+            .RecordWorkspaceDeleted();
         await ApiSupport.NoContentAsync(context);
     }
 

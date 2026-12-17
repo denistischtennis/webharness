@@ -7,12 +7,27 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using WebHarness.Contracts;
 using WebHarness.Runtime;
 
 var options = RuntimeOptions.FromEnvironment();
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Logging.ClearProviders();
-builder.Logging.AddSimpleConsole(console => console.SingleLine = true);
+if (string.Equals(
+        Environment.GetEnvironmentVariable("WH_LOG_FORMAT"), "json",
+        StringComparison.OrdinalIgnoreCase))
+{
+    builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+}
+else
+{
+    builder.Logging.AddSimpleConsole(console =>
+    {
+        console.SingleLine = true;
+        console.IncludeScopes = true;
+    });
+}
+
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
@@ -25,6 +40,12 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 var app = builder.Build();
 app.Use(async (context, next) =>
 {
+    var requestId =
+        context.Request.Headers.TryGetValue("X-Request-Id", out var incoming) &&
+        incoming.Count == 1 && CorrelationContext.IsValid(incoming[0])
+            ? incoming[0]!
+            : Guid.NewGuid().ToString("N");
+    using var correlation = CorrelationContext.Push(requestId);
     try
     {
         await next(context);
@@ -89,8 +110,10 @@ catch (Exception exception) when (
 var sandboxes = new SbxWorkspaceRuntime(
     options.Sbx, options.AllowDefaultEgress, registry);
 using var containers = new DockerWorkspaceRuntime(options.Docker, registry);
-using var manager = new RoutingWorkspaceRuntime(sandboxes, containers, registry);
-RuntimeEndpoints.MapRuntimeEndpoints(app, manager, options);
+var runtimeMetrics = new RuntimeMetrics();
+using var manager = new RoutingWorkspaceRuntime(
+    sandboxes, containers, registry, metrics: runtimeMetrics);
+RuntimeEndpoints.MapRuntimeEndpoints(app, manager, options, runtimeMetrics);
 
 await manager.VerifyAsync(CancellationToken.None);
 await PrepareSocketAsync(options.SocketPath);

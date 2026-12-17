@@ -127,6 +127,12 @@ public sealed class GatewayHttpTests : IAsyncLifetime, IDisposable
         Assert.Contains("\"status\":\"ready\"", readyJson);
         Assert.Contains("\"database\":true", readyJson);
         Assert.Contains("\"gatewayCatalog\":true", readyJson);
+
+        var metrics = await client.GetAsync("/metrics");
+        Assert.Equal(HttpStatusCode.OK, metrics.StatusCode);
+        var metricsJson = await metrics.Content.ReadAsStringAsync();
+        Assert.Contains("\"requests\":", metricsJson);
+        Assert.Contains("\"reservationsReset\":", metricsJson);
     }
 
     [Fact]

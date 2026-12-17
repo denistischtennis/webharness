@@ -15,17 +15,20 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
     private readonly IWorkspaceRuntime _containers;
     private readonly WorkspaceRegistry _registry;
     private readonly TimeSpan _runnerVerifyDelay;
+    private readonly RuntimeMetrics _metrics;
 
     public RoutingWorkspaceRuntime(
         IWorkspaceRuntime sandboxes,
         IWorkspaceRuntime containers,
         WorkspaceRegistry registry,
-        TimeSpan? runnerVerifyDelay = null)
+        TimeSpan? runnerVerifyDelay = null,
+        RuntimeMetrics? metrics = null)
     {
         _sandboxes = sandboxes;
         _containers = containers;
         _registry = registry;
         _runnerVerifyDelay = runnerVerifyDelay ?? TimeSpan.FromSeconds(2);
+        _metrics = metrics ?? new RuntimeMetrics();
     }
 
     public Task VerifyAsync(CancellationToken cancellationToken) =>
@@ -75,10 +78,14 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
         CancellationToken cancellationToken) =>
         Optional(workspaceId).DiagnosticAsync(workspaceId, cancellationToken);
 
-    public Task<WorkspaceStatus> StartAsync(
+    public async Task<WorkspaceStatus> StartAsync(
         Guid workspaceId,
-        CancellationToken cancellationToken) =>
-        Required(workspaceId).StartAsync(workspaceId, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var result = await Required(workspaceId).StartAsync(workspaceId, cancellationToken);
+        _metrics.RecordStart();
+        return result;
+    }
 
     public Task WaitUntilReadyAsync(
         Guid workspaceId,
@@ -93,10 +100,14 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
         Required(workspaceId).WaitUntilRunnerReadyAsync(
             workspaceId, cancellationToken);
 
-    public Task<WorkspaceStatus> StopAsync(
+    public async Task<WorkspaceStatus> StopAsync(
         Guid workspaceId,
-        CancellationToken cancellationToken) =>
-        Required(workspaceId).StopAsync(workspaceId, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var result = await Required(workspaceId).StopAsync(workspaceId, cancellationToken);
+        _metrics.RecordStop();
+        return result;
+    }
 
     public async Task DeleteAsync(
         Guid workspaceId,
@@ -131,6 +142,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
             }
             if (!any && first is not null) throw first;
         }
+        _metrics.RecordDelete();
         _registry.Remove(workspaceId);
     }
 
@@ -185,6 +197,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
         {
             // Container sweep failures must not keep sandbox workspaces awake.
         }
+        _metrics.RecordIdleStops(stopped.Count);
         return stopped.ToArray();
     }
 
@@ -245,6 +258,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
         {
             await source.UpgradeEnvironmentAsync(workspaceId, cancellationToken);
             await VerifyRunnerAsync(source, workspaceId, cancellationToken);
+            _metrics.RecordMigration();
             return;
         }
 
@@ -278,6 +292,7 @@ internal sealed class RoutingWorkspaceRuntime : IWorkspaceRuntime, IDisposable
             // The source driver's delete also removes the shared registry
             // entry; restore the migrated registration afterwards.
             _registry.Register(migrated);
+            _metrics.RecordMigration();
         }
         catch
         {

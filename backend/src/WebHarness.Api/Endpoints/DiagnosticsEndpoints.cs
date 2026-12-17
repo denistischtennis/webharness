@@ -68,6 +68,13 @@ internal static class DiagnosticsEndpoints
         var healthy = await models.HealthyAsync(context.RequestAborted);
         var runtimeVersion = await runtime.CallJsonAsync(
             HttpMethod.Get, "/version", null, context.RequestAborted, TimeSpan.FromSeconds(2));
+        var runtimeMetricsResult = await runtime.CallJsonAsync(
+            HttpMethod.Get, "/metrics", null, context.RequestAborted, TimeSpan.FromSeconds(2));
+        var gatewayMetrics = await FetchGatewayMetricsAsync(context);
+        var metrics = new MetricsDto(
+            context.RequestServices.GetRequiredService<ApiMetrics>().Snapshot(),
+            ParseRuntimeMetrics(runtimeMetricsResult),
+            gatewayMetrics);
         await ApiSupport.JsonAsync(context, new DiagnosticReportDto(
             DateTimeOffset.UtcNow,
             "ok",
@@ -78,8 +85,55 @@ internal static class DiagnosticsEndpoints
             reports,
             BuildInfo.Version,
             StringValue(runtimeVersion.Json, "version"),
-            WebVersionReader.Read()));
+            WebVersionReader.Read(),
+            metrics));
     }
+
+    private static RuntimeMetricsDto? ParseRuntimeMetrics(RuntimeResult result) =>
+        result.Ok && result.Json is { } payload
+            ? new RuntimeMetricsDto(
+                LongValue(payload, "starts"),
+                LongValue(payload, "stops"),
+                LongValue(payload, "deletes"),
+                LongValue(payload, "idleStops"),
+                LongValue(payload, "migrations"))
+            : null;
+
+    private static async Task<GatewayMetricsDto?> FetchGatewayMetricsAsync(
+        HttpContext context)
+    {
+        var options = context.RequestServices.GetRequiredService<WebHarnessOptions>();
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+            var text = await http.GetStringAsync(
+                $"http://127.0.0.1:{options.ModelGatewayPort}/metrics",
+                context.RequestAborted);
+            using var document = JsonDocument.Parse(text);
+            var payload = document.RootElement;
+            return new GatewayMetricsDto(
+                LongValue(payload, "requests"),
+                LongValue(payload, "upstreamErrors"),
+                LongValue(payload, "settlements"),
+                LongValue(payload, "reservationsReset"),
+                DoubleValue(payload, "averageLatencyMs"));
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static long LongValue(JsonElement data, string name) =>
+        data.TryGetProperty(name, out var value) && value.TryGetInt64(out var number)
+            ? number
+            : 0;
+
+    private static double DoubleValue(JsonElement data, string name) =>
+        data.TryGetProperty(name, out var value) && value.TryGetDouble(out var number)
+            ? number
+            : 0;
 
     private static async Task ActivityAsync(HttpContext context)
     {

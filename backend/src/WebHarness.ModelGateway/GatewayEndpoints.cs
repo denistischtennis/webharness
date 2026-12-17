@@ -121,6 +121,8 @@ internal static class GatewayEndpoints
 
     private static async Task ProxyAsync(HttpContext context, string route)
     {
+        var metrics = context.RequestServices.GetRequiredService<GatewayMetrics>();
+        using var _requestScope = metrics.BeginRequest();
         // Fastify rejected unregistered media types before any handler ran.
         var requestContentType = context.Request.ContentType?.Split(';')[0].Trim();
         if (!string.Equals(requestContentType, "application/json", StringComparison.OrdinalIgnoreCase))
@@ -278,6 +280,7 @@ internal static class GatewayEndpoints
                         inputTokens,
                         outputTokens,
                         CancellationToken.None);
+                    metrics.RecordSettlement();
                     return;
                 }
                 catch (Exception exception) when (
@@ -356,6 +359,7 @@ internal static class GatewayEndpoints
             await SettleAsync(0, null, null);
             if (!context.RequestAborted.IsCancellationRequested)
             {
+                metrics.RecordUpstreamError();
                 await DenyAsync(
                     context,
                     StatusCodes.Status502BadGateway,
@@ -366,6 +370,7 @@ internal static class GatewayEndpoints
         catch (HttpRequestException)
         {
             await SettleAsync(0, null, null);
+            metrics.RecordUpstreamError();
             await DenyAsync(
                 context,
                 StatusCodes.Status502BadGateway,
@@ -375,6 +380,7 @@ internal static class GatewayEndpoints
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             await SettleAsync(0, null, null);
+            metrics.RecordUpstreamError();
             await DenyAsync(
                 context,
                 StatusCodes.Status502BadGateway,
@@ -383,6 +389,11 @@ internal static class GatewayEndpoints
         }
 
         using var upstreamResponse = response;
+        if ((int)response.StatusCode >= 400)
+        {
+            metrics.RecordUpstreamError();
+        }
+
         var contentType = response.Content.Headers.ContentType?.ToString()
             ?? "application/json";
         context.Response.StatusCode = (int)response.StatusCode;
