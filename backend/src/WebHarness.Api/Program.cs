@@ -103,6 +103,41 @@ if (Directory.Exists(dist))
 }
 
 app.MapGet("/healthz", () => Results.Text("ok"));
+app.MapGet("/readyz", async (
+    WebHarnessDbContext db,
+    RuntimeClient runtime,
+    GatewayConfig catalog,
+    CancellationToken cancellationToken) =>
+{
+    var database = false;
+    try
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        database = await db.Database.CanConnectAsync(deadline.Token);
+    }
+    catch (Exception exception) when (
+        exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+    {
+        database = false;
+    }
+
+    var runtimeResult = await runtime.CallJsonAsync(
+        HttpMethod.Get, "/version", null, cancellationToken, TimeSpan.FromSeconds(2));
+    var runtimeReady = runtimeResult.Ok;
+    var catalogReady = catalog.Providers.Count > 0;
+    var ready = database && runtimeReady && catalogReady;
+    var payload = new
+    {
+        status = ready ? "ready" : "not_ready",
+        database,
+        runtime = runtimeReady,
+        gatewayCatalog = catalogReady,
+    };
+    return ready
+        ? Results.Json(payload)
+        : Results.Json(payload, statusCode: StatusCodes.Status503ServiceUnavailable);
+});
 app.MapPortalEndpoints();
 app.MapWorkspaceEndpoints();
 app.MapAdminEndpoints();

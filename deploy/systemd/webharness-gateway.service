@@ -1,0 +1,30 @@
+[Unit]
+Description=webharness model gateway
+Documentation=file:///opt/webharness/docs/deployment.md
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=webharness
+Group=webharness
+WorkingDirectory=/opt/webharness
+EnvironmentFile=-/opt/webharness/version.env
+EnvironmentFile=/opt/webharness/.env
+ExecStart=/opt/webharness/gateway/WebHarness.ModelGateway
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+# The gateway only reads PostgreSQL and the model catalog file.
+NoNewPrivileges=true
+PrivateTmp=false
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/webharness
+SyslogIdentifier=webharness-gateway
+
+[Install]
+WantedBy=multi-user.target

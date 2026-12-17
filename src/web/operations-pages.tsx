@@ -290,6 +290,23 @@ export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
               <span>{String(report[key as keyof DiagnosticReport])}</span>
             </section>
           ))}
+          {(
+            [
+              ["API version", report.apiVersion],
+              ["Runtime version", report.runtimeVersion ?? "unknown"],
+              [
+                "Web version",
+                report.webVersion
+                  ? `${report.webVersion.version ?? "unknown"}${report.webVersion.gitSha ? `+${report.webVersion.gitSha}` : ""}`
+                  : "unknown",
+              ],
+            ] as const
+          ).map(([label, value]) => (
+            <section className="operation-card" key={label}>
+              <strong>{label}</strong>
+              <span>{value}</span>
+            </section>
+          ))}
           {report.workspaces.map((workspace) => (
             <section className="operation-card wide" key={workspace.id}>
               <h2>{workspace.name}</h2>

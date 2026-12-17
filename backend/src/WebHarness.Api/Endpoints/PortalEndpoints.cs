@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using WebHarness.Contracts;
 using WebHarness.Domain;
+using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Accounts;
 using WebHarness.Infrastructure.Models;
 using WebHarness.Infrastructure.Runtime;
@@ -103,7 +104,9 @@ internal static partial class PortalEndpoints
             workspaces,
             harnesses,
             responseModels,
-            responseProviders));
+            responseProviders,
+            BuildInfo.Version,
+            WebVersionReader.Read()));
     }
 
     private static async Task GetAccountSettingsAsync(HttpContext context)

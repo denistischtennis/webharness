@@ -111,6 +111,25 @@ public sealed class GatewayHttpTests : IAsyncLifetime, IDisposable
     public void Dispose() => _factory.Dispose();
 
     [Fact]
+    public async Task VersionAndReadinessAreServedWithoutCredential()
+    {
+        using var client = CreateClient();
+
+        var version = await client.GetAsync("/version");
+        Assert.Equal(HttpStatusCode.OK, version.StatusCode);
+        var versionJson = await version.Content.ReadAsStringAsync();
+        Assert.Contains("\"version\":\"", versionJson);
+        Assert.DoesNotContain("\"version\":\"\"", versionJson);
+
+        var ready = await client.GetAsync("/readyz");
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var readyJson = await ready.Content.ReadAsStringAsync();
+        Assert.Contains("\"status\":\"ready\"", readyJson);
+        Assert.Contains("\"database\":true", readyJson);
+        Assert.Contains("\"gatewayCatalog\":true", readyJson);
+    }
+
+    [Fact]
     public async Task MissingOrWrongCredentialIs401()
     {
         using var client = CreateClient();

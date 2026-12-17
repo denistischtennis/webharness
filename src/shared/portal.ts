@@ -58,6 +58,33 @@ const healthStatus = z.enum([
   "stopped",
   "running",
 ]);
+export const webVersion = z.object({
+  version: z.string().nullable(),
+  gitSha: z.string().nullable(),
+  builtAt: z.string().nullable(),
+});
+export type WebVersion = z.infer<typeof webVersion>;
+
+/**
+ * Whether the served browser bundle and the API come from the same build.
+ * Unknown identities (no git SHA on either side) never warn: a mismatch is
+ * only reported when both SHAs are known and disagree.
+ */
+export function webBuildMatchesServer(
+  serverVersion: string,
+  web: WebVersion | null,
+): boolean {
+  const serverSha = serverVersion.split("+")[1];
+  if (
+    !web?.gitSha ||
+    web.gitSha === "unknown" ||
+    !serverSha ||
+    serverSha === "unknown"
+  )
+    return true;
+  return serverSha.startsWith(web.gitSha) || web.gitSha.startsWith(serverSha);
+}
+
 export const diagnosticReport = z.object({
   generatedAt: z.string(),
   api: healthStatus,
@@ -65,6 +92,9 @@ export const diagnosticReport = z.object({
   runtime: healthStatus,
   modelGateway: healthStatus,
   nodeVersion: z.string(),
+  apiVersion: z.string().default("unknown"),
+  runtimeVersion: z.string().nullable().default(null),
+  webVersion: webVersion.nullable().default(null),
   workspaces: z.array(
     z.object({
       id: workspaceId,
@@ -448,6 +478,8 @@ export const portalState = z.object({
   harnesses: z.array(harnessDescriptor).min(1),
   models: modelCatalog,
   providers: providerCatalog,
+  serverVersion: z.string().default("unknown"),
+  webVersion: webVersion.nullable().default(null),
 });
 export const auditEntries = z.array(
   z.object({

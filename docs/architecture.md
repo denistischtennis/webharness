@@ -129,6 +129,26 @@ For `omp acp`, the client owns MCP configuration. The runner reads the pinned bu
 
 For HTTP or SSE use `type`, `name`, `url`, and optionally `headers` as an array of name/value pairs. A stdio executable and every referenced file must exist inside the workspace sandbox. Secrets belong in a future credential-injection boundary, not bundle JSON. Bundle upgrades require an explicit new version and a deliberate workspace migration; only initial pinning is implemented here.
 
+## Health, versioning, and operations
+
+Liveness (`GET /healthz`, static `ok`) is separate from readiness
+(`GET /readyz`): the API checks PostgreSQL connectivity, the private runtime
+socket (via its `GET /version`), and the loaded gateway catalog; the gateway
+checks PostgreSQL and its catalog. Readiness failures return `503` with
+content-free per-dependency booleans. Every host process reports a build
+identity — `WH_BUILD_VERSION` when the install tooling stamps it
+(`<package-version>+<git-sha>`), otherwise the assembly informational
+version — and the browser bundle stamps the same identity into
+`dist/version.json` at build time (`scripts/write-version.mjs`). The portal
+payload carries both identities and the UI warns only when both git SHAs are
+known and differ; Diagnostics shows API, runtime, and web versions. Invalid
+environment configuration is aggregated into a single startup error naming
+every problem (`WebHarnessOptions`, `RuntimeOptions`). Persistent deployments
+run the three host services under the shipped systemd units
+(`deploy/systemd/`), installed and upgraded by `scripts/setup.sh` /
+`scripts/upgrade.sh`, which also republish binaries and regenerate
+`version.env` so the version stamp tracks the checkout.
+
 ## Trust boundary
 
 The API and dev server bind to IPv4 loopback by default; `WH_API_HOST` can move the API to a LAN address (for example `0.0.0.0`) for testing, while runner and runtime sockets stay private. Host, Origin, and fetch-metadata checks harden every route, and a valid account session with workspace authorization is required in addition. Responses enforce a same-origin Content Security Policy, deny framing, and disable camera, microphone, geolocation, payment, and USB browser capabilities. Both runner and runtime sockets are private and are not exposed on TCP ports. Anyone with the host operator's OS permissions can access the services' data. Markdown renders without raw HTML or remote image loads. The app does not log transcript content or provider credentials. A LAN-bound API has no TLS; anyone on the network who reaches the port can use the served UI, so keep it on a trusted network.

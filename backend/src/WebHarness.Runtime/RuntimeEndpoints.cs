@@ -109,6 +109,10 @@ internal static partial class RuntimeEndpoints
         IWorkspaceRuntime manager,
         RuntimeOptions options)
     {
+        app.MapGet("/healthz", () => Results.Text("ok"));
+        app.MapGet(
+            "/version",
+            () => Results.Json(new { version = BuildInfo.Version }));
         app.MapGet(
             "/api/workspaces/{id}",
             context => WorkspaceStateAsync(context, manager));

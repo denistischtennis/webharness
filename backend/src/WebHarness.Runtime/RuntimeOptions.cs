@@ -15,23 +15,33 @@ internal sealed partial class RuntimeOptions
 
     public static RuntimeOptions FromEnvironment()
     {
+        // Collect every problem instead of throwing on the first one: operators
+        // source one .env into three processes and should see the full list.
+        var errors = new List<string>();
         var socket = Read("WH_RUNTIME_SOCKET");
         if (!socket.StartsWith('/'))
-            throw new InvalidOperationException(
-                "WH_RUNTIME_SOCKET must be an absolute path.");
+            errors.Add("WH_RUNTIME_SOCKET must be an absolute path.");
 
-        return new RuntimeOptions
+        var options = new RuntimeOptions
         {
             SocketPath = socket,
-            Sbx = SbxOptions.FromEnvironment(),
-            Docker = DockerOptions.FromEnvironment(),
+            Sbx = SbxOptions.FromEnvironment(errors),
+            Docker = DockerOptions.FromEnvironment(errors),
             AllowDefaultEgress = Read("WH_SBX_ALLOW_DEFAULT_EGRESS") == "1",
             ToolMaxBytes = ReadLong(
                 "WH_TOOL_MAX_BYTES",
                 Limits.ToolArchiveAbsoluteMaxBytes,
                 1024 * 1024,
-                Limits.ToolArchiveAbsoluteMaxBytes),
+                Limits.ToolArchiveAbsoluteMaxBytes,
+                errors),
         };
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Invalid webharness configuration:\n- " + string.Join("\n- ", errors));
+        }
+
+        return options;
     }
 
     internal static string Read(string name, string fallback = "") =>
@@ -43,15 +53,22 @@ internal sealed partial class RuntimeOptions
         string name,
         int fallback,
         int minimum,
-        int maximum)
+        int maximum,
+        List<string>? errors = null)
     {
         var raw = Read(name);
         if (raw.Length == 0) return fallback;
         if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ||
             value < minimum || value > maximum)
         {
-            throw new InvalidOperationException(
-                $"{name} must be an integer between {minimum} and {maximum}.");
+            var message = $"{name} must be an integer between {minimum} and {maximum}.";
+            if (errors is not null)
+            {
+                errors.Add(message);
+                return fallback;
+            }
+
+            throw new InvalidOperationException(message);
         }
         return value;
     }
@@ -60,15 +77,22 @@ internal sealed partial class RuntimeOptions
         string name,
         long fallback,
         long minimum,
-        long maximum)
+        long maximum,
+        List<string>? errors = null)
     {
         var raw = Read(name);
         if (raw.Length == 0) return fallback;
         if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ||
             value < minimum || value > maximum)
         {
-            throw new InvalidOperationException(
-                $"{name} must be an integer between {minimum} and {maximum}.");
+            var message = $"{name} must be an integer between {minimum} and {maximum}.";
+            if (errors is not null)
+            {
+                errors.Add(message);
+                return fallback;
+            }
+
+            throw new InvalidOperationException(message);
         }
         return value;
     }
@@ -77,7 +101,8 @@ internal sealed partial class RuntimeOptions
         string name,
         double fallback,
         double minimum,
-        double maximum)
+        double maximum,
+        List<string>? errors = null)
     {
         var raw = Read(name);
         if (raw.Length == 0) return fallback;
@@ -88,8 +113,14 @@ internal sealed partial class RuntimeOptions
                 out var value) ||
             !double.IsFinite(value) || value < minimum || value > maximum)
         {
-            throw new InvalidOperationException(
-                $"{name} must be a number between {minimum} and {maximum}.");
+            var message = $"{name} must be a number between {minimum} and {maximum}.";
+            if (errors is not null)
+            {
+                errors.Add(message);
+                return fallback;
+            }
+
+            throw new InvalidOperationException(message);
         }
         return value;
     }
@@ -113,49 +144,45 @@ internal sealed partial class SbxOptions
     public string? ModelGatewayUrl { get; init; }
     public string? ModelGatewaySecret { get; init; }
 
-    public static SbxOptions FromEnvironment()
+    public static SbxOptions FromEnvironment(List<string> errors)
     {
         var template = RuntimeOptions.Read(
             "WH_SBX_TEMPLATE", "workspace-harness-sbx:local");
         if (!TemplatePattern().IsMatch(template))
-            throw new InvalidOperationException(
-                "WH_SBX_TEMPLATE must be an image reference.");
+            errors.Add("WH_SBX_TEMPLATE must be an image reference.");
 
         var memory = RuntimeOptions.Read("WH_SBX_MEMORY", "8g");
         if (!MemoryPattern().IsMatch(memory))
-            throw new InvalidOperationException(
-                "WH_SBX_MEMORY must use binary units such as 8g.");
+            errors.Add("WH_SBX_MEMORY must use binary units such as 8g.");
 
         var cpusRaw = RuntimeOptions.Read("WH_SBX_CPUS", "0");
+        var cpus = 0;
         if (!int.TryParse(
                 cpusRaw,
                 NumberStyles.None,
                 CultureInfo.InvariantCulture,
-                out var cpus) ||
+                out cpus) ||
             cpus < 0)
         {
-            throw new InvalidOperationException(
-                "WH_SBX_CPUS must be a non-negative integer.");
+            errors.Add("WH_SBX_CPUS must be a non-negative integer.");
+            cpus = 0;
         }
 
         var vpnDns = RuntimeOptions.Read("WH_SBX_VPN_DNS", "10.98.0.1");
         if (!IPAddress.TryParse(vpnDns, out _))
-            throw new InvalidOperationException(
-                "WH_SBX_VPN_DNS must be an IP address.");
+            errors.Add("WH_SBX_VPN_DNS must be an IP address.");
 
         var baseDns = RuntimeOptions.Read("WH_SBX_BASE_DNS", "1.1.1.1");
         if (!IPAddress.TryParse(baseDns, out _))
-            throw new InvalidOperationException(
-                "WH_SBX_BASE_DNS must be an IP address.");
+            errors.Add("WH_SBX_BASE_DNS must be an IP address.");
 
         var toolArchivesRoot = RuntimeOptions.Read("WH_GLOBAL_TOOLS_ROOT");
         if (toolArchivesRoot.Length > 0 && !Path.IsPathRooted(toolArchivesRoot))
-            throw new InvalidOperationException(
-                "WH_GLOBAL_TOOLS_ROOT must be an absolute path.");
+            errors.Add("WH_GLOBAL_TOOLS_ROOT must be an absolute path.");
 
         var idleMinutes = RuntimeOptions.ReadDouble(
-            "WH_IDLE_STOP_MINUTES", 30, 0, 7 * 24 * 60);
-        var (modelGatewayUrl, modelGatewaySecret) = GatewayPair();
+            "WH_IDLE_STOP_MINUTES", 30, 0, 7 * 24 * 60, errors);
+        var (modelGatewayUrl, modelGatewaySecret) = GatewayPair(errors);
 
         return new SbxOptions
         {
@@ -174,17 +201,36 @@ internal sealed partial class SbxOptions
         };
     }
 
-    internal static (string? Url, string? Secret) GatewayPair()
+    internal static (string? Url, string? Secret) GatewayPair(List<string>? errors = null)
     {
         var url = RuntimeOptions.Read("WH_MODEL_GATEWAY_URL");
         var secret = RuntimeOptions.Read("WH_GATEWAY_SECRET");
         if ((url.Length == 0) != (secret.Length == 0))
-            throw new InvalidOperationException(
-                "WH_MODEL_GATEWAY_URL and WH_GATEWAY_SECRET must be configured together.");
+        {
+            var message =
+                "WH_MODEL_GATEWAY_URL and WH_GATEWAY_SECRET must be configured together.";
+            if (errors is not null)
+            {
+                errors.Add(message);
+                return (null, null);
+            }
+
+            throw new InvalidOperationException(message);
+        }
+
         if (url.Length > 0 && (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
-            throw new InvalidOperationException(
-                "WH_MODEL_GATEWAY_URL must be an absolute URL.");
+        {
+            const string message = "WH_MODEL_GATEWAY_URL must be an absolute URL.";
+            if (errors is not null)
+            {
+                errors.Add(message);
+                return (null, null);
+            }
+
+            throw new InvalidOperationException(message);
+        }
+
         return (url.Length > 0 ? url : null, secret.Length > 0 ? secret : null);
     }
 
@@ -215,18 +261,16 @@ internal sealed partial class DockerOptions
     public string? ToolArchivesRoot { get; init; }
     public required string VpnLanSubnets { get; init; }
 
-    public static DockerOptions FromEnvironment()
+    public static DockerOptions FromEnvironment(List<string> errors)
     {
         var image = RuntimeOptions.Read(
             "WH_CONTAINER_IMAGE", "workspace-harness:local").Trim();
         if (image.Length > 300 || !ImagePattern().IsMatch(image))
-            throw new InvalidOperationException(
-                "WH_CONTAINER_IMAGE must be a Docker image reference.");
+            errors.Add("WH_CONTAINER_IMAGE must be a Docker image reference.");
 
         var memory = RuntimeOptions.Read("WH_CONTAINER_MEMORY");
         if (memory.Length > 0 && !MemoryPattern().IsMatch(memory))
-            throw new InvalidOperationException(
-                "WH_CONTAINER_MEMORY must be a size such as 8g or 512m.");
+            errors.Add("WH_CONTAINER_MEMORY must be a size such as 8g or 512m.");
 
         var cpusRaw = RuntimeOptions.Read("WH_CONTAINER_CPUS");
         double? cpus = null;
@@ -239,24 +283,24 @@ internal sealed partial class DockerOptions
                     out var parsed) ||
                 !double.IsFinite(parsed) || parsed <= 0 || parsed > 1024)
             {
-                throw new InvalidOperationException(
-                    "WH_CONTAINER_CPUS must be a positive number.");
+                errors.Add("WH_CONTAINER_CPUS must be a positive number.");
             }
-            cpus = parsed;
+            else
+            {
+                cpus = parsed;
+            }
         }
 
         var user = RuntimeOptions.Read("WH_CONTAINER_USER", "0:0").Trim();
         if (!UserPattern().IsMatch(user))
-            throw new InvalidOperationException(
-                "WH_CONTAINER_USER must be `uid` or `uid:gid`.");
+            errors.Add("WH_CONTAINER_USER must be `uid` or `uid:gid`.");
 
         var vpnDns = RuntimeOptions.Read("WH_CONTAINER_VPN_DNS").Trim();
         if (vpnDns.Length > 0 &&
             (!IPAddress.TryParse(vpnDns, out var address) ||
              address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork))
         {
-            throw new InvalidOperationException(
-                "WH_CONTAINER_VPN_DNS must be an IPv4 address.");
+            errors.Add("WH_CONTAINER_VPN_DNS must be an IPv4 address.");
         }
 
         var capAdd = RuntimeOptions.ReadList(
@@ -267,38 +311,33 @@ internal sealed partial class DockerOptions
         if (capAdd.Length == 0 ||
             capAdd.Any(entry => !CapabilityPattern().IsMatch(entry)))
         {
-            throw new InvalidOperationException(
-                "WH_CONTAINER_CAP_ADD must be a comma-separated capability list.");
+            errors.Add("WH_CONTAINER_CAP_ADD must be a comma-separated capability list.");
         }
         if (capAdd.Contains("ALL", StringComparer.Ordinal) ||
             capAdd.Contains("NET_ADMIN", StringComparer.Ordinal) ||
             capAdd.Contains("SYS_ADMIN", StringComparer.Ordinal))
         {
-            throw new InvalidOperationException(
-                "WH_CONTAINER_CAP_ADD cannot grant ALL, NET_ADMIN, or SYS_ADMIN.");
+            errors.Add("WH_CONTAINER_CAP_ADD cannot grant ALL, NET_ADMIN, or SYS_ADMIN.");
         }
 
         var devices = RuntimeOptions.ReadList("WH_CONTAINER_DEVICES", "");
         if (devices.Any(entry => !entry.StartsWith('/')))
-            throw new InvalidOperationException(
-                "WH_CONTAINER_DEVICES entries must be absolute paths.");
+            errors.Add("WH_CONTAINER_DEVICES entries must be absolute paths.");
 
         var securityOpts = RuntimeOptions.ReadList(
             "WH_CONTAINER_SECURITY_OPTS", "no-new-privileges=true");
         if (securityOpts.Length == 0)
-            throw new InvalidOperationException(
-                "WH_CONTAINER_SECURITY_OPTS must list at least one option.");
+            errors.Add("WH_CONTAINER_SECURITY_OPTS must list at least one option.");
 
         var toolArchivesRoot = RuntimeOptions.Read("WH_GLOBAL_TOOLS_ROOT");
         if (toolArchivesRoot.Length > 0 && !Path.IsPathRooted(toolArchivesRoot))
-            throw new InvalidOperationException(
-                "WH_GLOBAL_TOOLS_ROOT must be an absolute path.");
+            errors.Add("WH_GLOBAL_TOOLS_ROOT must be an absolute path.");
 
         var idleMinutes = RuntimeOptions.ReadDouble(
-            "WH_IDLE_STOP_MINUTES", 30, 0, 7 * 24 * 60);
+            "WH_IDLE_STOP_MINUTES", 30, 0, 7 * 24 * 60, errors);
         var timeoutMs = RuntimeOptions.ReadInt(
-            "WH_CONTAINER_COMMAND_TIMEOUT_MS", 120_000, 100, 600_000);
-        var (modelGatewayUrl, modelGatewaySecret) = SbxOptions.GatewayPair();
+            "WH_CONTAINER_COMMAND_TIMEOUT_MS", 120_000, 100, 600_000, errors);
+        var (modelGatewayUrl, modelGatewaySecret) = SbxOptions.GatewayPair(errors);
 
         return new DockerOptions
         {
@@ -307,9 +346,9 @@ internal sealed partial class DockerOptions
             Memory = memory.Length > 0 ? memory : null,
             Cpus = cpus,
             PidsLimit = RuntimeOptions.ReadInt(
-                "WH_CONTAINER_PIDS_LIMIT", 4096, 16, 4_194_304),
+                "WH_CONTAINER_PIDS_LIMIT", 4096, 16, 4_194_304, errors),
             ShmMb = RuntimeOptions.ReadInt(
-                "WH_CONTAINER_SHM_MB", 1024, 64, 65_536),
+                "WH_CONTAINER_SHM_MB", 1024, 64, 65_536, errors),
             User = user,
             VpnDns = vpnDns.Length > 0 ? vpnDns : null,
             CapAdd = capAdd,

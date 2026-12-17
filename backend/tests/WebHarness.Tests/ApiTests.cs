@@ -96,6 +96,24 @@ public sealed class ApiTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task ReadyzReportsDependenciesWithoutAuthentication()
+    {
+        using var client = CreateClient();
+
+        var response = await client.GetAsync("/readyz");
+
+        // No runtime listens on the fixture socket, so readiness must fail
+        // closed with per-dependency detail while liveness stays green.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("not_ready", json.RootElement.GetProperty("status").GetString());
+        Assert.True(json.RootElement.GetProperty("database").GetBoolean());
+        Assert.False(json.RootElement.GetProperty("runtime").GetBoolean());
+        Assert.True(json.RootElement.GetProperty("gatewayCatalog").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/healthz")).StatusCode);
+    }
+
+    [Fact]
     public async Task LoginSetsAnHttpOnlyApiCookie()
     {
         using var client = CreateClient();
@@ -124,6 +142,10 @@ public sealed class ApiTests : IAsyncLifetime, IDisposable
             .GetProperty("mode").GetString());
         Assert.Equal(JsonValueKind.Null, anonymousJson.RootElement
             .GetProperty("account").ValueKind);
+        Assert.False(string.IsNullOrWhiteSpace(anonymousJson.RootElement
+            .GetProperty("serverVersion").GetString()));
+        Assert.True(anonymousJson.RootElement.GetProperty("webVersion").ValueKind
+            is JsonValueKind.Object or JsonValueKind.Null);
 
         await SignInAsync(client);
         var signedIn = await client.GetAsync("/api/portal?schema=2");

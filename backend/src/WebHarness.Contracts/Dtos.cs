@@ -98,13 +98,18 @@ public sealed record ProviderDto(
     string ApiFormat,
     bool Custom);
 
+/// <summary>Identity of the browser bundle in <c>dist/version.json</c>.</summary>
+public sealed record WebVersionDto(string? Version, string? GitSha, string? BuiltAt);
+
 public sealed record PortalStateDto(
     string Mode,
     PublicAccountDto? Account,
     IReadOnlyList<PublicWorkspaceDto> Workspaces,
     IReadOnlyList<HarnessDto> Harnesses,
     IReadOnlyList<ModelDto> Models,
-    IReadOnlyList<ProviderDto> Providers);
+    IReadOnlyList<ProviderDto> Providers,
+    string ServerVersion,
+    WebVersionDto? WebVersion);
 
 public sealed record DiagnosticWorkspaceDto(
     Guid Id,
@@ -124,7 +129,10 @@ public sealed record DiagnosticReportDto(
     string Runtime,
     string ModelGateway,
     string NodeVersion,
-    IReadOnlyList<DiagnosticWorkspaceDto> Workspaces);
+    IReadOnlyList<DiagnosticWorkspaceDto> Workspaces,
+    string ApiVersion,
+    string? RuntimeVersion,
+    WebVersionDto? WebVersion);
 
 public sealed record LoginRequest(string Username, string Password);
 

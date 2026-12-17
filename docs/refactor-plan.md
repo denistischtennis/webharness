@@ -61,6 +61,8 @@ contracts, not hand-mirrored ones.
 
 ## Batch 0 — Baseline & guardrails · size S (~0.5–1 day)
 
+_Status: done 2026-12-17 (tag `pre-refactor-baseline`; all gates green)._
+
 **Goal:** a known-green starting point and a revert anchor.
 
 - Record a full gate run on current `main`; fix or explicitly waive any
@@ -74,6 +76,8 @@ contracts, not hand-mirrored ones.
 **Acceptance:** all gates green on the tag; CI mirrors the local gate list.
 
 ## Batch 1 — Operability quick wins · size M (~2–4 days, no dependencies)
+
+_Status: done 2026-12-17._
 
 **Goal:** the stack is installable, observable-as-alive, and upgradable by a
 fresh operator without tribal knowledge.

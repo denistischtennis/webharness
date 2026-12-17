@@ -62,6 +62,10 @@ public sealed class WebHarnessOptions
         string Read(string name, string? fallback = null) =>
             env.TryGetValue(name, out var value) && value.Length > 0 ? value : fallback ?? "";
 
+        // Collect every problem instead of throwing on the first one: operators
+        // source one .env into three processes and should see the full list.
+        var errors = new List<string>();
+
         var toolMax = Contracts.Limits.ToolArchiveAbsoluteMaxBytes;
         var rawToolMax = Read("WH_TOOL_MAX_BYTES");
         if (rawToolMax.Length > 0)
@@ -70,28 +74,36 @@ public sealed class WebHarnessOptions
                 toolMax < 1024 * 1024 ||
                 toolMax > Contracts.Limits.ToolArchiveAbsoluteMaxBytes)
             {
-                throw new InvalidOperationException(
-                    "WH_TOOL_MAX_BYTES must be an integer between 1 MiB and 2 GiB.");
+                errors.Add("WH_TOOL_MAX_BYTES must be an integer between 1 MiB and 2 GiB.");
+                toolMax = Contracts.Limits.ToolArchiveAbsoluteMaxBytes;
             }
         }
 
         var apiHost = Read("WH_API_HOST", "127.0.0.1");
         if (!System.Net.IPAddress.TryParse(apiHost, out _))
-            throw new InvalidOperationException(
-                "WH_API_HOST must be a valid IPv4 or IPv6 address.");
+        {
+            errors.Add("WH_API_HOST must be a valid IPv4 or IPv6 address.");
+            apiHost = "127.0.0.1";
+        }
 
         var apiPort = 4310;
         var rawApiPort = Read("WH_API_PORT");
         if (rawApiPort.Length > 0 && (!int.TryParse(rawApiPort, out apiPort) || apiPort is < 1 or > 65535))
-            throw new InvalidOperationException("WH_API_PORT must be a valid port.");
+        {
+            errors.Add("WH_API_PORT must be a valid port.");
+            apiPort = 4310;
+        }
 
         var gatewayPort = 4320;
         var rawGatewayPort = Read("WH_MODEL_GATEWAY_PORT");
         if (rawGatewayPort.Length > 0 &&
             (!int.TryParse(rawGatewayPort, out gatewayPort) || gatewayPort is < 1 or > 65535))
-            throw new InvalidOperationException("WH_MODEL_GATEWAY_PORT must be a valid port.");
+        {
+            errors.Add("WH_MODEL_GATEWAY_PORT must be a valid port.");
+            gatewayPort = 4320;
+        }
 
-        return new WebHarnessOptions
+        var options = new WebHarnessOptions
         {
             DatabaseUrl = Read("DATABASE_URL"),
             RuntimeSocket = Read("WH_RUNTIME_SOCKET"),
@@ -111,9 +123,10 @@ public sealed class WebHarnessOptions
                 "WH_GLOBAL_TOOLS_SOURCE",
                 ResolvePath(Path.Combine("defaults", "v2", "tools"))),
             ToolMaxBytes = toolMax,
-            IdleStopMinutes = ParseInt(Read("WH_IDLE_STOP_MINUTES"), 30, "WH_IDLE_STOP_MINUTES"),
+            IdleStopMinutes = ParseInt(
+                Read("WH_IDLE_STOP_MINUTES"), 30, "WH_IDLE_STOP_MINUTES", errors),
             ContainerCommandTimeoutMs = ParseInt(
-                Read("WH_CONTAINER_COMMAND_TIMEOUT_MS"), 120_000, "WH_CONTAINER_COMMAND_TIMEOUT_MS"),
+                Read("WH_CONTAINER_COMMAND_TIMEOUT_MS"), 120_000, "WH_CONTAINER_COMMAND_TIMEOUT_MS", errors),
             ApiHost = apiHost,
             ApiPort = apiPort,
             ApplicationEnvironment = Read("ASPNETCORE_ENVIRONMENT", "Production"),
@@ -123,12 +136,19 @@ public sealed class WebHarnessOptions
             SbxNetwork = Read("WH_SBX_NETWORK"),
             DockerImage = Read("WH_CONTAINER_IMAGE"),
             DevelopmentOrigin = Read("WH_DEV_TRUSTED_ORIGIN", null) is { Length: > 0 } origin
-                ? ValidateDevelopmentOrigin(origin)
+                ? ValidateDevelopmentOrigin(origin, errors)
                 : null,
         };
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Invalid webharness configuration:\n- " + string.Join("\n- ", errors));
+        }
+
+        return options;
     }
 
-    private static string ValidateDevelopmentOrigin(string origin)
+    private static string? ValidateDevelopmentOrigin(string origin, List<string> errors)
     {
         // Must be a bare host[:port] (or [ipv6][:port]); a scheme, path, userinfo,
         // or whitespace would silently widen the trusted-host set.
@@ -137,16 +157,24 @@ public sealed class WebHarnessOptions
                 origin,
                 "^([a-zA-Z0-9.-]+|\\[[0-9a-fA-F:.]+\\])(:[0-9]{1,5})?$");
         if (!valid)
-            throw new InvalidOperationException(
+        {
+            errors.Add(
                 "WH_DEV_TRUSTED_ORIGIN must be a bare host or host:port without a scheme or path.");
+            return null;
+        }
+
         return origin;
     }
 
-    private static int ParseInt(string raw, int fallback, string name)
+    private static int ParseInt(string raw, int fallback, string name, List<string> errors)
     {
         if (raw.Length == 0) return fallback;
         if (!int.TryParse(raw, out var value) || value < 0)
-            throw new InvalidOperationException($"{name} must be a non-negative integer.");
+        {
+            errors.Add($"{name} must be a non-negative integer.");
+            return fallback;
+        }
+
         return value;
     }
 

@@ -55,7 +55,9 @@ import {
   type PublicWorkspace,
   type PublicWorkspaceSession,
   publicWorkspaceSession,
+  type WebVersion,
   type WorkspaceUsage,
+  webBuildMatchesServer,
   workspaceUsage,
 } from "../shared/portal.ts";
 import {
@@ -116,6 +118,8 @@ export interface PortalProps {
   harnesses: HarnessDescriptor[];
   models: ModelCatalog;
   providers: ProviderCatalog;
+  serverVersion: string;
+  webVersion: WebVersion | null;
   /** Re-reads GET /api/portal in the parent after auth changes. */
   onRefresh: () => Promise<void>;
 }
@@ -127,6 +131,8 @@ export function Portal({
   harnesses,
   models,
   providers,
+  serverVersion,
+  webVersion,
   onRefresh,
 }: PortalProps) {
   if (!account) return <AuthPanel onSuccess={() => void onRefresh()} />;
@@ -138,6 +144,8 @@ export function Portal({
       harnesses={harnesses}
       models={models}
       providers={providers}
+      serverVersion={serverVersion}
+      webVersion={webVersion}
       onRefresh={onRefresh}
     />
   );
@@ -628,6 +636,8 @@ function AccountHome({
   harnesses,
   models,
   providers,
+  serverVersion,
+  webVersion,
   onRefresh,
 }: {
   account: PublicAccount;
@@ -635,6 +645,8 @@ function AccountHome({
   harnesses: HarnessDescriptor[];
   models: ModelCatalog;
   providers: ProviderCatalog;
+  serverVersion: string;
+  webVersion: WebVersion | null;
   onRefresh: () => Promise<void>;
 }) {
   const [view, updateView] = useState(readView);
@@ -1199,6 +1211,17 @@ function AccountHome({
           <div className="notice error page-error" role="alert">
             <CircleAlert size={16} />
             <span>{error}</span>
+          </div>
+        )}
+        {!webBuildMatchesServer(serverVersion, webVersion) && (
+          <div className="notice version-warning page-error" role="alert">
+            <CircleAlert size={16} />
+            <span>
+              The web app and API come from different builds (web{" "}
+              {webVersion?.gitSha ?? "unknown"}, API {serverVersion}). Some
+              features may fail until the operator rebuilds the bundle and
+              restarts the API from the same checkout.
+            </span>
           </div>
         )}
         {view.kind === "overview" && (

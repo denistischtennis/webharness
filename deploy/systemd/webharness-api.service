@@ -1,0 +1,32 @@
+[Unit]
+Description=webharness management API
+Documentation=file:///opt/webharness/docs/deployment.md
+After=network-online.target docker.service webharness-runtime.service webharness-gateway.service
+Wants=network-online.target webharness-runtime.service webharness-gateway.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=webharness
+Group=webharness
+WorkingDirectory=/opt/webharness
+EnvironmentFile=-/opt/webharness/version.env
+EnvironmentFile=/opt/webharness/.env
+ExecStart=/opt/webharness/api/WebHarness.Api
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+# PrivateTmp must stay false: the API reaches the runtime over the shared
+# /tmp Unix socket. dist/ and defaults/ are resolved from the working
+# directory, so WorkingDirectory must remain the checkout root.
+NoNewPrivileges=true
+PrivateTmp=false
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/webharness /tmp
+SyslogIdentifier=webharness-api
+
+[Install]
+WantedBy=multi-user.target

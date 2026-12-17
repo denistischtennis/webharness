@@ -29,7 +29,7 @@
     "host:runtime": "dotnet run --project backend/src/WebHarness.Runtime",
     "host:gateway": "dotnet run --project backend/src/WebHarness.ModelGateway",
     "host:cli": "dotnet run --project backend/src/WebHarness.Cli --",
-    "build": "vite build",
+    "build": "vite build && node scripts/write-version.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "biome ci .",
     "format": "biome check --write .",

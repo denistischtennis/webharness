@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { createWorkspaceInput, portalState } from "../src/shared/portal.ts";
+import {
+  createWorkspaceInput,
+  portalState,
+  webBuildMatchesServer,
+} from "../src/shared/portal.ts";
 
 test("older portal workspace rows default auto-stop during rolling deployment", () => {
   const workspace = randomUUID();
@@ -54,6 +58,46 @@ test("workspace creation defaults to a sandbox and accepts explicit containers",
       isolation: "vm",
     }).success,
     false,
+  );
+});
+
+test("portal versions default for older API payloads", () => {
+  const parsed = portalState.parse({
+    mode: "accounts",
+    account: null,
+    workspaces: [],
+    harnesses: [
+      {
+        id: "omp",
+        name: "Oh My Pi",
+        agentName: "omp",
+        capabilities: ["attachments", "notifications", "files"],
+        protocol: "ACP",
+      },
+    ],
+    models: [],
+    providers: [],
+  });
+  assert.equal(parsed.serverVersion, "unknown");
+  assert.equal(parsed.webVersion, null);
+});
+
+test("web build matching only fails when both git SHAs are known and differ", () => {
+  const web = { version: "0.1.0", gitSha: "abc1234", builtAt: null };
+  assert.equal(webBuildMatchesServer("0.1.0+abc1234", web), true);
+  assert.equal(webBuildMatchesServer("0.1.0+abc1234deadbeef", web), true);
+  assert.equal(webBuildMatchesServer("0.1.0+def5678", web), false);
+  // Unknown identities never warn (dev builds, tarball installs).
+  assert.equal(webBuildMatchesServer("0.1.0", web), true);
+  assert.equal(webBuildMatchesServer("unknown", web), true);
+  assert.equal(webBuildMatchesServer("0.1.0+def5678", null), true);
+  assert.equal(
+    webBuildMatchesServer("0.1.0+def5678", { ...web, gitSha: "unknown" }),
+    true,
+  );
+  assert.equal(
+    webBuildMatchesServer("0.1.0+def5678", { ...web, gitSha: null }),
+    true,
   );
 });
 

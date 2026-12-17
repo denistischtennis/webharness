@@ -1,0 +1,33 @@
+[Unit]
+Description=webharness workspace runtime controller
+Documentation=file:///opt/webharness/docs/deployment.md
+After=network-online.target docker.service webharness-gateway.service
+Wants=network-online.target webharness-gateway.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=webharness
+Group=webharness
+SupplementaryGroups=docker
+WorkingDirectory=/opt/webharness
+EnvironmentFile=-/opt/webharness/version.env
+EnvironmentFile=/opt/webharness/.env
+ExecStart=/opt/webharness/runtime/WebHarness.Runtime
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+LimitNOFILE=65536
+# Docker socket access comes from the docker group above (root-equivalent by
+# design; see the security model). PrivateTmp must stay false: the API talks
+# to this process over the shared /tmp Unix socket.
+NoNewPrivileges=true
+PrivateTmp=false
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/webharness /tmp
+SyslogIdentifier=webharness-runtime
+
+[Install]
+WantedBy=multi-user.target

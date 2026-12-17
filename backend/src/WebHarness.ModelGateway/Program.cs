@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using WebHarness.Contracts;
 using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Models;
 using WebHarness.Infrastructure.Security;
@@ -85,6 +86,29 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 
 app.MapGet("/healthz", () => Results.Text("ok"));
+app.MapGet("/version", () => Results.Json(new { version = BuildInfo.Version }));
+app.MapGet("/readyz", async (WebHarnessDbContext db, CancellationToken cancellationToken) =>
+{
+    var database = false;
+    try
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        database = await db.Database.CanConnectAsync(deadline.Token);
+    }
+    catch (Exception exception) when (
+        exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+    {
+        database = false;
+    }
+
+    var catalog = gateway.Providers.Count > 0;
+    var ready = database && catalog;
+    var payload = new { status = ready ? "ready" : "not_ready", database, gatewayCatalog = catalog };
+    return ready
+        ? Results.Json(payload)
+        : Results.Json(payload, statusCode: StatusCodes.Status503ServiceUnavailable);
+});
 app.MapGatewayEndpoints();
 
 await app.RunAsync();

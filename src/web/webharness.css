@@ -609,6 +609,9 @@ pre {
 .notice.isolation-warning {
   color: var(--status-warning);
 }
+.notice.version-warning {
+  color: var(--status-warning);
+}
 
 .auth {
   background: var(--bg);

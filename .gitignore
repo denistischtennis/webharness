@@ -11,6 +11,13 @@ test-results/
 !.env.example
 .live-env
 .admin-credentials
+# dotnet publish outputs written by scripts/setup.sh / scripts/upgrade.sh
+# into the checkout root (the systemd units execute these paths).
+/api/
+/gateway/
+/runtime/
+/cli/
+/version.env
 .m*.tmp.mjs
 core.*
 

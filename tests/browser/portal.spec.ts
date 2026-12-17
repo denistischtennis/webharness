@@ -160,6 +160,32 @@ test("selects container isolation, warns accessibly, and fits mobile", async ({
   }
 });
 
+test("diagnostics shows api, runtime, and web build versions", async ({
+  page,
+}) => {
+  const runtime = await createPortalRuntime();
+  try {
+    await page.goto(runtime.url);
+    await redeem(page, runtime.invitation);
+    await page.getByRole("button", { name: "Diagnostics" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Diagnostics", exact: true, level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByText("API version")).toBeVisible();
+    await expect(page.getByText("Runtime version")).toBeVisible();
+    await expect(page.getByText("Web version")).toBeVisible();
+    const cards = page.locator(".operation-card");
+    await expect(cards.filter({ hasText: "API version" })).toContainText(
+      "0.1.0",
+    );
+    await expect(cards.filter({ hasText: "Web version" })).toContainText(
+      "0.1.0",
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
 test("does not request an extension preview when no bundle update exists", async ({
   page,
 }) => {

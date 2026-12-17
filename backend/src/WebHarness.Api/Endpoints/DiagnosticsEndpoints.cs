@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using WebHarness.Contracts;
+using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Accounts;
 using WebHarness.Infrastructure.Models;
 using WebHarness.Infrastructure.Runtime;
@@ -64,6 +65,8 @@ internal static class DiagnosticsEndpoints
         }
 
         var healthy = await models.HealthyAsync(context.RequestAborted);
+        var runtimeVersion = await runtime.CallJsonAsync(
+            HttpMethod.Get, "/version", null, context.RequestAborted, TimeSpan.FromSeconds(2));
         await ApiSupport.JsonAsync(context, new DiagnosticReportDto(
             DateTimeOffset.UtcNow,
             "ok",
@@ -71,7 +74,10 @@ internal static class DiagnosticsEndpoints
             reports.Any(report => report.Container == "unavailable") ? "degraded" : "ok",
             healthy ? "ok" : "unavailable",
             RuntimeInformation.FrameworkDescription,
-            reports));
+            reports,
+            BuildInfo.Version,
+            StringValue(runtimeVersion.Json, "version"),
+            WebVersionReader.Read()));
     }
 
     private static async Task ActivityAsync(HttpContext context)

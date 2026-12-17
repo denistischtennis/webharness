@@ -58,6 +58,15 @@ The C# build produces the API, model gateway, runtime controller, and CLI. EF
 Core migrations are applied automatically when those host services start; the
 CLI also exposes an explicit `migrate` command.
 
+`scripts/setup.sh` performs this whole section for a fresh checkout: it
+verifies or installs Node 24 and the .NET 10 SDK, installs npm dependencies,
+builds the browser bundle and the C# backend, builds the workspace image,
+generates `.env` secrets when absent, stamps `version.env` with the build
+identity, starts PostgreSQL, and optionally publishes the host services and
+installs the [systemd units](#5-start-the-services). `scripts/upgrade.sh`
+does the pull → rebuild → republish → ordered-restart cycle for an existing
+installation.
+
 The resulting workspace image provides the pinned OMP and Grok Build clients
 plus Node and document-processing dependencies. The sandbox
 template does not inherit the image's apt tooling: only the runner bundle, the
@@ -232,9 +241,22 @@ validated when a container workspace is registered, including Docker daemon
 reachability and the configured image. The runtime maps Docker daemon or
 permission failures to `503` and other Docker command failures to `502`.
 
-For a persistent installation, put these commands behind systemd or another
-process supervisor. Keep the runtime socket private and start the API only after
-the runtime is ready.
+For a persistent installation, use the shipped systemd units
+(`deploy/systemd/`; see its README for the `/opt/webharness` layout, the
+service-user and `sbx` constraints, and install commands):
+`webharness-gateway`, `webharness-runtime`, and `webharness-api` start in
+that order and restart on failure. `scripts/setup.sh` publishes the binaries
+to the paths the units execute and can install the units; keep the runtime
+socket private and start the API only after the runtime is ready.
+
+Liveness and readiness are separate probes: `GET /healthz` answers `ok`
+whenever the process is up, while `GET /readyz` additionally checks
+PostgreSQL, the runtime socket (API) and the loaded gateway catalog, returning
+`503` with per-dependency detail when anything is down. Every host process
+also serves `GET /version`; the API includes its own version and the browser
+bundle's `dist/version.json` stamp in the portal payload, and the UI warns
+when the two come from different git revisions. Configuration problems are
+reported in one aggregated startup error listing every invalid variable.
 
 The default API address is <http://127.0.0.1:4310>. Set `WH_API_HOST=0.0.0.0`
 only for a trusted LAN or a carefully configured same-origin deployment. The

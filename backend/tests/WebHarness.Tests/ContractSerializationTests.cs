@@ -39,10 +39,30 @@ public sealed class ContractSerializationTests
     public void NullableButRequiredFieldsStayPresent()
     {
         var json = JsonSerializer.Serialize(
-            new PortalStateDto("accounts", null, [], [], [], []), ApiSupport.JsonOptions);
+            new PortalStateDto(
+                "accounts", null, [], [], [], [],
+                "0.1.0+abc1234",
+                new WebVersionDto("0.1.0", "abc1234", "2026-12-17T00:00:00Z")),
+            ApiSupport.JsonOptions);
 
         Assert.Contains("\"mode\":\"accounts\"", json);
         Assert.Contains("\"account\":null", json);
+        // The default encoder escapes '+' as + in JSON strings.
+        Assert.Contains("\"serverVersion\":\"0.1.0\\u002Babc1234\"", json);
+        Assert.Contains("\"webVersion\":{\"version\":\"0.1.0\",\"gitSha\":\"abc1234\"", json);
+    }
+
+    [Fact]
+    public void PortalVersionsAreEmittedAsNullWhenWebBuildIsUnknown()
+    {
+        var json = JsonSerializer.Serialize(
+            new PortalStateDto(
+                "accounts", null, [], [], [], [], BuildInfo.Version, null),
+            ApiSupport.JsonOptions);
+
+        Assert.Contains("\"serverVersion\":", json);
+        Assert.Contains("\"webVersion\":null", json);
+        Assert.False(string.IsNullOrWhiteSpace(BuildInfo.Version));
     }
 
     [Fact]

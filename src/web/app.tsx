@@ -66,6 +66,8 @@ export function App() {
       harnesses={portal.harnesses}
       models={portal.models}
       providers={portal.providers}
+      serverVersion={portal.serverVersion}
+      webVersion={portal.webVersion}
       onRefresh={refresh}
     />
   );
