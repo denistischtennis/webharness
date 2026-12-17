@@ -1,0 +1,765 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using WebHarness.Contracts;
+using WebHarness.Domain;
+using WebHarness.Infrastructure.Accounts;
+using WebHarness.Infrastructure.Models;
+using WebHarness.Infrastructure.Runtime;
+
+namespace WebHarness.Api.Endpoints;
+
+internal static partial class WorkspaceEndpoints
+{
+    private static readonly HashSet<string> Isolations =
+        new(StringComparer.Ordinal) { Domain.Isolations.Sandbox, Domain.Isolations.Container };
+
+    [GeneratedRegex("^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})(/(?:tcp|udp))?$")]
+    private static partial Regex PortPattern();
+
+    [LoggerMessage(
+        EventId = 1,
+        Level = LogLevel.Error,
+        Message = "[workspace:delete] model binding cleanup failed: {Message}")]
+    private static partial void LogModelBindingCleanupFailed(
+        ILogger logger,
+        Exception exception,
+        string message);
+
+    public static void MapWorkspaceEndpoints(this WebApplication app)
+    {
+        app.MapPost("/api/workspaces", CreateWorkspaceAsync);
+        app.MapGet("/api/workspaces/{id}/provisioning", GetProvisioningAsync);
+        app.MapPost("/api/workspaces/{id}/auto-stop", SetAutoStopAsync);
+        app.MapPost("/api/workspaces/{id}/vpn", SetWorkspaceVpnAsync);
+        app.MapGet("/api/vpns", ListVpnsAsync);
+        app.MapPost("/api/vpns", CreateVpnAsync);
+        app.MapPost("/api/vpns/{id}/update", UpdateVpnAsync);
+        app.MapPost("/api/vpns/{id}/remove", RemoveVpnAsync);
+        app.MapPost("/api/vpns/{id}/workspaces", AttachVpnAsync);
+        app.MapPost("/api/vpns/{id}/workspaces/remove", DetachVpnAsync);
+        app.MapPost("/api/workspaces/{id}/ports", SetPortsAsync);
+        app.MapPost("/api/workspaces/{id}/stop", StopWorkspaceAsync);
+        app.MapPost("/api/workspaces/{id}/delete", DeleteWorkspaceAsync);
+        app.MapPost("/api/workspaces/{id}/sessions", CreateSessionAsync);
+        app.MapGet("/api/workspaces/{id}/usage", GetWorkspaceUsageAsync);
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/rename", RenameSessionAsync);
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/archive", ArchiveSessionAsync);
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/restore", RestoreSessionAsync);
+        app.MapPost("/api/workspaces/{id}/sessions/{sessionId}/delete", DeleteSessionAsync);
+    }
+
+    private static async Task CreateWorkspaceAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var queue = context.RequestServices.GetRequiredService<ProvisioningJobs>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+
+        var (ok, input) = await ApiSupport.ReadJsonAsync<CreateWorkspaceRequest>(context);
+        var name = input?.Name?.Trim();
+        var isolation = input?.Isolation ?? Domain.Isolations.Sandbox;
+        if (!ok || input is null ||
+            name is not { Length: >= 1 and <= Limits.WorkspaceNameMax } ||
+            !Harnesses.IsKnown(input.Harness) ||
+            !Isolations.Contains(isolation))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Enter a workspace name and supported harness.");
+            return;
+        }
+
+        var creation = await accounts.CreateWorkspaceAsync(
+            actor, name, input.Harness, isolation, context.RequestAborted);
+        if (creation.LimitReached is { } limit)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status409Conflict,
+                $"Workspace limit reached ({limit}). Delete a workspace or ask an administrator to raise the limit.");
+            return;
+        }
+        if (creation.Workspace is not { } workspace)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status500InternalServerError,
+                "Workspace could not be created.");
+            return;
+        }
+
+        await queue.EnqueueAsync(
+            new ProvisioningJob(workspace.Id, actor.Id, input.Harness),
+            context.RequestAborted);
+        await ApiSupport.JsonAsync(
+            context, workspace, StatusCodes.Status202Accepted);
+    }
+
+    private static async Task GetProvisioningAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        var workspace = id is null
+            ? null
+            : await accounts.WorkspaceAsync(actor, id.Value, context.RequestAborted);
+        if (workspace is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        await ApiSupport.JsonAsync(context, workspace.Provisioning);
+    }
+
+    private static async Task SetAutoStopAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<WorkspaceAutoStopRequest>(context);
+        if (id is null || !ok || input is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid workspace auto-stop setting.");
+            return;
+        }
+        if (!await accounts.SetAutoStopAsync(
+                actor, id.Value, input.Enabled, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        if (!await operations.RegisterAsync(
+                actor, id.Value, requireReady: false, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace auto-stop could not be applied.");
+            return;
+        }
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task SetWorkspaceVpnAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<WorkspaceVpnRequest>(context);
+        if (id is null || !ok || input is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid workspace VPN setting.");
+            return;
+        }
+        if (!await accounts.SetVpnAsync(
+                actor, id.Value, input.VpnId, input.Enabled, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        if (!await operations.RegisterAsync(
+                actor, id.Value, requireReady: false, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace VPN could not be applied.");
+            return;
+        }
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task ListVpnsAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var vpns = await accounts.VpnsAsync(actor, context.RequestAborted);
+        await ApiSupport.JsonAsync(context, new { vpns });
+    }
+
+    private static async Task CreateVpnAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var (ok, input) = await ApiSupport.ReadJsonAsync<CreateVpnRequest>(context);
+        if (!ok || input is null || !ValidVpn(input))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid VPN profile.");
+            return;
+        }
+        var vpn = await accounts.CreateVpnAsync(
+            actor, input.Name.Trim(), input.Config, input.Auth ?? "",
+            context.RequestAborted);
+        await ApiSupport.JsonAsync(context, vpn, StatusCodes.Status201Created);
+    }
+
+    private static async Task UpdateVpnAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<CreateVpnRequest>(context);
+        if (id is null || !ok || input is null || !ValidVpn(input))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid VPN profile.");
+            return;
+        }
+        var attached = await accounts.VpnWorkspaceIdsAsync(
+            id.Value, context.RequestAborted);
+        if (!await accounts.UpdateVpnAsync(
+                actor, id.Value, input.Name.Trim(), input.Config, input.Auth ?? "",
+                context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "VPN profile not found.");
+            return;
+        }
+        var failed = 0;
+        foreach (var workspace in attached)
+        {
+            if (!await operations.RegisterAsync(
+                    actor, workspace, requireReady: false, context.RequestAborted))
+            {
+                failed++;
+            }
+        }
+        if (failed > 0)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                $"The VPN profile could not be applied to {failed} workspace(s).");
+            return;
+        }
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task RemoveVpnAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        if (id is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid VPN profile.");
+            return;
+        }
+        var result = await accounts.DeleteVpnAsync(actor, id.Value, context.RequestAborted);
+        switch (result)
+        {
+            case VpnDelete.Missing:
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status404NotFound, "VPN profile not found.");
+                return;
+            case VpnDelete.Attached:
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status409Conflict,
+                    "Detach this VPN from its workspaces first.");
+                return;
+            default:
+                await ApiSupport.NoContentAsync(context);
+                return;
+        }
+    }
+
+    private static async Task AttachVpnAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var vpnId = ApiSupport.RouteId(context, "id");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<VpnWorkspaceRequest>(context);
+        if (vpnId is null || !ok || input is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid VPN workspace.");
+            return;
+        }
+        if (!await accounts.AttachVpnAsync(
+                actor, vpnId.Value, input.WorkspaceId, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound,
+                "VPN or workspace not found.");
+            return;
+        }
+        if (!await operations.RegisterAsync(
+                actor, input.WorkspaceId, requireReady: false,
+                context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "The VPN could not be applied.");
+            return;
+        }
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task DetachVpnAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var vpnId = ApiSupport.RouteId(context, "id");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<VpnWorkspaceRequest>(context);
+        if (vpnId is null || !ok || input is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid VPN workspace.");
+            return;
+        }
+        if (!await accounts.DetachVpnAsync(
+                actor, vpnId.Value, input.WorkspaceId, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound,
+                "VPN or workspace not found.");
+            return;
+        }
+        if (!await operations.RegisterAsync(
+                actor, input.WorkspaceId, requireReady: false,
+                context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "The VPN could not be removed.");
+            return;
+        }
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task SetPortsAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<WorkspacePortsRequest>(context);
+        if (id is null || !ok || input is null ||
+            input.Ports is null || input.Ports.Count > 8 ||
+            input.Ports.Any(port => !ValidPort(port)))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid workspace ports setting.");
+            return;
+        }
+        if (!await accounts.SetPortsAsync(
+                actor, id.Value, input.Ports, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        if (!await operations.RegisterAsync(
+                actor, id.Value, requireReady: false, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace ports could not be applied.");
+            return;
+        }
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task StopWorkspaceAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        if (id is null ||
+            !await accounts.CanAccessAsync(actor, id.Value, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        if (await operations.WorkspaceBusyAsync(id.Value, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status409Conflict,
+                "Wait for active sessions before stopping the workspace.");
+            return;
+        }
+        var result = await runtime.CallJsonAsync(
+            HttpMethod.Post, $"/api/workspaces/{id:D}/stop", new EmptyRequest(),
+            context.RequestAborted);
+        if (result.Status != 204)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace could not be stopped.");
+            return;
+        }
+        await accounts.AuditAsync(
+            actor.Username, "workspace.stop", id.Value.ToString("D"), "success",
+            context.RequestAborted);
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task DeleteWorkspaceAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
+        var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
+        var logger = context.RequestServices
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger("WorkspaceDeletion");
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        if (id is null ||
+            !await accounts.CanAccessAsync(actor, id.Value, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        if (await operations.WorkspaceBusyAsync(id.Value, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status409Conflict,
+                "Wait for active sessions before deleting the workspace.");
+            return;
+        }
+        var result = await runtime.CallJsonAsync(
+            HttpMethod.Post, $"/api/workspaces/{id:D}/delete", new EmptyRequest(),
+            context.RequestAborted);
+        if (result.Status != 204)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status502BadGateway,
+                "Workspace could not be deleted.");
+            return;
+        }
+        if (!await accounts.DeleteWorkspaceAsync(actor, id.Value, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        try
+        {
+            await models.ForgetWorkspaceAsync(id.Value, context.RequestAborted);
+        }
+        catch (Exception exception)
+        {
+            LogModelBindingCleanupFailed(logger, exception, exception.Message);
+        }
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static async Task CreateSessionAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<CreateSessionRequest>(context);
+        if (id is null || !ok || input is null || !ValidSessionInput(input))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid workspace session request.");
+            return;
+        }
+
+        WorkspaceSessionDto? source = null;
+        if (input.SourceSessionId is { } sourceId)
+        {
+            source = await accounts.ActiveSessionAsync(
+                actor, id.Value, sourceId, context.RequestAborted);
+            if (source is null)
+            {
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status404NotFound,
+                    "Fork source session not found.");
+                return;
+            }
+        }
+        var folder = input.Folder ?? source?.Folder ?? "";
+        var session = await accounts.CreateSessionAsync(
+            actor, id.Value, input.Name?.Trim(), folder, context.RequestAborted);
+        if (session is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        if (folder.Length > 0)
+        {
+            if (!await RequireRegisteredAsync(context, actor, id.Value, operations, accounts))
+            {
+                await accounts.DeleteSessionAsync(
+                    actor, id.Value, session.Id, context.RequestAborted);
+                return;
+            }
+            var created = await runtime.CallJsonAsync(
+                HttpMethod.Post,
+                $"/api/workspaces/{id:D}/sessions/{session.Id:D}/create",
+                new { folder },
+                context.RequestAborted);
+            if (created.Status >= 400)
+            {
+                await accounts.DeleteSessionAsync(
+                    actor, id.Value, session.Id, context.RequestAborted);
+                var message = created.Json is { } payload &&
+                    payload.ValueKind == JsonValueKind.Object &&
+                    payload.TryGetProperty("error", out var error) &&
+                    error.ValueKind == JsonValueKind.String
+                        ? error.GetString()!
+                        : "Workspace runtime unavailable.";
+                await ApiSupport.ErrorAsync(context, created.Status, message);
+                return;
+            }
+        }
+        await ApiSupport.JsonAsync(context, session, StatusCodes.Status201Created);
+    }
+
+    private static async Task GetWorkspaceUsageAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var id = ApiSupport.RouteId(context, "id");
+        if (id is null ||
+            !await accounts.CanAccessAsync(actor, id.Value, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return;
+        }
+        var profile = await models.ProfileAsync(actor.Id, context.RequestAborted);
+        var spend = await models.WorkspaceSpendAsync(id.Value, context.RequestAborted);
+        await ApiSupport.JsonAsync(context, new
+        {
+            account = new { spendUsd = profile.SpendUsd, budgetUsd = profile.BudgetUsd },
+            workspace = new { spendUsd = spend },
+        });
+    }
+
+    private static async Task RenameSessionAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var workspaceId = ApiSupport.RouteId(context, "id");
+        var sessionId = ApiSupport.RouteId(context, "sessionId");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<RenameSessionRequest>(context);
+        var name = input?.Name?.Trim();
+        if (workspaceId is null || sessionId is null || !ok || input is null ||
+            name is not { Length: >= 1 and <= Limits.SessionNameMax })
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid workspace session request.");
+            return;
+        }
+        var session = await accounts.RenameSessionAsync(
+            actor, workspaceId.Value, sessionId.Value, name, context.RequestAborted);
+        if (session is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace session not found.");
+            return;
+        }
+        await ApiSupport.JsonAsync(context, session);
+    }
+
+    private static Task ArchiveSessionAsync(HttpContext context) =>
+        SetSessionArchivedAsync(context, true);
+
+    private static Task RestoreSessionAsync(HttpContext context) =>
+        SetSessionArchivedAsync(context, false);
+
+    private static async Task SetSessionArchivedAsync(
+        HttpContext context,
+        bool archived)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var workspaceId = ApiSupport.RouteId(context, "id");
+        var sessionId = ApiSupport.RouteId(context, "sessionId");
+        if (workspaceId is null || sessionId is null ||
+            !await ApiSupport.ReadEmptyObjectAsync(context))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid workspace session request.");
+            return;
+        }
+        var session = await accounts.ArchiveSessionAsync(
+            actor, workspaceId.Value, sessionId.Value, archived,
+            context.RequestAborted);
+        if (session is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace session not found.");
+            return;
+        }
+        await ApiSupport.JsonAsync(context, session);
+    }
+
+    private static async Task DeleteSessionAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var runtime = context.RequestServices.GetRequiredService<RuntimeClient>();
+        var live = context.RequestServices.GetRequiredService<LiveConnections>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+        var workspaceId = ApiSupport.RouteId(context, "id");
+        var sessionId = ApiSupport.RouteId(context, "sessionId");
+        var (ok, input) = await ApiSupport.ReadJsonAsync<DeleteSessionRequest>(context);
+        if (workspaceId is null || sessionId is null || !ok)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid workspace session request.");
+            return;
+        }
+        if (await accounts.SessionAsync(
+                actor, workspaceId.Value, sessionId.Value,
+                context.RequestAborted) is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace session not found.");
+            return;
+        }
+
+        var body = ApiSupport.SerializeBody(new { native = input?.Native ?? true });
+        var token = live.Track(context, actor);
+        await RuntimeProxy.ForwardAsync(
+            context,
+            runtime,
+            HttpMethod.Post,
+            $"/api/workspaces/{workspaceId:D}/sessions/{sessionId:D}/delete",
+            body,
+            "application/json",
+            async status =>
+            {
+                if (status < 400)
+                {
+                    await accounts.DeleteSessionAsync(
+                        actor, workspaceId.Value, sessionId.Value,
+                        CancellationToken.None);
+                }
+                else
+                {
+                    await accounts.AuditAsync(
+                        actor.Username,
+                        "workspace.session.delete",
+                        sessionId.Value.ToString("D"),
+                        status < 500 ? "denied" : "failed",
+                        CancellationToken.None);
+                }
+            },
+            token);
+    }
+
+    internal static async Task<bool> RequireRegisteredAsync(
+        HttpContext context,
+        Actor actor,
+        Guid workspaceId,
+        WorkspaceOperations operations,
+        AccountsService accounts)
+    {
+        var workspace = await accounts.WorkspaceAsync(
+            actor, workspaceId, context.RequestAborted);
+        if (workspace is null)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status404NotFound, "Workspace not found.");
+            return false;
+        }
+        if (workspace.Provisioning.State == ProvisioningStates.Provisioning)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status409Conflict,
+                $"Workspace creation is {workspace.Provisioning.Progress}% complete: " +
+                $"{workspace.Provisioning.Message}.");
+            return false;
+        }
+        if (workspace.Provisioning.State == ProvisioningStates.Failed)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status409Conflict,
+                workspace.Provisioning.Error ?? "Workspace creation failed.");
+            return false;
+        }
+        if (await operations.RegisterAsync(
+                actor, workspaceId, requireReady: false, context.RequestAborted))
+        {
+            return true;
+        }
+        await ApiSupport.ErrorAsync(
+            context, StatusCodes.Status502BadGateway,
+            "Workspace runtime registration failed.");
+        return false;
+    }
+
+    private static bool ValidVpn(CreateVpnRequest input)
+    {
+        var name = input.Name?.Trim();
+        return name is { Length: >= 1 and <= Limits.WorkspaceNameMax } &&
+            input.Config is { Length: >= 1 and <= 64_000 } &&
+            (input.Auth?.Length ?? 0) <= 8_000;
+    }
+
+    private static bool ValidPort(string? value)
+    {
+        if (value is null) return false;
+        var match = PortPattern().Match(value);
+        if (!match.Success) return false;
+        return int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 65_535 &&
+            int.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) <= 65_535;
+    }
+
+    private static bool ValidSessionInput(CreateSessionRequest input)
+    {
+        if (input.Name is { } name &&
+            name.Trim().Length is < 1 or > Limits.SessionNameMax)
+        {
+            return false;
+        }
+        if (input.Draft is { Length: > 48_000 }) return false;
+        if ((input.SourceSessionId is null) != (input.SourceMessageId is null)) return false;
+        if (input.SourceMessageId is { Length: > 256 }) return false;
+        return input.Folder is null || ValidPath(input.Folder);
+    }
+
+    internal static bool ValidPath(string? value) =>
+        value is { Length: <= Limits.WorkspacePathMax } &&
+        !value.StartsWith('/') &&
+        !value.Split('/').Contains("..", StringComparer.Ordinal);
+}

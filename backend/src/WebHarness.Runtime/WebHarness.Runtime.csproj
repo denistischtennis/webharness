@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>WebHarness.Runtime</RootNamespace>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="WebHarness.Runtime.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../WebHarness.Infrastructure/WebHarness.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

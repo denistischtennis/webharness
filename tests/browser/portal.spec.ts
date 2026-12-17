@@ -228,7 +228,13 @@ test("workspace cards stop and permanently delete a workspace", async ({
     await page.goto(runtime.url);
     await redeem(page, runtime.invitation);
     await page.getByLabel("Workspace name").fill("Lifecycle project");
+    const created = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/workspaces") &&
+        response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "New workspace" }).click();
+    expect((await created).status()).toBe(202);
     await page.goto(`${runtime.url}/`);
     await expect(
       page.getByRole("heading", { name: "Workspaces", exact: true, level: 1 }),
@@ -254,7 +260,13 @@ test("deleting the last session creates a fresh replacement", async ({
     await page.goto(runtime.url);
     await redeem(page, runtime.invitation);
     await page.getByLabel("Workspace name").fill("Session lifecycle");
+    const created = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/workspaces") &&
+        response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "New workspace" }).click();
+    expect((await created).status()).toBe(202);
     await page.goto(`${runtime.url}/`);
     const workspace = page
       .locator(".workspace-nav")

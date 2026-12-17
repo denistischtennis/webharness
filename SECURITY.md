@@ -15,7 +15,6 @@ repository owner through a private channel listed on their GitHub profile.
 Include:
 
 - affected commit or version;
-- deployment mode (local or accounts);
 - reproduction steps with secrets and user data removed;
 - expected and observed trust-boundary behavior;
 - practical impact;
@@ -26,10 +25,8 @@ Include:
 webharness is a self-hosted tool for trusted operators, collaborators, agent
 harnesses, and workspace code.
 
-- Local mode has no authentication and runs agent tools with the runner's OS
-  permissions.
-- Accounts mode authenticates users and separates workspaces, but Docker
-  containers share the host kernel.
+- The API authenticates users and separates workspaces, but Docker containers
+  share the host kernel.
 - Broad capabilities, TUN devices, custom Dockerfiles, uploaded executable
   packages, or a mounted Docker socket can make a workspace equivalent to host
   administration.
@@ -44,6 +41,5 @@ harnesses, and workspace code.
 For untrusted tenants, add an external VM or microVM isolation boundary and
 restrict network access independently of webharness.
 
-See [Architecture](docs/architecture.md) and
-[Accounts-mode deployment](docs/deployment.md) for the full boundary and
-operational guidance.
+See [Architecture](docs/architecture.md) and [Deployment](docs/deployment.md)
+for the full boundary and operational guidance.

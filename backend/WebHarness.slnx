@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WebHarness.Api/WebHarness.Api.csproj" />
+    <Project Path="src/WebHarness.Cli/WebHarness.Cli.csproj" />
+    <Project Path="src/WebHarness.Contracts/WebHarness.Contracts.csproj" />
+    <Project Path="src/WebHarness.Domain/WebHarness.Domain.csproj" />
+    <Project Path="src/WebHarness.Infrastructure/WebHarness.Infrastructure.csproj" />
+    <Project Path="src/WebHarness.ModelGateway/WebHarness.ModelGateway.csproj" />
+    <Project Path="src/WebHarness.Runtime/WebHarness.Runtime.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WebHarness.Tests/WebHarness.Tests.csproj" />
+    <Project Path="tests/WebHarness.Runtime.Tests/WebHarness.Runtime.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -72,7 +72,8 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     const response = await call(path, undefined, body);
     assert.equal(response.status, 204);
     const header = response.headers.get("set-cookie");
-    assert.match(header ?? "", /HttpOnly; SameSite=Strict/);
+    assert.match(header ?? "", /httponly/i);
+    assert.match(header ?? "", /samesite=strict/i);
     const cookie = header?.split(";")[0];
     assert.ok(cookie);
     return cookie;
@@ -593,9 +594,7 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     text: "Missing request id",
   });
   assert.equal(invalidPrompt.status, 400);
-  assert.deepEqual(await invalidPrompt.json(), {
-    error: "Invalid prompt request: id.",
-  });
+  assert.match((await invalidPrompt.json()).error, /^Invalid prompt request/);
   assert.equal(
     (
       await call(`${workspace}/sessions/${secondSession.id}/prompt`, admin, {

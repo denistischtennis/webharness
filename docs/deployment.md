@@ -1,6 +1,6 @@
-# Accounts-mode deployment
+# Deployment
 
-Accounts mode runs four components:
+webharness runs these components:
 
 ```mermaid
 flowchart LR
@@ -32,14 +32,16 @@ and proxies the chat, file, and terminal routes through `sbx exec` or
 - For container workspaces, the runtime process must access the Docker socket.
   Add its OS user to the `docker` group or run the runtime as root; the socket
   is root-equivalent and larger than the API's trust boundary.
-- Node.js 24 and Corepack.
+- .NET SDK 10.0.405, or the matching .NET 10 runtime for published binaries.
+- Node.js 24 and Corepack for the workspace runner and browser build.
 - PostgreSQL 17; `compose.yml` provides a suitable local instance.
 - A host address that sandbox microVMs can use to reach the model gateway.
 - A process supervisor for long-running installations.
 
-The API, runtime, and gateway run as host processes. PostgreSQL runs in Docker.
-Sandbox workspaces run in their own microVMs; container workspaces run as
-Docker containers on the host.
+The API, runtime, and gateway are C#/.NET 10 host processes. PostgreSQL runs in
+Docker. Sandbox workspaces run in their own microVMs; container workspaces run
+as Docker containers on the host. The runner and bridge inside each workspace
+run TypeScript on Node.js 24, and workspace projects keep their own languages.
 
 ## 1. Install and build
 
@@ -48,8 +50,13 @@ git clone https://github.com/denistischtennis/webharness.git
 cd webharness
 corepack pnpm install --frozen-lockfile
 corepack pnpm build
+dotnet build backend/WebHarness.slnx -c Release
 docker build -t workspace-harness:local .
 ```
+
+The C# build produces the API, model gateway, runtime controller, and CLI. EF
+Core migrations are applied automatically when those host services start; the
+CLI also exposes an explicit `migrate` command.
 
 The resulting workspace image provides the pinned OMP and Grok Build clients
 plus Node and document-processing dependencies. The sandbox
@@ -88,6 +95,11 @@ Create a private operator environment from the checked-in template:
 cp .env.example .env
 chmod 600 .env
 ```
+
+`DATABASE_URL` is the single EF Core connection string. All account, workspace,
+session, VPN, provider, budget, grant, and usage data lives in that PostgreSQL
+database. `WH_STATE_DIR` holds uploaded Skills, MCPs, and Tools and the legacy
+SQLite file used only by the one-time importer.
 
 Edit `.env` before sourcing it. At minimum, replace:
 
@@ -185,21 +197,31 @@ Terminal 1:
 
 ```sh
 set -a; . ./.env; set +a
-corepack pnpm start:model-gateway
+corepack pnpm host:gateway
 ```
 
 Terminal 2:
 
 ```sh
 set -a; . ./.env; set +a
-corepack pnpm start:runtime
+corepack pnpm host:runtime
 ```
 
 Terminal 3:
 
 ```sh
 set -a; . ./.env; set +a
-corepack pnpm start:api
+corepack pnpm host:api
+```
+
+For production, publish the backend once and run the resulting binaries
+instead of `dotnet run`:
+
+```sh
+dotnet publish backend/src/WebHarness.Api -c Release -o /opt/webharness/api
+dotnet publish backend/src/WebHarness.ModelGateway -c Release -o /opt/webharness/gateway
+dotnet publish backend/src/WebHarness.Runtime -c Release -o /opt/webharness/runtime
+dotnet publish backend/src/WebHarness.Cli -c Release -o /opt/webharness/cli
 ```
 
 The runtime validates the sandbox configuration at startup, including the
@@ -224,7 +246,7 @@ direct public-internet exposure.
 With the same environment loaded:
 
 ```sh
-corepack pnpm accounts:bootstrap admin
+corepack pnpm host:cli create-admin admin
 ```
 
 The command prints a one-time invitation code with an expiration time. Open the
@@ -393,6 +415,25 @@ profiles, global Tool archives, and workspace files execute with root inside the
 workspace environment, and the operator prepares the template and image that
 workspaces start from.
 
+## Importing legacy account data
+
+The previous Node backend kept accounts in `WH_STATE_DIR/accounts.sqlite`.
+Import that file once after the PostgreSQL database exists and the old API is
+stopped:
+
+```sh
+set -a; . ./.env; set +a
+corepack pnpm host:cli migrate-legacy
+# or: corepack pnpm host:cli migrate-legacy --sqlite /path/to/accounts.sqlite
+```
+
+The importer copies accounts, password hashes, workspaces, workspace sessions,
+VPN profiles, harness settings, unexpired invitations and login sessions, and
+audit entries. It is idempotent and keeps existing PostgreSQL rows, so a failed
+or repeated cutover does not duplicate data. Legacy scrypt hashes remain valid;
+each account is rehashed with PBKDF2 on its next successful sign-in. Review its
+warnings before deleting the SQLite file.
+
 ## Updating webharness
 
 Back up first, then:
@@ -401,6 +442,7 @@ Back up first, then:
 git pull --ff-only
 corepack pnpm install --frozen-lockfile
 corepack pnpm build
+dotnet build backend/WebHarness.slnx -c Release
 docker build -t workspace-harness:local .
 scripts/sbx-template.sh workspace-harness-sbx:local
 ```
@@ -419,10 +461,11 @@ new UI that receives `404 Not Found` from routes the old process does not know.
 
 Back up all three state domains:
 
-1. **Operator state**: `WH_STATE_DIR`, including `accounts.sqlite` and uploaded
-   Skills, MCPs, and Tools.
-2. **PostgreSQL**: provider metadata, encrypted credentials, workspace routing,
-   budgets, and usage records. Use `pg_dump` with `DATABASE_URL`.
+1. **Operator state**: `WH_STATE_DIR`, including uploaded Skills, MCPs, and
+   Tools. `accounts.sqlite` is only needed until the legacy import is verified.
+2. **PostgreSQL**: accounts, sessions, workspaces, VPN metadata, provider
+   metadata, encrypted credentials, budgets, grants, and usage records. Use
+   `pg_dump` with `DATABASE_URL`.
 3. **Workspace storage**: workspace files and native harness history under
    `/home/node`. For sandbox workspaces, snapshot or export the microVM disk
    with Docker Sandboxes tooling. For container workspaces, back up the

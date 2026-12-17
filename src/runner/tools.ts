@@ -20,8 +20,11 @@ import { inspectToolArchive } from "../shared/tool-package.ts";
 
 type SyncEntry = z.infer<typeof globalToolSyncEntry>;
 const setupTimeoutMs = 10 * 60_000;
-const toolArchivesRoot =
-  process.env.WH_TOOL_ARCHIVES_DIR ?? "/opt/workspace-harness/tool-archives";
+function toolArchivesRoot() {
+  return (
+    process.env.WH_TOOL_ARCHIVES_DIR ?? "/opt/workspace-harness/tool-archives"
+  );
+}
 
 async function runSetup(root: string, metadata: ToolPackageMetadata) {
   if (!metadata.setup) return;
@@ -114,7 +117,7 @@ async function applyGlobalTools(
     mkdir(binRoot, { recursive: true, mode: 0o700 }),
   ]);
   for (const metadata of parsed) {
-    const archivePath = join(toolArchivesRoot, `${metadata.id}.zip`);
+    const archivePath = join(toolArchivesRoot(), `${metadata.id}.zip`);
     const root = await extractTool(toolsRoot, metadata, archivePath);
     installed.add(metadata.id);
     for (const command of metadata.commands) {

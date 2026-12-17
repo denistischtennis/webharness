@@ -24,11 +24,11 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "start:api": "node --experimental-strip-types src/server/api.ts",
     "start:runner": "node --experimental-strip-types src/runner/main.ts",
-    "start:runtime": "node --experimental-strip-types src/runtime/main.ts",
-    "start:model-gateway": "node --experimental-strip-types src/server/model-gateway.ts",
-    "accounts:bootstrap": "node --experimental-strip-types src/server/bootstrap.ts",
+    "host:api": "dotnet run --project backend/src/WebHarness.Api",
+    "host:runtime": "dotnet run --project backend/src/WebHarness.Runtime",
+    "host:gateway": "dotnet run --project backend/src/WebHarness.ModelGateway",
+    "host:cli": "dotnet run --project backend/src/WebHarness.Cli --",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "lint": "biome ci .",
@@ -39,7 +39,6 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
-    "@fastify/static": "^10.1.12",
     "@fontsource-variable/geist": "5.2.8",
     "@fontsource-variable/jetbrains-mono": "5.2.8",
     "@xterm/addon-fit": "0.10.0",
@@ -49,7 +48,6 @@
     "lucide-react": "^0.577.0",
     "mammoth": "^1.13.0",
     "node-pty": "1.1.0",
-    "pg": "^8.23.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
@@ -59,7 +57,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.0",
-    "@electric-sql/pglite": "^0.6.0",
     "@playwright/test": "^1.58.0",
     "@types/node": "^24.10.0",
     "@types/pg": "^8.23.1",
@@ -67,6 +64,7 @@
     "@types/react-dom": "^19.2.0",
     "@types/react-syntax-highlighter": "^15.5.13",
     "@vitejs/plugin-react": "^5.1.0",
+    "pg": "^8.23.1",
     "typescript": "~5.9.3",
     "vite": "^7.3.0"
   }

@@ -15,24 +15,38 @@ Thanks for helping improve webharness.
 
 Requirements:
 
-- Node.js 24;
-- Corepack and the pnpm version pinned in `package.json`;
-- Docker for accounts-mode and runtime integration work;
+- .NET SDK 10.0.405 for the host backend;
+- Node.js 24, Corepack, and the pnpm version pinned in `package.json` for the
+  browser and workspace runner;
+- PostgreSQL 17 for API and gateway integration work (the test suite uses
+  Testcontainers);
+- Docker for runtime integration work;
 - Chromium for browser tests.
 
 ```sh
 corepack pnpm install --frozen-lockfile
 corepack pnpm build
+dotnet build backend/WebHarness.slnx
 ```
 
-Run local mode with a trusted test project:
+Run the host services with the environment from `.env` loaded:
+
+```sh
+corepack pnpm host:gateway
+corepack pnpm host:runtime
+corepack pnpm host:api
+```
+
+The API opens on <http://127.0.0.1:4310> by default and applies EF Core
+migrations at startup. Create an account with
+`corepack pnpm host:cli create-admin <username>`.
+
+Use the runner directly with a trusted test project when testing workspace
+behavior:
 
 ```sh
 WH_WORKSPACE=/absolute/path/to/project corepack pnpm start:runner
-corepack pnpm start:api
 ```
-
-The API opens on <http://127.0.0.1:4310> by default.
 
 ## Change guidelines
 
@@ -58,20 +72,23 @@ corepack pnpm lint
 corepack pnpm typecheck
 corepack pnpm test
 corepack pnpm build
+dotnet build backend/WebHarness.slnx
+dotnet test backend/tests/WebHarness.Tests
 ```
 
 For browser-facing behavior:
 
 ```sh
+corepack pnpm build
 corepack pnpm exec playwright install chromium
 corepack pnpm test:e2e
 ```
 
-The sandbox runtime tests exercise the `sbx` configuration and VPN helpers:
-
-```sh
-node --test tests/sbx.test.ts
-```
+The browser suite starts the built C# API and a throwaway PostgreSQL 17
+container, so run `dotnet build` first and keep Docker available. Set
+`WH_TEST_DATABASE_URL` to use an existing PostgreSQL instance instead; each run
+creates and drops a uniquely named database. The suite also requires the
+browser bundle in `dist/`, which `corepack pnpm build` produces.
 
 Tests use deterministic loopback providers. Do not call paid providers or
 require personal credentials in CI.

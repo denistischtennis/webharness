@@ -1426,7 +1426,7 @@ export interface ConversationProps {
   drafts?: ConversationDrafts;
   /** Whether the account-selected model accepts image input. */
   imageInput?: boolean;
-  /** Account model IDs that accept images; omitted in local mode. */
+  /** Account model IDs that accept images. */
   imageModels?: readonly string[];
   /** Account model catalog used for selected-model token capacities. */
   models?: ModelCatalog;

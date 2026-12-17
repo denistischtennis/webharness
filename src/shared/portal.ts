@@ -441,17 +441,14 @@ export const createWorkspaceSessionInput = z
       (sourceSessionId === undefined) === (sourceMessageId === undefined),
     { message: "Fork source fields must be supplied together." },
   );
-export const portalState = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("local"), harness: harnessDescriptor }),
-  z.object({
-    mode: z.literal("accounts"),
-    account: publicAccount.nullable(),
-    workspaces: z.array(publicWorkspace),
-    harnesses: z.array(harnessDescriptor).min(1),
-    models: modelCatalog,
-    providers: providerCatalog,
-  }),
-]);
+export const portalState = z.object({
+  mode: z.literal("accounts"),
+  account: publicAccount.nullable(),
+  workspaces: z.array(publicWorkspace),
+  harnesses: z.array(harnessDescriptor).min(1),
+  models: modelCatalog,
+  providers: providerCatalog,
+});
 export const auditEntries = z.array(
   z.object({
     id: z.number(),

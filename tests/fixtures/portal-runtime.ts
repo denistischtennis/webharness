@@ -1,10 +1,13 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, request, type ServerResponse } from "node:http";
 import { type AddressInfo, createServer as probePort } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "pg";
 import { workspaceRegistrationInput } from "../../src/shared/runtime.ts";
 import {
   type SessionEntry,
@@ -18,14 +21,174 @@ import {
   harnessSettingInput,
   harnessSettingsResponse,
 } from "../../src/shared/settings.ts";
-import { handleAccountCatalogRequest } from "./portal-runtime-catalogs.ts";
 import { handleWorkspaceOperationRequest } from "./portal-runtime-operations.ts";
+
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+
+type PostgresServer = { adminUrl: string; container: string | null };
+
+let postgresServer: Promise<PostgresServer> | undefined;
+
+function delay(milliseconds: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function run(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.once("error", reject);
+    child.once("close", (code) => {
+      const output = {
+        stdout: Buffer.concat(stdout).toString(),
+        stderr: Buffer.concat(stderr).toString(),
+      };
+      if (code === 0) resolve(output);
+      else
+        reject(
+          new Error(
+            `${command} exited (${code}): ${output.stderr.trim() || output.stdout.trim()}`,
+          ),
+        );
+    });
+  });
+}
+
+async function startPostgres(): Promise<PostgresServer> {
+  const external = process.env.WH_TEST_DATABASE_URL;
+  if (external) return { adminUrl: external, container: null };
+  const name = `wh-e2e-postgres-${process.pid}`;
+  try {
+    await run("docker", [
+      "run",
+      "--rm",
+      "-d",
+      "--name",
+      name,
+      "--label",
+      "webharness.e2e=postgres",
+      "-e",
+      "POSTGRES_USER=postgres",
+      "-e",
+      "POSTGRES_PASSWORD=postgres",
+      "-e",
+      "POSTGRES_DB=postgres",
+      "-p",
+      "127.0.0.1::5432",
+      "postgres:17-bookworm",
+    ]);
+  } catch (error) {
+    throw new Error(
+      "Playwright E2E requires PostgreSQL. Set WH_TEST_DATABASE_URL or make Docker available.",
+      { cause: error },
+    );
+  }
+  process.once("exit", () => {
+    spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+  });
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const mapping = await run("docker", ["port", name, "5432/tcp"]).catch(
+      () => null,
+    );
+    const port = mapping?.stdout.trim().split(":").at(-1);
+    if (port) {
+      const adminUrl = `postgres://postgres:postgres@127.0.0.1:${port}/postgres`;
+      const client = new Client({ connectionString: adminUrl });
+      // PostgreSQL accepts host connections only after initialization completes.
+      client.on("error", () => undefined);
+      try {
+        await client.connect();
+        await client.query("select 1");
+        await client.end();
+        return { adminUrl, container: name };
+      } catch {
+        await client.end().catch(() => undefined);
+      }
+    }
+    await delay(200);
+  }
+  spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+  throw new Error("PostgreSQL test container did not become ready.");
+}
+
+function ensurePostgres() {
+  postgresServer ??= startPostgres();
+  return postgresServer;
+}
+
+async function createDatabase(server: PostgresServer) {
+  const name = `wh_e2e_${crypto.randomUUID().replaceAll("-", "")}`;
+  const admin = new Client({ connectionString: server.adminUrl });
+  await admin.connect();
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+  } finally {
+    await admin.end();
+  }
+  const url = new URL(server.adminUrl);
+  url.pathname = `/${name}`;
+  return { name, url: url.toString() };
+}
+
+async function dropDatabase(server: PostgresServer, name: string) {
+  const admin = new Client({ connectionString: server.adminUrl });
+  try {
+    await admin.connect();
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+  } catch {
+    // The database is disposable; cleanup is best-effort.
+  } finally {
+    await admin.end().catch(() => undefined);
+  }
+}
+
+function dotnetBinary() {
+  const configured = process.env.WH_DOTNET;
+  if (configured) return configured;
+  const local = process.env.HOME
+    ? join(process.env.HOME, ".dotnet", "dotnet")
+    : "";
+  return local && existsSync(local) ? local : "dotnet";
+}
+
+function backendDll(project: string) {
+  const root = join(repoRoot, "backend", "src", project, "bin");
+  const candidates = ["Debug", "Release"]
+    .map((configuration) =>
+      join(root, configuration, "net10.0", `${project}.dll`),
+    )
+    .filter((path) => existsSync(path))
+    .map((path) => ({ path, modified: statSync(path).mtimeMs }))
+    .sort((left, right) => right.modified - left.modified);
+  const candidate = candidates[0];
+  if (!candidate)
+    throw new Error(
+      `Backend build not found for ${project}. Run dotnet build backend/WebHarness.slnx first.`,
+    );
+  return candidate.path;
+}
 
 export async function createPortalRuntime(options?: {
   extensionUpdateAvailable?: boolean;
   eventDelayMs?: number;
   provisioningDelayMs?: number;
 }) {
+  if (!existsSync(join(repoRoot, "dist", "index.html")))
+    throw new Error(
+      "Browser bundle not found. Run corepack pnpm build before the Playwright suite.",
+    );
+  const server = await ensurePostgres();
+  const database = await createDatabase(server);
   const root = await mkdtemp(join(tmpdir(), "wh-accounts-"));
   const promisePort = probePort().listen(0, "127.0.0.1");
   await once(promisePort, "listening");
@@ -66,10 +229,11 @@ export async function createPortalRuntime(options?: {
     }),
   );
   const env = {
-    PATH: process.env.PATH,
+    ...process.env,
     NODE_ENV: "test",
+    DATABASE_URL: database.url,
+    WH_API_HOST: "127.0.0.1",
     WH_API_PORT: `${port}`,
-    WH_ACCOUNTS: "1",
     WH_STATE_DIR: join(root, "state"),
     WH_RUNTIME_SOCKET: socket,
     WH_MODELS_FILE: modelsFile,
@@ -252,7 +416,6 @@ export async function createPortalRuntime(options?: {
       return res.writeHead(204).end();
     if (action === "global-tools-sync" && req.method === "POST")
       return res.writeHead(204).end();
-    if (handleAccountCatalogRequest(path, req.method, requestBody, res)) return;
     if (!id) return res.writeHead(404).end();
     const parsedBody: unknown = requestBody ? JSON.parse(requestBody) : null;
     const requestedPath =
@@ -659,44 +822,69 @@ export async function createPortalRuntime(options?: {
   });
 
   await once(mock.listen(socket), "listening");
-  const bootstrap = spawn(
-    process.execPath,
-    ["src/server/bootstrap.ts", "admin"],
-    { env },
-  );
-  const chunks: Buffer[] = [];
-  bootstrap.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-  const [exitCode] = await once(bootstrap, "close");
-  const invitation = Buffer.concat(chunks).toString().trim().split("\n").at(-1);
-  if (exitCode !== 0 || !invitation || !/^[\w-]{43}$/.test(invitation)) {
-    mock.close();
-    await rm(root, { recursive: true, force: true });
-    throw new Error("Operator bootstrap did not produce an invitation.");
-  }
-  let api: ReturnType<typeof spawn>;
-  const startApi = async () => {
-    api = spawn(process.execPath, ["src/server/api.ts"], {
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const ready = Promise.withResolvers<void>();
-    api.stdout?.on("data", (chunk: Buffer) => {
-      if (chunk.toString().includes("Workspace API listening")) ready.resolve();
-    });
-    api.stderr?.resume();
-    api.once("error", ready.reject);
-    api.once("exit", (code) =>
-      ready.reject(new Error(`Accounts API exited (${code}).`)),
-    );
-    await ready.promise;
+  let api: ReturnType<typeof spawn> | undefined;
+  let apiLog = "";
+  let closing = false;
+  const killApi = () => {
+    if (api && api.exitCode === null) api.kill("SIGKILL");
   };
+  process.once("exit", killApi);
   const close = async () => {
-    const exited = once(api, "exit");
-    if (api.kill()) await exited;
+    if (closing) return;
+    closing = true;
+    process.off("exit", killApi);
+    if (api && api.exitCode === null) {
+      const exited = once(api, "exit");
+      api.kill();
+      await exited;
+    }
     for (const stream of streams.values()) stream.destroy();
     mock.close();
     mock.closeAllConnections();
     await rm(root, { recursive: true, force: true });
+    await dropDatabase(server, database.name);
+  };
+  const bootstrap = await run(
+    dotnetBinary(),
+    [backendDll("WebHarness.Cli"), "create-admin", "admin"],
+    env,
+  ).catch(async (error: Error) => {
+    await close();
+    throw error;
+  });
+  const invitation = bootstrap.stdout.trim().split("\n").at(-1);
+  if (!invitation || !/^[\w-]{43}$/.test(invitation)) {
+    await close();
+    throw new Error("Operator bootstrap did not produce an invitation.");
+  }
+  const startApi = async () => {
+    api = spawn(dotnetBinary(), [backendDll("WebHarness.Api")], {
+      cwd: repoRoot,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    api.stdout?.on("data", (chunk: Buffer) => {
+      apiLog = `${apiLog}${chunk.toString()}`.slice(-20_000);
+    });
+    api.stderr?.on("data", (chunk: Buffer) => {
+      apiLog = `${apiLog}${chunk.toString()}`.slice(-20_000);
+    });
+    api.once("error", (error) => {
+      apiLog = `${apiLog}${error.message}\n`;
+    });
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      if (api.exitCode !== null)
+        throw new Error(`Accounts API exited (${api.exitCode}):\n${apiLog}`);
+      try {
+        const response = await fetch(`${url}/healthz`);
+        if (response.ok) return;
+      } catch {
+        // The API socket is not accepting requests yet.
+      }
+      await delay(100);
+    }
+    throw new Error(`Accounts API did not become ready:\n${apiLog}`);
   };
   try {
     await startApi();

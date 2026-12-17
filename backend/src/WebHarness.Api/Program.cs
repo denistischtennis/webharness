@@ -1,0 +1,120 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.FileProviders;
+using WebHarness.Api;
+using WebHarness.Api.Endpoints;
+using WebHarness.Infrastructure;
+using WebHarness.Infrastructure.Accounts;
+using WebHarness.Infrastructure.Assets;
+using WebHarness.Infrastructure.Models;
+using WebHarness.Infrastructure.Runtime;
+using WebHarness.Infrastructure.Security;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddEnvironmentVariables();
+
+var options = WebHarnessOptions.FromConfiguration(builder.Configuration);
+options.ValidateStateDirectory();
+// Validate the gateway credential before the catalog or the listener.
+ModelAccountsService.ValidateSecret(options.GatewaySecret);
+var gateway = await GatewayConfigLoader.LoadAsync(
+    options.ModelsFile, CancellationToken.None);
+var secretBox = new AesGcmSecretBox(options.CredentialKey);
+
+builder.Services.AddSingleton(options);
+builder.Services.AddSingleton(gateway);
+builder.Services.AddSingleton<ISecretBox>(secretBox);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<PasswordService>();
+builder.Services.AddSingleton<RuntimeClient>();
+builder.Services.AddSingleton<LiveConnections>();
+builder.Services.AddSingleton<LoginLimiter>();
+builder.Services.AddSingleton<GlobalSkills>();
+builder.Services.AddSingleton<GlobalMcps>();
+builder.Services.AddSingleton<GlobalTools>();
+builder.Services.AddSingleton<ProvisioningJobs>();
+builder.Services.AddHostedService<ProvisioningWorker>();
+builder.Services.AddScoped<AccountsService>();
+builder.Services.AddScoped<ModelAccountsService>();
+builder.Services.AddScoped<WorkspaceOperations>();
+builder.Services.AddWebHarnessData(options);
+builder.Services.AddOpenApi();
+builder.WebHost.UseUrls($"http://{options.ApiHost}:{options.ApiPort}");
+
+var app = builder.Build();
+
+await using (var startupScope = app.Services.CreateAsyncScope())
+{
+    var services = startupScope.ServiceProvider;
+    var db = services.GetRequiredService<WebHarnessDbContext>();
+    await db.Database.MigrateAsync();
+    var models = services.GetRequiredService<ModelAccountsService>();
+    await models.ResetReservationsAsync(CancellationToken.None);
+    var accounts = services.GetRequiredService<AccountsService>();
+    var operations = services.GetRequiredService<WorkspaceOperations>();
+    foreach (var workspace in await accounts.RuntimeWorkspacesAsync(CancellationToken.None))
+    {
+        if (!await operations.RegisterRuntimeAsync(workspace, CancellationToken.None))
+        {
+            throw new InvalidOperationException(
+                $"Workspace {workspace.Id} could not be registered with the runtime.");
+        }
+    }
+    // Workspaces a previous process left mid-provisioning are re-enqueued rather
+    // than stranded in the provisioning state forever.
+    var jobs = services.GetRequiredService<ProvisioningJobs>();
+    foreach (var workspace in await accounts.ProvisioningWorkspacesAsync(CancellationToken.None))
+    {
+        await jobs.EnqueueAsync(
+            new ProvisioningJob(workspace.Id, workspace.AccountId, workspace.Harness),
+            CancellationToken.None);
+    }
+}
+
+app.UseMiddleware<ApiSecurityMiddleware>();
+
+// Unmatched /api routes get the JSON error shape every other handler returns
+// (a MapFallback endpoint would shadow the static-file pipeline for "/").
+app.Use(async (context, next) =>
+{
+    await next(context);
+    if (context.Response.StatusCode == StatusCodes.Status404NotFound &&
+        !context.Response.HasStarted &&
+        context.Request.Path.StartsWithSegments("/api"))
+    {
+        await ApiSupport.ErrorAsync(
+            context,
+            StatusCodes.Status404NotFound,
+            "The requested route does not exist.");
+    }
+});
+
+var dist = WebHarnessOptions.ResolvePath("dist");
+if (Directory.Exists(dist))
+{
+    var files = new PhysicalFileProvider(dist);
+    app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
+}
+
+app.MapGet("/healthz", () => Results.Text("ok"));
+app.MapPortalEndpoints();
+app.MapWorkspaceEndpoints();
+app.MapAdminEndpoints();
+app.MapAssetEndpoints();
+app.MapModelEndpoints();
+app.MapDiagnosticsEndpoints();
+app.MapProxyEndpoints();
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+await app.RunAsync();
+
+public partial class Program;

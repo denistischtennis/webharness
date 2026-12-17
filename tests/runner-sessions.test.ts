@@ -14,10 +14,9 @@ import {
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { sessionSnapshot } from "../src/shared/session.ts";
-import { createRuntime } from "./fixtures/runtime.ts";
 
 const agent = fileURLToPath(
   new URL("./fixtures/acp-agent.ts", import.meta.url),
@@ -51,6 +50,63 @@ function call(socketPath: string, path: string, body?: object) {
   upstream.once("error", response.reject);
   upstream.end(payload);
   return response.promise;
+}
+
+async function startRunner(
+  t: TestContext,
+  options: { turnStallMs?: number } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "wh-runner-turn-"));
+  const state = join(root, "state");
+  const socket = join(state, "runner.sock");
+  const runner = spawn(process.execPath, [runnerEntry], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      WH_STATE_DIR: state,
+      WH_WORKSPACE: root,
+      WH_OMP_BIN: agent,
+      WH_FIXTURE_TOOL_DELAY_MS: "2000",
+      ...(options.turnStallMs
+        ? { WH_TURN_STALL_MS: `${options.turnStallMs}` }
+        : {}),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(async () => {
+    if (runner.exitCode === null && runner.signalCode === null) {
+      const exited = once(runner, "exit");
+      runner.kill();
+      await exited;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  let output = "";
+  const ready = Promise.withResolvers<void>();
+  runner.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    output += chunk;
+    if (output.includes("private socket.")) ready.resolve();
+  });
+  runner.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    output += chunk;
+  });
+  runner.once("exit", (code) =>
+    ready.reject(new Error(`runner exited ${code}: ${output}`)),
+  );
+  await ready.promise;
+
+  const session = randomUUID();
+  const snapshot = async () => {
+    const response = await call(socket, `/api/sessions/${session}/session`);
+    assert.equal(response.status, 200, response.body);
+    return sessionSnapshot.parse(JSON.parse(response.body));
+  };
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    if ((await snapshot()).status === "ready")
+      return { session, socket, snapshot };
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  throw new Error(`session did not become ready: ${output}`);
 }
 
 test("runner keeps independent persisted sessions active in one workspace", async (t) => {
@@ -363,27 +419,34 @@ test("runner uploads workspace files, overwriting regular files only", async (t)
 });
 
 test("runner resubmits steering when the agent reports an expired turn", async (t) => {
-  const runtime = await createRuntime({ fixtureAgent: true });
-  t.after(() => runtime.close());
-  const prompt = await runtime.action("prompt", {
-    id: randomUUID(),
-    text: "steer-expired",
-    files: [],
-  });
+  const runner = await startRunner(t);
+  const prompt = await call(
+    runner.socket,
+    `/api/sessions/${runner.session}/prompt`,
+    {
+      id: randomUUID(),
+      text: "steer-expired",
+      files: [],
+    },
+  );
   assert.equal(prompt.status, 202);
   for (let attempt = 0; attempt < 100; attempt++) {
-    if ((await runtime.snapshot()).turnId) break;
+    if ((await runner.snapshot()).turnId) break;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  const steered = await runtime.action("steer", {
-    id: randomUUID(),
-    text: "after the turn",
-    files: [],
-    queue: "steering",
-  });
-  assert.equal(steered.status, 202, await steered.text());
+  const steered = await call(
+    runner.socket,
+    `/api/sessions/${runner.session}/steer`,
+    {
+      id: randomUUID(),
+      text: "after the turn",
+      files: [],
+      queue: "steering",
+    },
+  );
+  assert.equal(steered.status, 202, steered.body);
   for (let attempt = 0; attempt < 100; attempt++) {
-    const state = await runtime.snapshot();
+    const state = await runner.snapshot();
     if (
       state.status === "ready" &&
       state.entries.some(
@@ -392,7 +455,7 @@ test("runner resubmits steering when the agent reports an expired turn", async (
     ) {
       // The first prompt answers late; it must not settle the new turn.
       await new Promise((resolve) => setTimeout(resolve, 600));
-      const settled = await runtime.snapshot();
+      const settled = await runner.snapshot();
       assert.equal(settled.status, "ready");
       assert.equal(
         settled.entries.filter(
@@ -408,22 +471,25 @@ test("runner resubmits steering when the agent reports an expired turn", async (
 });
 
 test("runner closes a stalled turn instead of waiting forever", async (t) => {
-  const runtime = await createRuntime({ fixtureAgent: true, turnStallMs: 300 });
-  t.after(() => runtime.close());
-  const prompt = await runtime.action("prompt", {
-    id: randomUUID(),
-    text: "stall",
-    files: [],
-  });
+  const runner = await startRunner(t, { turnStallMs: 300 });
+  const prompt = await call(
+    runner.socket,
+    `/api/sessions/${runner.session}/prompt`,
+    {
+      id: randomUUID(),
+      text: "stall",
+      files: [],
+    },
+  );
   assert.equal(prompt.status, 202);
-  let state = await runtime.snapshot();
+  let state = await runner.snapshot();
   for (
     let attempt = 0;
     attempt < 100 && state.status === "running";
     attempt++
   ) {
     await new Promise((resolve) => setTimeout(resolve, 50));
-    state = await runtime.snapshot();
+    state = await runner.snapshot();
   }
   assert.notEqual(state.status, "running");
   assert.match(state.notice ?? "", /stopped responding/);
@@ -433,10 +499,14 @@ test("runner closes a stalled turn instead of waiting forever", async (t) => {
     ),
     "the streamed chunk must survive the watchdog",
   );
-  const next = await runtime.action("prompt", {
-    id: randomUUID(),
-    text: "ping",
-    files: [],
-  });
+  const next = await call(
+    runner.socket,
+    `/api/sessions/${runner.session}/prompt`,
+    {
+      id: randomUUID(),
+      text: "ping",
+      files: [],
+    },
+  );
   assert.equal(next.status, 202);
 });

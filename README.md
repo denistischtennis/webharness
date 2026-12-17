@@ -4,18 +4,17 @@
 
 A self-hosted browser workspace for coding agents.
 
-webharness gives Oh My Pi and Grok Build a shared web interface
-without replacing their native sessions or history. Run it against one trusted
-project on your machine, or operate persistent Docker Sandboxes microVMs (the
-default) or plain Docker containers for a trusted team.
+webharness gives Oh My Pi and Grok Build a shared web interface without
+replacing their native sessions or history. It operates persistent Docker
+Sandboxes microVMs (the default) or plain Docker containers for a trusted team.
 
 ![webharness workspace with an agent conversation, tool activity, and file explorer](docs/images/webharness-workspace.png)
 
 > [!IMPORTANT]
-> webharness is designed for trusted users and trusted code. Accounts mode
-> provides authentication and workspace separation. Workspaces are Docker
-> Sandboxes microVMs by default; container workspaces are explicit and share
-> the host kernel. Both modes run agents with root. This is not a hostile
+> webharness is designed for trusted users and trusted code. Accounts,
+> authentication, and workspace separation are always enabled. Workspaces are
+> Docker Sandboxes microVMs by default; container workspaces are explicit and
+> share the host kernel. Both run agents with root. This is not a hostile
 > multi-tenant sandbox and should not be exposed directly to the public
 > internet.
 
@@ -40,6 +39,9 @@ default) or plain Docker containers for a trusted team.
 - Per-workspace OpenVPN egress with a host-enforced, fail-closed kill switch.
 - An installable app shell, browser notifications, and explicit idle shutdown.
 
+Local Mode has been removed. The browser always talks to the authenticated
+accounts API, and every workspace belongs to an account.
+
 ## Supported agents
 
 | Agent                                               | Integration                 | Highlights                                                                                   |
@@ -50,112 +52,108 @@ default) or plain Docker containers for a trusted team.
 The browser shows only features advertised by the active harness. Unsupported
 controls are disabled instead of being simulated.
 
-## Choose a mode
+## How it runs
 
-| Mode     | Best for                                          | Isolation and persistence                                                                                         |
-| -------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Local    | One person working in an existing trusted project | Runs the agent directly with your OS permissions; one native OMP conversation                                     |
-| Accounts | A trusted team or several persistent environments | Invite-only accounts; one isolated environment and persistent disk per workspace; multiple harnesses and sessions |
+```text
+React browser
+    |  HTTP actions and SSE
+    v
+ASP.NET Core management API (.NET 10, EF Core, PostgreSQL)
+    |  fixed routes over a private Unix socket
+    v
+ASP.NET Core runtime controller
+    |  sbx exec / docker exec
+    v
+Workspace: TypeScript/Node 24 runner --- ACP stdio ---> Oh My Pi / Grok Build
+                                                             |
+                                                             +-- native harness history
+                                                             +-- model requests
+                                                                       |
+                                                                       v
+                                              private model gateway (ASP.NET Core)
+```
 
-Start with local mode if you want to evaluate the UI. Use accounts mode when
-you need persistent workspaces, multiple users, or provider management.
+The host-side backend is C# on .NET 10:
 
-### How it runs
+- `WebHarness.Api` is the authenticated management API.
+- `WebHarness.ModelGateway` holds provider credentials and meters usage.
+- `WebHarness.Runtime` owns workspace lifecycle and the runtime socket.
+- `WebHarness.Cli` bootstraps administrators and imports legacy state.
+- EF Core maps one PostgreSQL database for accounts, workspaces, sessions, VPN
+  profiles, provider metadata, budgets, grants, and usage records.
 
-The browser talks only to the web API. The API stores accounts, settings,
-providers, budgets, and usage, and delegates workspace lifecycle to a private
-runtime over a Unix socket. Each workspace stores an immutable isolation choice:
-`sandbox` starts a Docker Sandboxes microVM from the operator-prepared template,
-and `container` starts a plain Docker container from the workspace image. The
-runtime proxies chat, file, and terminal traffic into either backend with
-`sbx exec` or `docker exec`; the runner inside the workspace owns the native
-agent processes. The image and template ship Node's `npm`, `npx`, and `corepack`
-CLIs and a preloaded pinned pnpm cache, so the runner's test, typecheck, lint,
-and build actions work without workspace egress. A private model gateway
-outside the workspace holds provider credentials and exposes only scoped
-workspace models. The host, not the workspace runner, owns egress policy —
-including the per-workspace VPN kill switch.
+The code that runs inside a workspace remains TypeScript on Node.js 24:
 
-## Quick start: local mode
+- the runner and its in-workspace bridge;
+- the React browser client, which is built and served by the API;
+- every project authored inside a workspace, which keeps its own language and
+  toolchain.
+
+C# is deliberately limited to the host control plane. It does not ship an agent
+runtime into the workspace, and it does not replace the harnesses' native
+protocols. The private model gateway sits outside the workspace and exposes only
+scoped workspace models. The runtime, not the workspace runner, owns egress
+policy, including the per-workspace VPN kill switch.
+
+## Quick start
 
 ### Requirements
 
-- Linux or macOS with Unix-domain sockets.
-- Node.js 24.
-- The pnpm version pinned in `package.json` (Corepack installs it for you).
-- [Oh My Pi](https://omp.sh) configured with a working model and available as
-  `omp` on `PATH`.
+- Linux with Docker Engine, the Docker CLI, and Compose v2.
+- Docker Sandboxes (`sbx`) with a Docker account for the default isolation.
+- .NET SDK 10.0.405 (or a published .NET 10 runtime for deployments).
+- Node.js 24 and the pnpm version pinned in `package.json` for the runner and
+  browser build.
+- PostgreSQL 17; `compose.yml` provides a suitable local instance.
+- A host address that sandbox microVMs can use to reach the model gateway.
 
-Clone and build webharness:
+Clone, install, and build:
 
 ```sh
 git clone https://github.com/denistischtennis/webharness.git
 cd webharness
 corepack pnpm install --frozen-lockfile
 corepack pnpm build
+dotnet build backend/WebHarness.slnx -c Release
+docker build -t workspace-harness:local .
 ```
 
-Start the runner in one terminal:
+Prepare the Sandboxes template:
 
 ```sh
-WH_WORKSPACE=/absolute/path/to/your/project corepack pnpm start:runner
+sbx login
+sbx policy init deny-all
+scripts/sbx-template.sh workspace-harness-sbx:local
 ```
 
-Start the web API in a second terminal:
+Configure and start PostgreSQL:
 
 ```sh
-corepack pnpm start:api
+cp .env.example .env
+chmod 600 .env
+# Edit .env: replace every change-me value and set WH_MODEL_GATEWAY_URL.
+set -a; . ./.env; set +a
+docker compose up -d postgres
 ```
 
-Open <http://127.0.0.1:4310>.
-
-For browser hot reload, also run `corepack pnpm dev` and open
-<http://127.0.0.1:5173>. Local mode has no login; keep it on loopback and use it
-only with a project and agent configuration you trust.
-
-### Local configuration
-
-| Variable       | Default              | Purpose                                                     |
-| -------------- | -------------------- | ----------------------------------------------------------- |
-| `WH_WORKSPACE` | Current directory    | Project directory exposed to the runner                     |
-| `WH_OMP_BIN`   | `omp`                | OMP executable                                              |
-| `WH_AGENT_DIR` | OMP default          | Optional isolated OMP agent/configuration directory         |
-| `WH_STATE_DIR` | `.workspace-harness` | Shared API/runner state directory; must be private (`0700`) |
-| `WH_API_HOST`  | `127.0.0.1`          | API bind address                                            |
-| `WH_API_PORT`  | `4310`               | API port                                                    |
-| `WH_MCP_FILE`  | unset                | Optional operator-owned ACP MCP configuration               |
-
-To use the pinned OMP version without a global installation:
+Start the host services in order:
 
 ```sh
-WH_WORKSPACE=/absolute/path/to/your/project \
-  npm exec --yes --package=bun@1.4.5 \
-  --package=@oh-my-pi/pi-coding-agent@19.2.1 \
-  -c 'corepack pnpm start:runner'
+corepack pnpm host:gateway
+corepack pnpm host:runtime
+corepack pnpm host:api
 ```
 
-## Self-host accounts mode
+The API applies EF Core migrations at startup and listens on
+<http://127.0.0.1:4310> by default. Create the first administrator with the CLI
+and redeem the printed invitation:
 
-Accounts mode adds:
+```sh
+corepack pnpm host:cli create-admin admin
+```
 
-- invite-only Admin and Owner accounts;
-- persistent Docker Sandboxes or container workspaces and multiple named
-  sessions;
-- per-workspace OpenVPN egress with a host-enforced kill switch;
-- OMP and Grok Build workspace selection;
-- a private model gateway for OpenAI-compatible and Anthropic providers;
-- encrypted provider credentials, usage records, budgets, and diagnostics;
-- global Skills, MCPs, and Tools.
-
-It requires Linux, Docker Engine with the Docker CLI, Docker Sandboxes (`sbx`)
-with a Docker account, and PostgreSQL. The included `compose.yml` starts
-PostgreSQL; the API, runtime, and model gateway run as separate Node.js
-processes. Container workspaces additionally require the runtime process to
-access the Docker socket and the `workspace-harness:local` image.
-
-Follow the [accounts-mode deployment guide](docs/deployment.md) for the complete
-setup, environment variables, first administrator invitation, upgrades, and
-backups.
+See the [deployment guide](docs/deployment.md) for the complete environment,
+template, VPN, upgrade, backup, and troubleshooting instructions.
 
 ## Everyday use
 
@@ -185,9 +183,10 @@ limitation, resolver behavior, and kill-switch details.
 ### Models and providers
 
 Owners connect API keys or custom endpoints under **Settings → API Keys &
-Providers**. OMP and Grok Build use OpenAI-compatible providers. Provider keys are encrypted by the API and are
-resolved only inside the private model gateway. Workspace sandboxes receive a
-scoped gateway credential, not the upstream provider key.
+Providers**. OMP and Grok Build use OpenAI-compatible providers. Provider keys
+are encrypted by the API and are resolved only inside the private model gateway.
+Workspace sandboxes receive a scoped gateway credential, not the upstream
+provider key.
 
 **Settings → Reasoning Defaults** sets the account-wide effort default. There is
 no account default model: every model from the connected providers appears in
@@ -206,7 +205,7 @@ limits, and prices before deployment.
 
 ### Skills, MCP servers, and Tools
 
-Accounts mode supports three trusted extension types:
+webharness supports three trusted extension types:
 
 - **Skills**: ZIP packages containing a root `SKILL.md`.
 - **MCP servers**: ZIP packages containing a root `mcp.json` and executable
@@ -221,10 +220,8 @@ licenses; supply only software you are licensed to use and redistribute.
 ## Security model
 
 - The API binds to `127.0.0.1` by default.
-- Local mode has no authentication and runs tools with the runner's OS
-  permissions.
-- Accounts mode authenticates browser requests and authorizes every workspace
-  and session action.
+- The management API authenticates every browser request and authorizes every
+  workspace and session action.
 - The API does not launch agents; a private runtime owns workspace lifecycle,
   and the runner inside each workspace owns harness processes and terminals.
 - Native harness history remains authoritative. webharness does not maintain a
@@ -233,8 +230,8 @@ licenses; supply only software you are licensed to use and redistribute.
   engine, and a persistent disk. A container workspace shares the host kernel,
   has no nested Docker engine, and should be selected only when microVM
   isolation is unavailable.
-- The host runtime owns lifecycle and enforces the egress policy in both modes,
-  so VPN and model-gateway routing stay outside the workspace.
+- The host runtime owns lifecycle and enforces the egress policy, so VPN and
+  model-gateway routing stay outside the workspace.
 - Do not use this architecture for mutually untrusted customers. Put the entire
   stack in a dedicated VM, or add a stronger isolation boundary per tenant.
 - Workspace disks and volumes are persistence, not backups.
@@ -243,6 +240,16 @@ See [Architecture](docs/architecture.md) for protocol, storage, authorization,
 and lifecycle details.
 
 ## Development
+
+Host backend:
+
+```sh
+export PATH="$HOME/.dotnet:$PATH"
+dotnet build backend/WebHarness.slnx
+dotnet test backend/tests/WebHarness.Tests
+```
+
+Browser and workspace runtime:
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -255,8 +262,15 @@ corepack pnpm exec playwright install chromium
 corepack pnpm test:e2e
 ```
 
+Playwright starts the built C# API and a throwaway PostgreSQL 17 container, so
+run `dotnet build` first and keep Docker available. Set `WH_TEST_DATABASE_URL`
+to use an existing PostgreSQL instance instead of starting a container; the
+fixture creates and drops a uniquely named database inside it. The fixture also
+requires the browser bundle in `dist/`, which `corepack pnpm build` produces.
+
 CI uses deterministic loopback providers and does not require paid model
-credentials.
+credentials. Integration tests for the C# backend use Testcontainers and a
+throwaway PostgreSQL 17 instance.
 
 Before opening a large change, read [AGENTS.md](AGENTS.md) and
 [Architecture](docs/architecture.md). Keep the browser, API, runtime, and runner
@@ -264,7 +278,7 @@ boundaries explicit; let each harness own its native session history.
 
 ## Documentation
 
-- [Accounts-mode deployment, template, and workspace VPN](docs/deployment.md)
+- [Deployment, template, migration, and workspace VPN](docs/deployment.md)
 - [Architecture and protocol](docs/architecture.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)

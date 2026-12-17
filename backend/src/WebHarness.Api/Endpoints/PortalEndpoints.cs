@@ -1,0 +1,453 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using WebHarness.Contracts;
+using WebHarness.Domain;
+using WebHarness.Infrastructure.Accounts;
+using WebHarness.Infrastructure.Models;
+using WebHarness.Infrastructure.Runtime;
+using WebHarness.Infrastructure.Settings;
+
+namespace WebHarness.Api.Endpoints;
+
+internal static partial class PortalEndpoints
+{
+    private static readonly HashSet<string> KnownHarnesses =
+        new(StringComparer.Ordinal) { Domain.HarnessIds.Omp, Domain.HarnessIds.Grok };
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9._-]*$")]
+    private static partial Regex UsernamePattern();
+
+    public static void MapPortalEndpoints(this WebApplication app)
+    {
+        app.MapGet("/api/portal", GetPortalAsync);
+        app.MapGet("/api/account/settings", GetAccountSettingsAsync);
+        app.MapPost("/api/account/settings", SaveAccountSettingsAsync);
+        app.MapGet("/api/manifest.webmanifest", SendManifestAsync);
+        app.MapPost("/api/login", LoginAsync);
+        app.MapPost("/api/invitations/redeem", RedeemAsync);
+        app.MapPost("/api/logout", LogoutAsync);
+    }
+
+    private static async Task GetPortalAsync(HttpContext context)
+    {
+        var query = context.Request.Query;
+        if (query.Count > 1 ||
+            (query.TryGetValue("schema", out var schema) && schema.ToString() != "2"))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid portal schema version.");
+            return;
+        }
+
+        var modern = query.ContainsKey("schema");
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await accounts.ActorAsync(
+            ApiSupport.SessionToken(context), context.RequestAborted);
+
+        PublicAccountDto? account = null;
+        IReadOnlyList<PublicWorkspaceDto> workspaces = [];
+        if (actor is not null)
+        {
+            await models.EnsureAccountAsync(actor.Id, context.RequestAborted);
+            var profile = await models.ProfileAsync(actor.Id, context.RequestAborted);
+            account = new PublicAccountDto(
+                actor.Id, actor.Username, actor.Role,
+                profile.BudgetUsd, profile.SpendUsd, profile.CredentialsActive);
+            workspaces = (await accounts.WorkspacesAsync(actor, context.RequestAborted))
+                .Where(workspace => modern || workspace.Harness == Domain.HarnessIds.Omp)
+                .ToList();
+            foreach (var workspace in workspaces)
+            {
+                // Register under the workspace owner, not the actor: an admin
+                // listing another owner's workspaces must not bind them to the
+                // admin's model account (the upsert never repairs account_id).
+                var ownerId = await accounts.WorkspaceOwnerIdAsync(
+                    workspace.Id, context.RequestAborted) ?? actor.Id;
+                await models.RegisterWorkspaceAsync(
+                    ownerId, workspace.Id, workspace.Harness, context.RequestAborted);
+                await operations.RegisterAsync(
+                    actor, workspace.Id, requireReady: true, context.RequestAborted);
+            }
+        }
+
+        var (providers, modelsCatalog) = (
+            (IReadOnlyList<ProviderDto>)[],
+            (IReadOnlyList<ModelDto>)[]);
+        if (actor is not null)
+        {
+            (providers, modelsCatalog) = await models.CatalogsAsync(
+                actor.Id, context.RequestAborted);
+        }
+        IReadOnlyList<HarnessDto> harnesses = modern
+            ? Harnesses.Catalog
+            : Harnesses.Catalog
+                .Where(harness => harness.Id == Domain.HarnessIds.Omp)
+                .ToList();
+        var responseModels = modern
+            ? modelsCatalog
+            : modelsCatalog.Where(model => model.ApiFormat == "openai").ToList();
+        var responseProviders = modern
+            ? providers
+            : providers.Where(provider => provider.ApiFormat == "openai").ToList();
+
+        await ApiSupport.JsonAsync(context, new PortalStateDto(
+            "accounts",
+            account,
+            workspaces,
+            harnesses,
+            responseModels,
+            responseProviders));
+    }
+
+    private static async Task GetAccountSettingsAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+
+        var global = new List<JsonObject>();
+        var globalGroups = new HashSet<string>(StringComparer.Ordinal);
+        var harnesses = new List<JsonObject>();
+        foreach (var descriptor in Harnesses.Catalog)
+        {
+            var settings = await operations.ReadAccountSettingsAsync(
+                actor.Id, descriptor.Id, context.RequestAborted);
+            if (settings?["groups"] is not JsonArray groups) continue;
+            foreach (var group in FilterGroups(groups, "global"))
+            {
+                var id = group["id"]?.GetValue<string>();
+                if (id is null || !globalGroups.Add(id)) continue;
+                global.Add(group);
+            }
+            var harnessGroups = FilterGroups(groups, "harness");
+            if (harnessGroups.Count > 0)
+            {
+                harnesses.Add(new JsonObject
+                {
+                    ["id"] = descriptor.Id,
+                    ["name"] = descriptor.Name,
+                    ["groups"] = new JsonArray(harnessGroups
+                        .Select(group => (JsonNode)group.DeepClone()).ToArray()),
+                });
+            }
+        }
+
+        await ApiSupport.JsonAsync(context, new JsonObject
+        {
+            ["global"] = new JsonArray(global.Select(group => (JsonNode)group.DeepClone()).ToArray()),
+            ["harnesses"] = new JsonArray(harnesses
+                .Select(group => (JsonNode)group.DeepClone()).ToArray()),
+        });
+    }
+
+    private static async Task SaveAccountSettingsAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
+        var actor = await ApiSupport.AuthenticateAsync(context, accounts);
+        if (actor is null) return;
+
+        var (ok, input) = await ApiSupport.ReadJsonAsync<AccountSettingRequest>(context);
+        if (!ok || input is null ||
+            !ValidSettingId(input.Id) ||
+            !HarnessSettings.ValidateInputValue(input.Value) ||
+            (input.Harness is not null && !KnownHarnesses.Contains(input.Harness)))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest, "Invalid account setting.");
+            return;
+        }
+
+        IReadOnlyList<string> targets = input.Harness is null
+            ? Harnesses.Catalog.Select(harness => harness.Id).ToList()
+            : [input.Harness];
+        var originals = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var updates = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var workspaces = new Dictionary<string, IReadOnlyList<Guid>>(StringComparer.Ordinal);
+        foreach (var harness in targets)
+        {
+            var current = await operations.ReadAccountSettingsAsync(
+                actor.Id, harness, context.RequestAborted);
+            if (current is null)
+            {
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status409Conflict,
+                    "Create a workspace before changing agent defaults.");
+                return;
+            }
+
+            var setting = HarnessSettings.FindSetting(current, input.Id);
+            if (setting is null)
+            {
+                if (input.Harness is not null)
+                {
+                    await ApiSupport.ErrorAsync(
+                        context, StatusCodes.Status400BadRequest,
+                        "Unsupported account setting.");
+                    return;
+                }
+                continue;
+            }
+
+            var expectedScope = input.Harness is not null ? "harness" : "global";
+            if (setting["scope"]?.GetValue<string>() != expectedScope)
+            {
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status400BadRequest,
+                    "Unsupported account setting.");
+                return;
+            }
+
+            var updated = HarnessSettings.UpdateSetting(current, input.Id, input.Value);
+            if (updated is null)
+            {
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status400BadRequest,
+                    "Invalid account setting value.");
+                return;
+            }
+
+            var ids = await accounts.OwnedWorkspaceIdsAsync(
+                actor, harness, context.RequestAborted);
+            foreach (var id in ids)
+            {
+                if (await operations.WorkspaceBusyAsync(id, context.RequestAborted))
+                {
+                    await ApiSupport.ErrorAsync(
+                        context, StatusCodes.Status409Conflict,
+                        "Wait for active sessions before changing agent defaults.");
+                    return;
+                }
+            }
+
+            originals[harness] = current;
+            updates[harness] = updated;
+            workspaces[harness] = ids;
+        }
+
+        var applied = new List<(string Harness, Guid Workspace)>();
+        foreach (var (harness, updated) in updates)
+        {
+            var setting = HarnessSettings.FindSetting(updated, input.Id);
+            if (setting is null) continue;
+            var value = JsonSerializer.SerializeToElement(setting["value"]);
+            foreach (var workspace in workspaces[harness])
+            {
+                if (!await operations.WriteSettingAsync(
+                        workspace, input.Id, value, context.RequestAborted))
+                {
+                    foreach (var previous in Enumerable.Reverse(applied))
+                    {
+                        var original = HarnessSettings.FindSetting(
+                            originals[previous.Harness], input.Id);
+                        if (original?["value"] is not { } originalValue) continue;
+                        await operations.WriteSettingAsync(
+                            previous.Workspace,
+                            input.Id,
+                            JsonSerializer.SerializeToElement(originalValue),
+                            context.RequestAborted);
+                    }
+                    await ApiSupport.ErrorAsync(
+                        context, StatusCodes.Status502BadGateway,
+                        "Agent defaults could not be synchronized.");
+                    return;
+                }
+                applied.Add((harness, workspace));
+            }
+        }
+
+        foreach (var (harness, updated) in updates)
+        {
+            await accounts.SaveHarnessSettingsForAccountAsync(
+                actor.Id, harness, HarnessSettings.SerializeCached(updated),
+                context.RequestAborted);
+        }
+        await accounts.AuditAsync(
+            actor.Username, "account.settings.configure", input.Id, "success",
+            context.RequestAborted);
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static Task SendManifestAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        return SendManifestCoreAsync(context, accounts);
+    }
+
+    private static async Task SendManifestCoreAsync(
+        HttpContext context,
+        AccountsService accounts)
+    {
+        if (await ApiSupport.AuthenticateAsync(context, accounts) is null) return;
+        await ApiSupport.SendBytesAsync(
+            context,
+            System.Text.Encoding.UTF8.GetBytes(PwaManifest.Json),
+            "application/manifest+json; charset=utf-8");
+    }
+
+    private static async Task LoginAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var limiter = context.RequestServices.GetRequiredService<LoginLimiter>();
+        var (ok, input) = await ApiSupport.ReadJsonAsync<LoginRequest>(context);
+        if (!ok || input is null ||
+            !ValidUsername(input.Username, out var username) ||
+            input.Password is null || input.Password.Length > Limits.PasswordMax)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid sign-in details.");
+            return;
+        }
+        await LoginAsync(
+            context,
+            limiter,
+            () => accounts.SignInAsync(
+                username, input.Password, context.RequestAborted));
+    }
+
+    private static async Task RedeemAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var limiter = context.RequestServices.GetRequiredService<LoginLimiter>();
+        var (ok, input) = await ApiSupport.ReadJsonAsync<RedeemRequest>(context);
+        if (!ok || input is null ||
+            input.Code is not { Length: 43 } ||
+            !input.Code.All(character =>
+                char.IsAsciiLetterOrDigit(character) || character is '_' or '-') ||
+            input.Password is null ||
+            input.Password.Length < Limits.NewPasswordMin ||
+            input.Password.Length > Limits.PasswordMax)
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid invitation or password.");
+            return;
+        }
+        await LoginAsync(
+            context,
+            limiter,
+            () => accounts.RedeemAsync(
+                input.Code, input.Password, context.RequestAborted));
+    }
+
+    private static async Task LoginAsync(
+        HttpContext context,
+        LoginLimiter limiter,
+        Func<Task<string?>> run)
+    {
+        var key = ApiSupport.RemoteIp(context) ?? "unknown";
+        if (!limiter.TryBegin(key))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status429TooManyRequests,
+                "Too many sign-in attempts. Try again shortly.");
+            return;
+        }
+        try
+        {
+            string? token;
+            try
+            {
+                token = await run();
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return;
+            }
+            if (token is null)
+            {
+                limiter.RecordFailure(key);
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status401Unauthorized,
+                    "Invalid credentials or invitation.");
+                return;
+            }
+            limiter.RecordSuccess(key);
+            ApiSupport.SetSessionCookie(context, token, ApiSupport.SessionLifetime);
+            await ApiSupport.NoContentAsync(context);
+        }
+        finally
+        {
+            limiter.End();
+        }
+    }
+
+    private static async Task LogoutAsync(HttpContext context)
+    {
+        var accounts = context.RequestServices.GetRequiredService<AccountsService>();
+        var live = context.RequestServices.GetRequiredService<LiveConnections>();
+        if (!await ApiSupport.ReadEmptyObjectAsync(context))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Expected an empty object.");
+            return;
+        }
+        var actor = await accounts.ActorAsync(
+            ApiSupport.SessionToken(context), context.RequestAborted);
+        if (actor is not null)
+        {
+            await accounts.SignOutAsync(actor, context.RequestAborted);
+            live.RevokeSession(actor.Session);
+        }
+        ApiSupport.SetSessionCookie(context, "", TimeSpan.Zero);
+        await ApiSupport.NoContentAsync(context);
+    }
+
+    private static bool ValidUsername(string? value, out string normalized)
+    {
+        normalized = (value ?? "").Trim().ToLowerInvariant();
+        return normalized.Length is >= 1 and <= Limits.UsernameMax &&
+            UsernamePattern().IsMatch(normalized);
+    }
+
+    private static bool ValidSettingId(string? id) =>
+        id is { Length: >= 1 and <= 100 };
+
+    private static List<JsonObject> FilterGroups(JsonArray groups, string scope)
+    {
+        var result = new List<JsonObject>();
+        foreach (var node in groups)
+        {
+            if (node is not JsonObject group ||
+                group["settings"] is not JsonArray settings)
+            {
+                continue;
+            }
+            var filtered = new JsonArray();
+            foreach (var setting in settings)
+            {
+                if (setting is not JsonObject candidate ||
+                    candidate["scope"]?.GetValue<string>() != scope)
+                {
+                    continue;
+                }
+                filtered.Add(candidate.DeepClone());
+            }
+            if (filtered.Count == 0) continue;
+            result.Add(new JsonObject
+            {
+                ["id"] = group["id"]?.DeepClone(),
+                ["label"] = group["label"]?.DeepClone(),
+                ["settings"] = filtered,
+            });
+        }
+        return result;
+    }
+}
+
+internal static class PwaManifest
+{
+    public const string Json = """
+        {"id":"/","name":"webharness","short_name":"webharness","description":"Browser workspace for coding-agent sessions.","start_url":"/","scope":"/","display":"standalone","background_color":"#1b1916","theme_color":"#1b1916","lang":"en","categories":["developer tools","productivity"],"icons":[{"src":"/app-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}
+        """;
+}
