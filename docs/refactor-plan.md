@@ -232,6 +232,8 @@ except where a batch explicitly improves layout; e2e green.
 
 ## Batch 7 — Runner structure · size M (~3–5 days, parallel-safe)
 
+_Status: done 2026-12-17. `src/runner/main.ts` (1,148 lines) is now bootstrap only (233 lines: env/state validation, harness preparation, session store, listener); routes live in `terminal-routes.ts`, `session-routes.ts`, `extension-routes.ts`, `file-routes.ts`, `git-routes.ts`, and `system-routes.ts` behind the shared `RunnerContext` (`route-context.ts`, which also owns `sendError`/param schemas and the MCP config schema). The `HarnessSession` seam is unchanged. No defaults-bundle version bump was needed (the v2 bundle content is untouched; runner code ships with the workspace image/template, and existing workspaces keep their pinned runner until recreated or upgraded). Verified live: rebuilt image + template, `scripts/smoke-runtime.sh` green for both container and sandbox workspaces._
+
 - Split `src/runner/main.ts` (1,148 lines) route families (sessions, files,
   git, terminals, extensions) behind a small internal router; keep the
   `HarnessSession` seam as the _only_ adapter boundary.
