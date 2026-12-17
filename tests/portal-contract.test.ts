@@ -1,11 +1,112 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import type { z } from "zod";
+import type * as Gen from "../src/shared/generated/contracts.ts";
+import type { HarnessDescriptor } from "../src/shared/harness.ts";
 import {
+  type adminAccounts,
+  type auditEntries,
   createWorkspaceInput,
+  type DiagnosticReport,
+  type inviteResult,
+  type ModelCatalog,
+  type PortalState,
+  type ProviderCatalog,
+  type PublicAccount,
+  type PublicVpn,
+  type PublicWorkspace,
+  type PublicWorkspaceSession,
   portalState,
+  type UsageReport,
+  type WebVersion,
+  type WorkspaceProvisioning,
   webBuildMatchesServer,
 } from "../src/shared/portal.ts";
+import type {
+  GlobalMcps,
+  GlobalSkills,
+  GlobalTools,
+} from "../src/shared/session.ts";
+
+/**
+ * Drift guard: the generated C# DTO shapes (src/shared/generated/contracts.ts)
+ * and the hand-written zod schemas must agree on field sets. The zod side
+ * intentionally narrows some types (enums, optional token limits) and carries
+ * rolling-deploy defaults, so equality is asserted on keys — adding,
+ * removing, or renaming a DTO field breaks typecheck here until the zod
+ * schema is updated to match. Regenerate with:
+ *   dotnet run --project backend/tools/WebHarness.ContractGen
+ */
+type Exact<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
+type SameKeys<A, B> = Exact<keyof A, keyof B>;
+
+export const contractShapeAssertions = {
+  portalState: true as SameKeys<PortalState, Gen.PortalStateDto>,
+  publicAccount: true as SameKeys<PublicAccount, Gen.PublicAccountDto>,
+  publicWorkspace: true as SameKeys<PublicWorkspace, Gen.PublicWorkspaceDto>,
+  workspaceSession: true as SameKeys<
+    PublicWorkspaceSession,
+    Gen.WorkspaceSessionDto
+  >,
+  provisioning: true as SameKeys<WorkspaceProvisioning, Gen.ProvisioningDto>,
+  harness: true as SameKeys<HarnessDescriptor, Gen.HarnessDto>,
+  model: true as SameKeys<ModelCatalog[number], Gen.ModelDto>,
+  provider: true as SameKeys<ProviderCatalog[number], Gen.ProviderDto>,
+  vpn: true as SameKeys<PublicVpn, Gen.PublicVpnDto>,
+  vpnWorkspace: true as SameKeys<
+    PublicVpn["workspaces"][number],
+    Gen.PublicVpnWorkspaceDto
+  >,
+  diagnostics: true as SameKeys<DiagnosticReport, Gen.DiagnosticReportDto>,
+  diagnosticWorkspace: true as SameKeys<
+    DiagnosticReport["workspaces"][number],
+    Gen.DiagnosticWorkspaceDto
+  >,
+  inviteResult: true as SameKeys<
+    z.infer<typeof inviteResult>,
+    Gen.InviteResultDto
+  >,
+  adminAccount: true as SameKeys<
+    z.infer<typeof adminAccounts>[number],
+    Gen.AdminAccountRow
+  >,
+  auditEntry: true as SameKeys<
+    z.infer<typeof auditEntries>[number],
+    Gen.AuditEntryDto
+  >,
+  globalSkills: true as SameKeys<GlobalSkills, Gen.GlobalSkillsDto>,
+  globalSkill: true as SameKeys<
+    GlobalSkills["items"][number],
+    Gen.GlobalSkillDto
+  >,
+  globalMcps: true as SameKeys<GlobalMcps, Gen.GlobalMcpsDto>,
+  globalMcp: true as SameKeys<GlobalMcps["items"][number], Gen.GlobalMcpDto>,
+  globalTools: true as SameKeys<GlobalTools, Gen.GlobalToolsDto>,
+  globalTool: true as SameKeys<GlobalTools["items"][number], Gen.GlobalToolDto>,
+  usageReport: true as SameKeys<UsageReport, Gen.UsageReport>,
+  usageEntry: true as SameKeys<UsageReport["entries"][number], Gen.UsageEntry>,
+  usageThreshold: true as SameKeys<
+    UsageReport["thresholds"][number],
+    Gen.UsageThreshold
+  >,
+  webVersionExact: true as Exact<WebVersion, Gen.WebVersionDto>,
+  autoStopExact: true as Exact<
+    PublicWorkspace["autoStop"],
+    Gen.PublicWorkspaceDto["autoStop"]
+  >,
+  serverVersionExact: true as Exact<
+    PortalState["serverVersion"],
+    Gen.PortalStateDto["serverVersion"]
+  >,
+};
+
+test("generated C# DTO shapes match the zod schemas field-for-field", () => {
+  assert.ok(Object.values(contractShapeAssertions).every(Boolean));
+});
 
 test("older portal workspace rows default auto-stop during rolling deployment", () => {
   const workspace = randomUUID();

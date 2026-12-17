@@ -136,6 +136,8 @@ provider + VPN decryption.
 
 ## Batch 3 — Contract single-source (codegen) · size L (~1–2 weeks, depends on 1)
 
+_Status: done 2026-12-17, with one scoping correction. Full OpenAPI/client generation was replaced by DTO reflection codegen: `backend/tools/WebHarness.ContractGen` emits `src/shared/generated/contracts.ts` from the C# records (byte-stable, CI drift-checked), and the hand-written zod schemas — which carry refinements, defaults, and rolling-deploy tolerances — are kept honest by field-set equality assertions in `tests/portal-contract.test.ts`. Endpoint-level OpenAPI metadata and a generated fetch client remain possible follow-ups. The `?schema=2` shim is retired._
+
 **Goal:** eliminate the hand-mirrored TS/C# DTO tax (source of the
 "unset field omitted" bug class).
 

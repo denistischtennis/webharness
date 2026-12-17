@@ -30,6 +30,7 @@
     "host:gateway": "dotnet run --project backend/src/WebHarness.ModelGateway",
     "host:cli": "dotnet run --project backend/src/WebHarness.Cli --",
     "build": "vite build && node scripts/write-version.mjs",
+    "contracts:generate": "dotnet run --project backend/tools/WebHarness.ContractGen",
     "typecheck": "tsc --noEmit",
     "lint": "biome ci .",
     "format": "biome check --write .",

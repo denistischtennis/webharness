@@ -4,7 +4,7 @@ import { Portal } from "./portal.tsx";
 import { disablePwa, enablePwa } from "./pwa.ts";
 
 async function readPortal(): Promise<PortalState> {
-  const response = await fetch("/api/portal?schema=2");
+  const response = await fetch("/api/portal");
   const payload = await response.json().catch(() => null);
   if (!response.ok)
     throw new Error(

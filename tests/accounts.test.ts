@@ -91,9 +91,11 @@ test("invited accounts cannot access other workspaces; revocation closes live st
       await (await call("portal", cookie)).json(),
     );
     assert.ok(state.mode === "accounts" && state.account);
+    // The ?schema=2 shim is retired: unversioned requests get the full
+    // modern payload, and the legacy parameter is still accepted.
     assert.deepEqual(
       state.harnesses.map(({ id }) => id),
-      ["omp"],
+      ["omp", "grok"],
     );
     const modernState = portalState.parse(
       await (await call("portal?schema=2", cookie)).json(),
@@ -229,11 +231,14 @@ test("invited accounts cannot access other workspaces; revocation closes live st
     await (await call("portal", first.cookie)).json(),
   );
   assert.ok(firstState.mode === "accounts");
+  // Unversioned portal requests are modern now (shim retired in Batch 3):
+  // the grok workspace is visible alongside the two omp workspaces.
   assert.deepEqual(firstState.workspaces.map(({ harness }) => harness).sort(), [
+    "grok",
     "omp",
     "omp",
   ]);
-  assert.equal(firstState.workspaces.length, 2);
+  assert.equal(firstState.workspaces.length, 3);
   const autoStop = await call(
     `workspaces/${createdWorkspace.id}/auto-stop`,
     first.cookie,

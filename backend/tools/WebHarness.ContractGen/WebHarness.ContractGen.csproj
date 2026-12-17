@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>WebHarness.ContractGen</AssemblyName>
+    <RootNamespace>WebHarness.ContractGen</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WebHarness.Contracts\WebHarness.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\WebHarness.Infrastructure\WebHarness.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

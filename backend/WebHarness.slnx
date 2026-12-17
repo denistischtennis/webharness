@@ -8,6 +8,9 @@
     <Project Path="src/WebHarness.ModelGateway/WebHarness.ModelGateway.csproj" />
     <Project Path="src/WebHarness.Runtime/WebHarness.Runtime.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/WebHarness.ContractGen/WebHarness.ContractGen.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WebHarness.Tests/WebHarness.Tests.csproj" />
     <Project Path="tests/WebHarness.Runtime.Tests/WebHarness.Runtime.Tests.csproj" />

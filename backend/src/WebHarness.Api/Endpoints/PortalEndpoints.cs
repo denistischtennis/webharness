@@ -45,7 +45,10 @@ internal static partial class PortalEndpoints
             return;
         }
 
-        var modern = query.ContainsKey("schema");
+        // The ?schema=2 compat shim is retired: every request gets the full
+        // modern payload (the parameter is still accepted and ignored for
+        // shells cached by older service workers). Shell/API skew is now
+        // detected via the version stamp in the payload instead.
         var accounts = context.RequestServices.GetRequiredService<AccountsService>();
         var models = context.RequestServices.GetRequiredService<ModelAccountsService>();
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
@@ -61,9 +64,7 @@ internal static partial class PortalEndpoints
             account = new PublicAccountDto(
                 actor.Id, actor.Username, actor.Role,
                 profile.BudgetUsd, profile.SpendUsd, profile.CredentialsActive);
-            workspaces = (await accounts.WorkspacesAsync(actor, context.RequestAborted))
-                .Where(workspace => modern || workspace.Harness == Domain.HarnessIds.Omp)
-                .ToList();
+            workspaces = await accounts.WorkspacesAsync(actor, context.RequestAborted);
             foreach (var workspace in workspaces)
             {
                 // Register under the workspace owner, not the actor: an admin
@@ -86,25 +87,13 @@ internal static partial class PortalEndpoints
             (providers, modelsCatalog) = await models.CatalogsAsync(
                 actor.Id, context.RequestAborted);
         }
-        IReadOnlyList<HarnessDto> harnesses = modern
-            ? Harnesses.Catalog
-            : Harnesses.Catalog
-                .Where(harness => harness.Id == Domain.HarnessIds.Omp)
-                .ToList();
-        var responseModels = modern
-            ? modelsCatalog
-            : modelsCatalog.Where(model => model.ApiFormat == "openai").ToList();
-        var responseProviders = modern
-            ? providers
-            : providers.Where(provider => provider.ApiFormat == "openai").ToList();
-
         await ApiSupport.JsonAsync(context, new PortalStateDto(
             "accounts",
             account,
             workspaces,
-            harnesses,
-            responseModels,
-            responseProviders,
+            Harnesses.Catalog,
+            modelsCatalog,
+            providers,
             BuildInfo.Version,
             WebVersionReader.Read()));
     }

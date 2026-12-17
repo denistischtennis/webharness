@@ -19,6 +19,10 @@ jobs:
           dotnet-version: 10.0.405
       - run: corepack pnpm install --frozen-lockfile
       - run: dotnet build backend/WebHarness.slnx -c Release
+      - name: Contract drift check
+        run: |
+          dotnet run --project backend/tools/WebHarness.ContractGen -c Release --no-build
+          git diff --exit-code src/shared/generated/contracts.ts
       - run: corepack pnpm lint
       - run: corepack pnpm typecheck
       - run: corepack pnpm test
