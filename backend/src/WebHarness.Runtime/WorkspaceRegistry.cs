@@ -99,6 +99,24 @@ internal sealed class WorkspaceRegistry(string? persistencePath = null)
             _registrations[registration.Id] = registration;
         }
 
+        // Snapshots written before owner-only creation stay readable until
+        // the next change persists; tighten in place on load.
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                File.SetUnixFileMode(
+                    persistencePath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine(
+                    $"warning: could not tighten registration snapshot permissions: {exception.Message}");
+            }
+        }
+
         return registrations.Count;
     }
 

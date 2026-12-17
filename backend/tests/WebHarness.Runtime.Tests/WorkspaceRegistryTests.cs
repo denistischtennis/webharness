@@ -127,6 +127,28 @@ public sealed class WorkspaceRegistryTests : IDisposable
     }
 
     [Fact]
+    public void LoadTightensPermissionsOnALegacyReadableSnapshot()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var registry = new WorkspaceRegistry(_path);
+        registry.Register(Registration(Guid.NewGuid()));
+        File.SetUnixFileMode(
+            _path,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite |
+            UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+
+        var reloaded = new WorkspaceRegistry(_path);
+        Assert.Equal(1, reloaded.Load());
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            File.GetUnixFileMode(_path));
+    }
+
+    [Fact]
     public void LoadReturnsZeroForMissingSnapshotAndThrowsForCorruptOne()
     {
         Assert.Equal(0, new WorkspaceRegistry(_path).Load());
