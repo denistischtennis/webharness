@@ -384,19 +384,62 @@ internal static partial class AssetEndpoints
         if (actor is null) return;
         var operations = context.RequestServices.GetRequiredService<WorkspaceOperations>();
         var options = context.RequestServices.GetRequiredService<WebHarnessOptions>();
-        var archive = await ApiSupport.ReadBodyAsync(context, options.ToolMaxBytes);
-        if (archive is null || archive.Length == 0)
+        // Spool the upload to a temp file instead of buffering it in RAM:
+        // ToolMaxBytes defaults to 2 GiB, and ReadBodyAsync's
+        // MemoryStream+ToArray would peak at ~2x the archive in the shared
+        // API process. The byte[] below is a single copy for inspect/store.
+        var tempPath = Path.Combine(
+            Path.GetTempPath(), $"wh-tool-{Guid.NewGuid():N}.tmp");
+        try
         {
-            if (archive is { Length: 0 })
+            if (context.Request.ContentLength is { } length &&
+                length > options.ToolMaxBytes)
+            {
+                await ApiSupport.ErrorAsync(
+                    context, StatusCodes.Status413PayloadTooLarge,
+                    "Request body is too large.");
+                return;
+            }
+
+            long total = 0;
+            await using (var file = new FileStream(
+                             tempPath,
+                             FileMode.CreateNew,
+                             FileAccess.Write,
+                             FileShare.None,
+                             81920,
+                             useAsync: true))
+            {
+                var buffer = new byte[81920];
+                while (true)
+                {
+                    var read = await context.Request.Body.ReadAsync(
+                        buffer, context.RequestAborted);
+                    if (read == 0) break;
+                    total += read;
+                    if (total > options.ToolMaxBytes)
+                    {
+                        await ApiSupport.ErrorAsync(
+                            context, StatusCodes.Status413PayloadTooLarge,
+                            "Request body is too large.");
+                        return;
+                    }
+
+                    await file.WriteAsync(
+                        buffer.AsMemory(0, read), context.RequestAborted);
+                }
+            }
+
+            if (total == 0)
             {
                 await ApiSupport.ErrorAsync(
                     context, StatusCodes.Status400BadRequest,
                     "Invalid global Tool ZIP.");
+                return;
             }
-            return;
-        }
-        try
-        {
+
+            var archive = await File.ReadAllBytesAsync(
+                tempPath, context.RequestAborted);
             await tools.InstallAsync(actor.Id, archive, context.RequestAborted);
             if (!await operations.SyncGlobalToolsAsync(
                     actor.Id, null, context.RequestAborted))
@@ -419,6 +462,18 @@ internal static partial class AssetEndpoints
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status400BadRequest, exception.Message);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch (Exception cleanup) when (
+                cleanup is IOException or UnauthorizedAccessException)
+            {
+                // Temp cleanup is best-effort.
+            }
         }
     }
 

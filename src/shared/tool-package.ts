@@ -11,10 +11,14 @@ export function toolArchiveEncodedMaxLength(
 ): number {
   return Math.ceil(toolArchiveMaxBytes(env) / 3) * 4;
 }
-export function toolSyncBodyLimit(
-  env: NodeJS.ProcessEnv = process.env,
-): number {
-  return toolArchiveEncodedMaxLength(env) + 2 * mib;
+/**
+ * Body limit for the global-tools-sync route. The body is metadata only
+ * (≤100 tool entries; archives are read from the operator's disk), so it
+ * needs a few MiB — sizing it from the archive cap would let one request
+ * force multi-GiB buffering in the runner for a body the schema rejects.
+ */
+export function toolSyncBodyLimit(): number {
+  return 4 * mib;
 }
 const maxFiles = 2_000;
 const maxFileBytes = 1024 * mib;

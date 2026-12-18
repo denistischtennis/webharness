@@ -282,13 +282,20 @@ internal static partial class RuntimeEndpoints
             if (streamed) await context.Response.Body.FlushAsync(
                 context.RequestAborted);
         }
+        // Idle deadline per read (reset on every chunk): a runner that emits
+        // headers then stalls must not hold the bridge child, the connection,
+        // and idle-stop indefinitely. Runner SSE routes heartbeat, so a
+        // healthy stream never approaches this bound.
+        using var idleDeadline = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted);
+        idleDeadline.CancelAfter(BridgeIdleTimeout);
         while (true)
         {
             int read;
             try
             {
                 read = await child.StandardOutput.BaseStream.ReadAsync(
-                    buffer, context.RequestAborted);
+                    buffer, idleDeadline.Token);
             }
             catch (Exception exception) when (
                 exception is OperationCanceledException or IOException)
@@ -296,6 +303,7 @@ internal static partial class RuntimeEndpoints
                 break;
             }
             if (read == 0) break;
+            idleDeadline.CancelAfter(BridgeIdleTimeout);
             await context.Response.Body.WriteAsync(
                 buffer.AsMemory(0, read), context.RequestAborted);
             if (streamed)

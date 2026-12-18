@@ -248,9 +248,21 @@ public sealed class WorkspaceService(
     {
         var workspace = await FindAccessibleAsync(actor, id, cancellationToken);
         if (workspace is null) return false;
+        // In one transaction with the workspace row: the gateway credential
+        // and spend rows must die with the workspace, not depend on a
+        // best-effort cleanup after the commit.
+        await using var transaction =
+            await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.ModelWorkspaces
+            .Where(row => row.WorkspaceId == id)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.WorkspaceSpends
+            .Where(row => row.WorkspaceId == id)
+            .ExecuteDeleteAsync(cancellationToken);
         db.Workspaces.Remove(workspace);
         _audit.Add(actor.Username, "workspace.delete", id.ToString("D"));
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return true;
     }
 

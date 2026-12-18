@@ -77,7 +77,16 @@ await using (var startupScope = app.Services.CreateAsyncScope())
     var db = services.GetRequiredService<WebHarnessDbContext>();
     await DatabaseMigrator.MigrateAsync(db, CancellationToken.None);
     var models = services.GetRequiredService<ModelAccountsService>();
-    await models.ResetReservationsAsync(CancellationToken.None);
+    // NB: reservations are reset by the gateway at ITS startup only. Resetting
+    // them here would zero reservations for requests the still-running
+    // gateway has in flight, weakening budget admission until they settle.
+    var orphaned = await models.ForgetOrphanedWorkspacesAsync(
+        CancellationToken.None);
+    if (orphaned > 0)
+    {
+        Console.Error.WriteLine(
+            $"Removed {orphaned} orphaned model-workspace row(s) at startup.");
+    }
     var workspaces = services.GetRequiredService<WorkspaceService>();
     var operations = services.GetRequiredService<WorkspaceOperations>();
     foreach (var workspace in await workspaces.RuntimeWorkspacesAsync(CancellationToken.None))

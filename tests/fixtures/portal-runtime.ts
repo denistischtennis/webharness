@@ -240,6 +240,9 @@ export async function createPortalRuntime(options?: {
     WH_GATEWAY_SECRET: "fixture-gateway-secret-with-at-least-32-bytes",
     WH_GLOBAL_TOOLS_SOURCE: toolSource,
     WH_CREDENTIAL_KEY: "fixture-credential-key-with-at-least-32-bytes",
+    // The accounts suite saves a loopback custom provider on purpose
+    // (local-model-server scenario), which needs the operator opt-in.
+    WH_ALLOW_PRIVATE_PROVIDER_URLS: "1",
   };
   const running = new Set<string>();
   const forwarded: string[] = [];

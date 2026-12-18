@@ -1,6 +1,6 @@
 # Refactor & Hardening Plan
 
-_Status: batches 0–18 complete (2026-12-18). Decision records from the
+_Status: batches 0–19 complete (2026-12-18). Decision records from the
 program live in [docs/adr/](adr/README.md). The one remaining file-size
 exception is `src/web/chat.tsx` (~1,635 lines): the `Conversation`
 component's remaining state/effects/render are one cohesive unit; its
@@ -400,6 +400,34 @@ mutation-verified), which exposed and fixed a mis-paired assertion
 (`AdminAccountRow` → `AdminAccountDto`) and removed the dead
 `AdminAccountRow` contract-gen root. Remaining audit items are batched as
 19 (gateway/billing), 20 (tests/CI/ops), 21 (frontend polish)._
+
+## Batch 19 — Gateway/billing hardening (Batch B of the 2026-12-18 full audit) · size L
+
+_Status: done 2026-12-18. Gateway settlement can no longer strand or skip
+charges: every post-send failure path settles (metered usage or the
+reservation — client aborts at stream-open, body IOExceptions, header/body
+timeouts, oversized bodies), settlement DB failures are counted
+(`settlementFailures` metric, Diagnostics card) and logged instead of
+swallowed, and non-streaming body reads use an idle deadline reset per
+chunk instead of a 30s total deadline (header deadline 30s → 120s).
+Reservations are sized from model prices × requested/default max output
+tokens plus a capped input allowance (floored at the old flat $0.25), and
+`ReserveAsync`/`SettleAsync` reject negative amounts. The API no longer
+resets reservations at startup (gateway-only; an API restart previously
+zeroed in-flight reservations), and instead sweeps orphaned model-workspace
+rows. Workspace deletion removes gateway credential/spend rows in the same
+transaction, and gateway authentication now requires the workspace to
+exist. Login throttling is keyed per (source, username) with a separate
+per-source ceiling and per-source concurrency cap (new unit tests).
+Account-owned provider URLs are SSRF-validated at save, at provider-test
+time (DNS resolution, redirects disabled), and again at gateway send time
+(operator catalog exempt; loopback/RFC1918 local providers remain possible
+behind the explicit WH_ALLOW_PRIVATE_PROVIDER_URLS=1 operator opt-in);
+streaming paths in gateway and runtime bridge
+gain per-read idle deadlines. Tool-archive uploads spool to a temp file
+instead of double-buffering up to 2 GiB in RAM, and global-tools-sync body
+limits are metadata-sized (4 MiB) in runtime and runner instead of
+archive-sized. Remaining audit batches: 20 (tests/CI/ops), 21 (frontend)._
 
 ## Definition of done (whole program)
 

@@ -116,7 +116,8 @@ internal static class DiagnosticsEndpoints
                 LongValue(payload, "upstreamErrors"),
                 LongValue(payload, "settlements"),
                 LongValue(payload, "reservationsReset"),
-                DoubleValue(payload, "averageLatencyMs"));
+                DoubleValue(payload, "averageLatencyMs"),
+                LongValue(payload, "settlementFailures"));
         }
         catch (Exception exception) when (
             exception is HttpRequestException or TaskCanceledException or JsonException)

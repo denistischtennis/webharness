@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using WebHarness.Contracts;
+using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Accounts;
 using WebHarness.Infrastructure.Models;
 
@@ -14,7 +15,13 @@ internal static partial class ModelEndpoints
     private const int ApiKeyMax = 4096;
     private const int ModelIdMax = 100;
     private const long TokenLimitMax = 100_000_000;
-    private static readonly HttpClient TestClient = new() { Timeout = TimeSpan.FromSeconds(10) };
+    // Redirects are never followed: the test request carries the account's
+    // provider key, and a 3xx must not bounce it to a third party.
+    private static readonly HttpClient TestClient = new(
+        new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(10),
+    };
 
     [GeneratedRegex("^[a-z][a-z0-9-]{0,99}$")]
     private static partial Regex ProviderIdPattern();
@@ -102,13 +109,24 @@ internal static partial class ModelEndpoints
     {
         var (accounts, models, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
+        var allowPrivate = context.RequestServices
+            .GetRequiredService<WebHarnessOptions>().AllowPrivateProviderUrls;
         var (ok, input) = await ApiSupport.ReadJsonAsync<CustomProviderRequest>(context);
         var fields = "provider";
-        if (!ok || input is null || !TryNormalizeProvider(input, out var provider, out fields))
+        if (!ok || input is null ||
+            !TryNormalizeProvider(input, allowPrivate, out var provider, out fields))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status400BadRequest,
                 $"Invalid custom provider configuration: {fields}.");
+            return;
+        }
+        if (!await ProviderUrlPolicy.IsSafeBaseUrlAsync(
+                provider.BaseUrl, allowPrivate, context.RequestAborted))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid custom provider configuration: baseUrl.");
             return;
         }
         try
@@ -132,13 +150,23 @@ internal static partial class ModelEndpoints
     {
         var (_, _, actor) = await AuthenticateAsync(context);
         if (actor is null) return;
+        var allowPrivate = context.RequestServices
+            .GetRequiredService<WebHarnessOptions>().AllowPrivateProviderUrls;
         var (ok, input) = await ApiSupport.ReadJsonAsync<CustomProviderTestRequest>(context);
         if (!ok || input is null ||
-            !ValidBaseUrl(input.BaseUrl) ||
+            !ValidBaseUrl(input.BaseUrl, allowPrivate) ||
             input.ApiFormat is not ("openai" or "anthropic") ||
             input.Auth is not ("api_key" or "none") ||
             input.ApiKey is { Length: > ApiKeyMax } ||
             (input.ApiKey?.Any(char.IsControl) ?? false))
+        {
+            await ApiSupport.ErrorAsync(
+                context, StatusCodes.Status400BadRequest,
+                "Invalid provider test configuration.");
+            return;
+        }
+        if (!await ProviderUrlPolicy.IsSafeBaseUrlAsync(
+                input.BaseUrl, allowPrivate, context.RequestAborted))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status400BadRequest,
@@ -267,6 +295,7 @@ internal static partial class ModelEndpoints
 
     private static bool TryNormalizeProvider(
         CustomProviderRequest input,
+        bool allowPrivateProviderUrls,
         out CustomProviderRequest provider,
         out string fields)
     {
@@ -276,7 +305,8 @@ internal static partial class ModelEndpoints
             problems.Add("id");
         var name = input.Name?.Trim() ?? "";
         if (name.Length is < 1 or > 200) problems.Add("name");
-        if (!ValidBaseUrl(input.BaseUrl)) problems.Add("baseUrl");
+        if (!ValidBaseUrl(input.BaseUrl, allowPrivateProviderUrls))
+            problems.Add("baseUrl");
         if (input.ApiFormat is not ("openai" or "anthropic"))
             problems.Add("apiFormat");
         if (input.Auth is not ("api_key" or "none")) problems.Add("auth");
@@ -348,10 +378,8 @@ internal static partial class ModelEndpoints
         return problems.Count == 0;
     }
 
-    private static bool ValidBaseUrl(string? value) =>
-        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
-        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-        uri.Host is not ("169.254.169.254" or "metadata.google.internal" or "[fd00:ec2::254]");
+    private static bool ValidBaseUrl(string? value, bool allowPrivate) =>
+        ProviderUrlPolicy.IsSafeBaseUrl(value, allowPrivate);
 
     private static Uri ProviderUrl(string baseUrl, string path)
     {

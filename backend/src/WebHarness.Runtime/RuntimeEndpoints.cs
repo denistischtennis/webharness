@@ -13,6 +13,7 @@ namespace WebHarness.Runtime;
 internal static partial class RuntimeEndpoints
 {
     private const int MaxBridgeHeader = 8 * 1024;
+    private static readonly TimeSpan BridgeIdleTimeout = TimeSpan.FromMinutes(5);
     private static readonly Guid BridgeSession =
         Guid.Parse("00000000-0000-4000-8000-000000000000");
     private static readonly HashSet<string> StreamRoutes =
@@ -184,16 +185,16 @@ internal static partial class RuntimeEndpoints
 
     // Kestrel keeps the server default of 12 MiB; only the POST routes whose
     // JSON bodies carry base64 payloads need a per-request override.
+    // global-tools-sync is metadata-only (archives are read from disk by the
+    // runner), so its cap is a few MiB regardless of the archive size limit;
+    // without this, a chunked sync body could buffer multiple GiB here.
     private static long? BodyLimitFor(string route, RuntimeOptions options) =>
         route switch
         {
-            "global-tools-sync" =>
-                Base64Length(options.ToolMaxBytes) + Limits.ToolSyncBodyLimitPadding,
             "upload" => Limits.WorkspaceUploadBodyLimit,
+            "global-tools-sync" => Limits.ToolSyncMetadataBodyLimit,
             _ => null,
         };
-
-    private static long Base64Length(long bytes) => ((bytes + 2) / 3) * 4;
 
     private static void ApplyBodyLimit(HttpContext context, long? limit)
     {

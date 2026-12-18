@@ -85,6 +85,14 @@ public sealed class GatewayHttpTests : IAsyncLifetime, IDisposable
             });
         await _db.Database.MigrateAsync();
         await models.EnsureAccountAsync(_accountId, CancellationToken.None);
+        _db.Accounts.Add(new Account { Id = _accountId, Username = "owner" });
+        _db.Workspaces.Add(new Workspace
+        {
+            Id = _workspaceId,
+            OwnerId = _accountId,
+            Harness = "grok",
+        });
+        await _db.SaveChangesAsync();
         await models.RegisterWorkspaceAsync(
             _accountId, _workspaceId, "grok", CancellationToken.None);
         await models.ConnectProviderAsync(

@@ -305,6 +305,7 @@ internal static partial class PortalEndpoints
         await LoginAsync(
             context,
             limiter,
+            username,
             () => accounts.SignInAsync(
                 username, input.Password, context.RequestAborted));
     }
@@ -330,6 +331,7 @@ internal static partial class PortalEndpoints
         await LoginAsync(
             context,
             limiter,
+            "invitation",
             () => accounts.RedeemAsync(
                 input.Code, input.Password, context.RequestAborted));
     }
@@ -337,10 +339,11 @@ internal static partial class PortalEndpoints
     private static async Task LoginAsync(
         HttpContext context,
         LoginLimiter limiter,
+        string username,
         Func<Task<string?>> run)
     {
-        var key = ApiSupport.RemoteIp(context) ?? "unknown";
-        if (!limiter.TryBegin(key))
+        var source = ApiSupport.RemoteIp(context) ?? "unknown";
+        if (!limiter.TryBegin(source, username))
         {
             await ApiSupport.ErrorAsync(
                 context, StatusCodes.Status429TooManyRequests,
@@ -360,19 +363,19 @@ internal static partial class PortalEndpoints
             }
             if (token is null)
             {
-                limiter.RecordFailure(key);
+                limiter.RecordFailure(source, username);
                 await ApiSupport.ErrorAsync(
                     context, StatusCodes.Status401Unauthorized,
                     "Invalid credentials or invitation.");
                 return;
             }
-            limiter.RecordSuccess(key);
+            limiter.RecordSuccess(source, username);
             ApiSupport.SetSessionCookie(context, token, ApiSupport.SessionLifetime);
             await ApiSupport.NoContentAsync(context);
         }
         finally
         {
-            limiter.End();
+            limiter.End(source);
         }
     }
 

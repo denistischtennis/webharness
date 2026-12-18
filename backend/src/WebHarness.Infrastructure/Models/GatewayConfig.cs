@@ -28,7 +28,12 @@ public sealed record ModelDefinition(
 
 public sealed record ResolvedAccountModel(
     ProviderDefinition Provider,
-    ModelDefinition Model);
+    ModelDefinition Model,
+    // True when the provider is account-owned (custom), false for the
+    // operator gateway catalog. The gateway applies SSRF restrictions to
+    // account-owned base URLs only; operator-configured local providers
+    // remain an explicit operator choice.
+    bool Custom = false);
 
 public static partial class GatewayConfigLoader
 {

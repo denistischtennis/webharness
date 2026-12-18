@@ -341,6 +341,10 @@ export function DiagnosticsPage({ menuButton }: { menuButton: ReactNode }) {
                         String(report.metrics.gateway.settlements),
                       ],
                       [
+                        "Gateway settlement failures",
+                        String(report.metrics.gateway.settlementFailures),
+                      ],
+                      [
                         "Gateway avg latency",
                         `${Math.round(report.metrics.gateway.averageLatencyMs)} ms`,
                       ],

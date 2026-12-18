@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using WebHarness.Infrastructure;
 using WebHarness.Infrastructure.Models;
 
 namespace WebHarness.ModelGateway;
@@ -15,6 +16,10 @@ internal static class GatewayEndpoints
     // Non-streaming provider bodies are buffered for usage parsing; cap them so one
     // misbehaving custom provider cannot OOM the shared gateway process.
     private const int MaxResponseBytes = 32 * 1024 * 1024;
+    // No-bytes idle bounds (reset per chunk/read), so a provider that stalls
+    // mid-body cannot hold the connection and reservation indefinitely.
+    private static readonly TimeSpan BodyIdleTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan StreamIdleTimeout = TimeSpan.FromMinutes(10);
     public const string ClientName = "provider";
 
     private const string ErrorType = "workspace_harness";
@@ -219,6 +224,22 @@ internal static class GatewayEndpoints
             return;
         }
 
+        var allowPrivateProviders = context.RequestServices
+            .GetRequiredService<WebHarnessOptions>().AllowPrivateProviderUrls;
+        if (configured.Custom &&
+            !await ProviderUrlPolicy.IsSafeBaseUrlAsync(
+                provider.BaseUrl, allowPrivateProviders, context.RequestAborted))
+        {
+            // Account-owned base URLs must not point at loopback/private/
+            // link-local space; operator catalog providers are trusted config.
+            metrics.RecordUpstreamError();
+            await DenyAsync(
+                context,
+                StatusCodes.Status502BadGateway,
+                "The configured model provider is unavailable.");
+            return;
+        }
+
         ProviderCredential? credential = null;
         if (provider.Auth != "none")
         {
@@ -245,7 +266,10 @@ internal static class GatewayEndpoints
         }
 
         var metered = route != "messages/count_tokens";
-        var reservation = metered ? ModelAccountsService.ReservationFor(model) : 0m;
+        var reservation = metered
+            ? ModelAccountsService.ReservationFor(
+                model, RequestedMaxOutputTokens(body))
+            : 0m;
         if (metered &&
             !await models.ReserveAsync(
                 access.AccountId, reservation, context.RequestAborted))
@@ -288,7 +312,17 @@ internal static class GatewayEndpoints
                 {
                     // A settlement failure must not keep the provider response open;
                     // one retry covers a transient DB error before giving up.
-                    if (attempt == 1) return;
+                    // After that the reservation stays charged until the next
+                    // gateway restart resets it — make that visible, not silent.
+                    if (attempt == 1)
+                    {
+                        metrics.RecordSettlementFailure();
+                        Console.Error.WriteLine(
+                            "gateway settlement failed after retry: " +
+                            $"account={access.AccountId:D} model={requested} " +
+                            $"error={exception.GetType().Name}");
+                        return;
+                    }
                 }
             }
         }
@@ -308,7 +342,9 @@ internal static class GatewayEndpoints
         var client = context.RequestServices
             .GetRequiredService<IHttpClientFactory>()
             .CreateClient(ClientName);
-        using var headerDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        // Reasoning models can take well over 30s to first byte; the deadline
+        // exists to bound a wedged provider, not to cancel slow generations.
+        using var headerDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var sendToken = CancellationTokenSource.CreateLinkedTokenSource(
             context.RequestAborted, headerDeadline.Token);
         HttpResponseMessage response;
@@ -356,7 +392,10 @@ internal static class GatewayEndpoints
         }
         catch (OperationCanceledException)
         {
-            await SettleAsync(0, null, null);
+            // The request was sent: the provider may be generating (and
+            // billing) even though we stopped waiting — settle at the
+            // reservation, exactly like an aborted stream, never at zero.
+            await SettleAsync(reservation, null, null);
             if (!context.RequestAborted.IsCancellationRequested)
             {
                 metrics.RecordUpstreamError();
@@ -422,9 +461,11 @@ internal static class GatewayEndpoints
             await SettleAsync(0, null, null);
             return;
         }
+        // Idle deadline (reset on every chunk), not a total deadline: a slow
+        // but steady provider body must not be cut off mid-generation.
         using var bodyDeadline = CancellationTokenSource.CreateLinkedTokenSource(
             context.RequestAborted);
-        bodyDeadline.CancelAfter(TimeSpan.FromSeconds(30));
+        bodyDeadline.CancelAfter(BodyIdleTimeout);
         try
         {
             await using var responseStream =
@@ -435,9 +476,12 @@ internal static class GatewayEndpoints
             {
                 var read = await responseStream.ReadAsync(chunk, bodyDeadline.Token);
                 if (read == 0) break;
+                bodyDeadline.CancelAfter(BodyIdleTimeout);
                 if (buffer.Length + read > MaxResponseBytes)
                 {
-                    await SettleAsync(0, null, null);
+                    // The provider generated a full (oversized) response:
+                    // settle at the reservation, as streaming failures do.
+                    await SettleAsync(reservation, null, null);
                     await DenyAsync(
                         context,
                         StatusCodes.Status502BadGateway,
@@ -448,10 +492,11 @@ internal static class GatewayEndpoints
             }
             bytes = buffer.ToArray();
         }
-        catch (Exception exception) when (
-            exception is OperationCanceledException or HttpRequestException)
+        catch (Exception)
         {
-            await SettleAsync(0, null, null);
+            // Timeout, IOException, HTTP transport failure: the provider has
+            // the request and may have generated — settle at the reservation.
+            await SettleAsync(reservation, null, null);
             if (!context.RequestAborted.IsCancellationRequested)
             {
                 await DenyAsync(
@@ -494,19 +539,27 @@ internal static class GatewayEndpoints
         {
             opened = await response.Content.ReadAsStreamAsync(context.RequestAborted);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception)
         {
+            // Including client abort while opening: headers already arrived,
+            // so the provider is generating — settle at the reservation.
             await settle(reservation, null, null);
             return;
         }
         await using var stream = opened;
         var buffer = new byte[16 * 1024];
+        // Idle deadline per read (reset below): a provider that stops sending
+        // bytes must not hold the connection and reservation forever.
+        using var idleDeadline = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted);
+        idleDeadline.CancelAfter(StreamIdleTimeout);
         try
         {
             while (true)
             {
-                var read = await stream.ReadAsync(buffer, context.RequestAborted);
+                var read = await stream.ReadAsync(buffer, idleDeadline.Token);
                 if (read == 0) break;
+                idleDeadline.CancelAfter(StreamIdleTimeout);
                 meter.Feed(buffer.AsSpan(0, read));
                 await context.Response.Body.WriteAsync(
                     buffer.AsMemory(0, read), context.RequestAborted);
@@ -519,33 +572,32 @@ internal static class GatewayEndpoints
                 usage?.Input,
                 usage?.Output);
         }
-        catch (OperationCanceledException) when (
-            context.RequestAborted.IsCancellationRequested)
+        catch (Exception)
         {
+            // Client abort, idle timeout, transport failure: settle whatever
+            // usage was metered, else the reservation — never strand it.
             var usage = meter.Usage;
             await settle(
                 usage is null ? reservation : Cost(model, usage.Value.Input, usage.Value.Output),
                 usage?.Input,
                 usage?.Output);
         }
-        catch (Exception exception) when (
-            exception is IOException or HttpRequestException)
+    }
+
+    private static int? RequestedMaxOutputTokens(JsonObject body)
+    {
+        foreach (var name in new[]
         {
-            var usage = meter.Usage;
-            await settle(
-                usage is null ? reservation : Cost(model, usage.Value.Input, usage.Value.Output),
-                usage?.Input,
-                usage?.Output);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+            "max_tokens", "max_completion_tokens", "max_output_tokens",
+        })
         {
-            // Any other stream failure must still settle the reservation.
-            var usage = meter.Usage;
-            await settle(
-                usage is null ? reservation : Cost(model, usage.Value.Input, usage.Value.Output),
-                usage?.Input,
-                usage?.Output);
+            if (body[name] is JsonValue value &&
+                value.TryGetValue<int>(out var tokens) && tokens > 0)
+            {
+                return tokens;
+            }
         }
+        return null;
     }
 
     private static decimal Cost(ModelDefinition model, int input, int output) =>

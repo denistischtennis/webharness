@@ -12,7 +12,8 @@ public static class Limits
     public const int WorkspacePathMax = 1024;
     public const int UsageReportMax = 1000;
     public const long ToolArchiveAbsoluteMaxBytes = 2L * 1024 * 1024 * 1024;
-    public const int ToolSyncBodyLimitPadding = 2 * 1024 * 1024;
+    // global-tools-sync bodies are metadata only (archives stay on disk).
+    public const int ToolSyncMetadataBodyLimit = 4 * 1024 * 1024;
     public const int WorkspaceUploadChunkBytes = 8 * 1024 * 1024;
     public const int WorkspaceUploadBodyLimit =
         ((WorkspaceUploadChunkBytes + 2) / 3) * 4 + 256 * 1024;
@@ -143,7 +144,8 @@ public sealed record GatewayMetricsDto(
     long UpstreamErrors,
     long Settlements,
     long ReservationsReset,
-    double AverageLatencyMs);
+    double AverageLatencyMs,
+    long SettlementFailures);
 
 /// <summary>Content-free operational counters from each host process.</summary>
 public sealed record MetricsDto(

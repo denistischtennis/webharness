@@ -122,6 +122,7 @@ export const diagnosticReport = z.object({
           settlements: z.number(),
           reservationsReset: z.number(),
           averageLatencyMs: z.number(),
+          settlementFailures: z.number(),
         })
         .nullable(),
     })

@@ -44,6 +44,7 @@ public sealed partial class ModelAccountsService(
     WebHarnessOptions options)
 {
     private const decimal ReservationUsd = 0.25m;
+    private const int DefaultMaxOutputTokens = 8192;
     private static readonly int[] ThresholdPercents = [50, 80, 95];
     private readonly string _gatewaySecret = ValidateSecret(options.GatewaySecret);
     private readonly string? _gatewaySecretPrevious = ResolvePreviousSecret(options);
@@ -392,16 +393,18 @@ public sealed partial class ModelAccountsService(
         var modelId = id[(separator + 1)..];
         var provider = gateway.Providers.FirstOrDefault(candidate => candidate.Id == providerId);
         ModelDefinition? model = provider?.Models.FirstOrDefault(candidate => candidate.Id == modelId);
+        var customProvider = false;
         if (provider is null || model is null)
         {
             var custom = (await CustomProvidersAsync(accountId, cancellationToken))
                 .FirstOrDefault(candidate => candidate.Id == providerId);
             provider = custom;
+            customProvider = custom is not null;
             model = custom?.Models.FirstOrDefault(candidate => candidate.Id == modelId);
         }
         return provider is null || model is null
             ? null
-            : new ResolvedAccountModel(provider, model);
+            : new ResolvedAccountModel(provider, model, customProvider);
     }
 
     public async Task<ProviderCredential?> ProviderCredentialAsync(
@@ -451,6 +454,24 @@ public sealed partial class ModelAccountsService(
         await db.WorkspaceSpends
             .Where(spend => spend.WorkspaceId == workspaceId)
             .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Deletes model rows left behind by workspace deletions whose cleanup
+    /// did not complete (keeps the gateway credential table reconciled at
+    /// API startup). Returns how many model-workspace rows were removed.
+    /// </summary>
+    public async Task<int> ForgetOrphanedWorkspacesAsync(CancellationToken cancellationToken)
+    {
+        var removed = await db.ModelWorkspaces
+            .Where(workspace => !db.Workspaces.Any(
+                candidate => candidate.Id == workspace.WorkspaceId))
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.WorkspaceSpends
+            .Where(spend => !db.Workspaces.Any(
+                candidate => candidate.Id == spend.WorkspaceId))
+            .ExecuteDeleteAsync(cancellationToken);
+        return removed;
     }
 
     public async Task<bool> RevokeAsync(Guid accountId, CancellationToken cancellationToken) =>
@@ -537,7 +558,14 @@ public sealed partial class ModelAccountsService(
             .AnyAsync(
                 account => account.Id == row.workspace.AccountId && account.Disabled,
                 cancellationToken);
-        if (row is null || !row.model.CredentialsActive || accountDisabled)
+        // A deleted workspace's credential must die with the workspace even
+        // if the post-delete cleanup missed the model rows (startup sweeps
+        // orphans, but this closes the window immediately).
+        var workspaceExists = row is not null && await db.Workspaces.AsNoTracking()
+            .AnyAsync(
+                workspace => workspace.Id == workspaceId,
+                cancellationToken);
+        if (row is null || !workspaceExists || !row.model.CredentialsActive || accountDisabled)
             throw new InvalidOperationException(
                 "Model access is not active for this account.");
 
@@ -563,6 +591,7 @@ public sealed partial class ModelAccountsService(
         decimal amount,
         CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(amount);
         var updated = await db.Database.ExecuteSqlInterpolatedAsync(
             $"""
              UPDATE account_models
@@ -585,6 +614,14 @@ public sealed partial class ModelAccountsService(
         int? outputTokens,
         CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(reserved);
+        ArgumentOutOfRangeException.ThrowIfNegative(actual);
+        if (inputTokens is < 0 || outputTokens is < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(inputTokens), "Token counts must not be negative.");
+        }
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"""
@@ -620,10 +657,37 @@ public sealed partial class ModelAccountsService(
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public static decimal ReservationFor(ModelDefinition model) =>
-        model.InputUsdPerMillion == 0 && model.OutputUsdPerMillion == 0
-            ? 0
-            : ReservationUsd;
+    /// <summary>
+    /// Worst-case admission reservation: requested (or model-default) output
+    /// tokens at the output price, plus a capped input allowance, floored at
+    /// the historical flat reservation. Sizing from price × tokens — instead
+    /// of a flat $0.25 — keeps concurrent requests from multiplying past the
+    /// budget when one expensive generation settles far above the reserve.
+    /// </summary>
+    public static decimal ReservationFor(
+        ModelDefinition model,
+        int? requestedMaxOutputTokens = null)
+    {
+        if (model.InputUsdPerMillion == 0 && model.OutputUsdPerMillion == 0)
+        {
+            return 0;
+        }
+
+        var outputTokens = requestedMaxOutputTokens is > 0
+            ? requestedMaxOutputTokens.Value
+            : (int)(model.MaxOutputTokens ?? DefaultMaxOutputTokens);
+        if (model.MaxOutputTokens is { } modelMax)
+        {
+            outputTokens = (int)Math.Min(outputTokens, modelMax);
+        }
+
+        var outputCost = outputTokens * model.OutputUsdPerMillion / 1_000_000m;
+        var inputAllowanceTokens =
+            (int)Math.Min(model.ContextWindow ?? 128_000, 32_000);
+        var inputCost =
+            inputAllowanceTokens * model.InputUsdPerMillion / 1_000_000m;
+        return Math.Max(ReservationUsd, outputCost + inputCost);
+    }
 
     private static ModelDto ToModelDto(
         string id,

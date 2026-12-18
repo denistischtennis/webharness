@@ -13,6 +13,7 @@ public sealed class GatewayMetrics
     private long _requests;
     private long _upstreamErrors;
     private long _settlements;
+    private long _settlementFailures;
     private long _reservationsReset;
     private long _latencyMs;
 
@@ -26,6 +27,9 @@ public sealed class GatewayMetrics
 
     public void RecordSettlement() => Interlocked.Increment(ref _settlements);
 
+    public void RecordSettlementFailure() =>
+        Interlocked.Increment(ref _settlementFailures);
+
     public void RecordReservationsReset(long count) =>
         Interlocked.Add(ref _reservationsReset, count);
 
@@ -38,7 +42,8 @@ public sealed class GatewayMetrics
             Interlocked.Read(ref _upstreamErrors),
             Interlocked.Read(ref _settlements),
             Interlocked.Read(ref _reservationsReset),
-            requests == 0 ? 0 : (double)latencyMs / requests);
+            requests == 0 ? 0 : (double)latencyMs / requests,
+            Interlocked.Read(ref _settlementFailures));
     }
 
     private sealed class LatencyScope(GatewayMetrics metrics) : IDisposable

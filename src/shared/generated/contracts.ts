@@ -72,6 +72,7 @@ export interface GatewayMetricsDto {
   settlements: number;
   reservationsReset: number;
   averageLatencyMs: number;
+  settlementFailures: number;
 }
 
 export interface GlobalMcpDto {

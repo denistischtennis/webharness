@@ -23,6 +23,13 @@ public sealed class WebHarnessOptions
     public string? GlobalMcpsSource { get; init; }
     public string? GlobalToolsSource { get; init; }
     public long ToolMaxBytes { get; init; } = Contracts.Limits.ToolArchiveAbsoluteMaxBytes;
+    /// <summary>
+    /// Operator opt-in (<c>WH_ALLOW_PRIVATE_PROVIDER_URLS=1</c>): account-owned
+    /// custom providers may point at loopback/RFC1918 addresses (e.g. a local
+    /// model server). Off by default — custom provider URLs must resolve to
+    /// globally routable addresses (SSRF guard, see ProviderUrlPolicy).
+    /// </summary>
+    public bool AllowPrivateProviderUrls { get; init; }
     public int IdleStopMinutes { get; init; } = 30;
     public int ContainerCommandTimeoutMs { get; init; } = 120_000;
     public string ApiHost { get; init; } = "127.0.0.1";
@@ -130,6 +137,8 @@ public sealed class WebHarnessOptions
                 "WH_GLOBAL_TOOLS_SOURCE",
                 ResolvePath(Path.Combine("defaults", "v2", "tools"))),
             ToolMaxBytes = toolMax,
+            AllowPrivateProviderUrls =
+                Read("WH_ALLOW_PRIVATE_PROVIDER_URLS") == "1",
             IdleStopMinutes = ParseInt(
                 Read("WH_IDLE_STOP_MINUTES"), 30, "WH_IDLE_STOP_MINUTES", errors),
             ContainerCommandTimeoutMs = ParseInt(
