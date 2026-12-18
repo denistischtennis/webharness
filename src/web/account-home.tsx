@@ -36,7 +36,10 @@ import {
 import type { SessionEntry, WorkspaceFileLocation } from "../shared/session.ts";
 import { AdminAccountsPage, AdminAuditPage } from "./admin-pages.tsx";
 import { ArchivePage } from "./archive-page.tsx";
-import { type ConversationDrafts, createConversationDraft } from "./chat.tsx";
+import {
+  type ConversationDrafts,
+  createConversationDraft,
+} from "./chat-drafts.ts";
 import { WorkspaceFiles } from "./files.tsx";
 import { NewSessionDialog } from "./new-session-dialog.tsx";
 import {

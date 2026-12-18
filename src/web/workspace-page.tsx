@@ -8,7 +8,8 @@ import {
   workspaceUsage,
 } from "../shared/portal.ts";
 import type { SessionEntry, WorkspaceFileLocation } from "../shared/session.ts";
-import { Conversation, type ConversationDrafts } from "./chat.tsx";
+import { Conversation } from "./chat.tsx";
+import type { ConversationDrafts } from "./chat-drafts.ts";
 import { ManagedExtensionsSummary } from "./extensions-pages.tsx";
 import { Page } from "./page.tsx";
 

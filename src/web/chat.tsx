@@ -22,9 +22,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  type ChangeEvent,
-  type ClipboardEvent,
-  type DragEvent,
   type FormEvent,
   type ReactNode,
   startTransition,
@@ -38,20 +35,28 @@ import {
 import { type HarnessDescriptor, harnessRegistry } from "../shared/harness.ts";
 import type { ModelCatalog, WorkspaceUsage } from "../shared/portal.ts";
 import {
-  type PromptFileInput,
   type SessionEntry,
   type SessionSnapshot,
   sessionSnapshot,
   type WorkspaceFileLocation,
   workspaceFileSearchResponse,
 } from "../shared/session.ts";
-import {
-  type NativeHistoryInput,
-  nativeHistoryInput,
-  nativeHistoryResponse,
-} from "../shared/session-lifecycle.ts";
 import { ActivityOverview } from "./chat-activity.tsx";
+import { useChatAttachments } from "./chat-attachments.ts";
 import { ContextControl } from "./chat-context.tsx";
+import {
+  type ConversationDrafts,
+  createDraft,
+  draftStorageKey,
+  historyLimit,
+  labels,
+  maxFiles,
+  notificationPreference,
+  persistNotificationPreference,
+  playCompletionTone,
+  type SubmittedPrompt,
+} from "./chat-drafts.ts";
+import { fetchHistory, useChatSearch } from "./chat-history.ts";
 import {
   attachmentDataUrl,
   formatBytes,
@@ -67,153 +72,6 @@ import {
 import { transcriptRows } from "./process.ts";
 import { mergeTranscript, pendingTranscriptEntries } from "./transcript.ts";
 import { browserUuid } from "./uuid.ts";
-
-const maxFileBytes = 2 * 1024 * 1024;
-const maxFiles = 4;
-type Attachment = { id: string; file: PromptFileInput };
-type SubmittedPrompt = {
-  id: string;
-  text: string;
-  files: PromptFileInput[];
-};
-type ComposerDraft = {
-  text: string;
-  attachments: Attachment[];
-  sentAttachments: Map<string, PromptFileInput[]>;
-};
-
-interface DraftStore {
-  read(): ComposerDraft;
-  subscribe(listener: () => void): () => void;
-  update(edit: (draft: ComposerDraft) => ComposerDraft): void;
-}
-
-function createDraft(storageKey?: string): DraftStore {
-  let restored = "";
-  if (storageKey)
-    try {
-      restored = window.sessionStorage.getItem(storageKey) ?? "";
-    } catch {
-      // Storage availability never blocks the composer.
-    }
-  let value: ComposerDraft = {
-    text: restored,
-    attachments: [],
-    sentAttachments: new Map(),
-  };
-  const listeners = new Set<() => void>();
-  return {
-    read: () => value,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    update(edit: (draft: ComposerDraft) => ComposerDraft) {
-      value = edit(value);
-      if (storageKey)
-        try {
-          if (value.text) window.sessionStorage.setItem(storageKey, value.text);
-          else window.sessionStorage.removeItem(storageKey);
-        } catch {
-          // Storage availability never blocks the composer.
-        }
-      for (const listener of listeners) listener();
-    },
-  };
-}
-
-export type ConversationDrafts = Map<string, DraftStore>;
-const notificationStorageKey = "wh.notifications";
-
-function notificationPreference(): string | null {
-  try {
-    return window.localStorage.getItem(notificationStorageKey);
-  } catch {
-    return null;
-  }
-}
-
-function persistNotificationPreference(value: string | null): void {
-  try {
-    if (value === null) window.localStorage.removeItem(notificationStorageKey);
-    else window.localStorage.setItem(notificationStorageKey, value);
-  } catch {
-    // The preference only affects this browser; storage is best-effort.
-  }
-}
-const historyLimit = 200;
-const draftStorageKey = (base: string) => `wh.draft.v1:${base}`;
-export function createConversationDraft(base: string, text = ""): DraftStore {
-  const store = createDraft(draftStorageKey(base));
-  if (text) store.update((draft) => ({ ...draft, text }));
-  return store;
-}
-
-function readFile(file: File): Promise<string> {
-  const { promise, resolve, reject } = Promise.withResolvers<string>();
-  const reader = new FileReader();
-  reader.onload = () => {
-    const result = String(reader.result);
-    const separator = result.indexOf(",");
-    if (separator < 0) reject(new Error("The file could not be encoded."));
-    else resolve(result.slice(separator + 1));
-  };
-  reader.onerror = () => reject(reader.error);
-  reader.readAsDataURL(file);
-  return promise;
-}
-
-function playCompletionTone(): void {
-  try {
-    const context = new AudioContext();
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(660, context.currentTime);
-    gain.gain.setValueAtTime(0.0001, context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.22);
-    oscillator.connect(gain).connect(context.destination);
-    oscillator.start();
-    oscillator.stop(context.currentTime + 0.23);
-    oscillator.addEventListener("ended", () => void context.close(), {
-      once: true,
-    });
-  } catch {
-    // Audio availability never affects the session stream.
-  }
-}
-const labels = {
-  ready: "Ready",
-  running: "Running",
-  awaiting_permission: "Awaiting approval",
-  interrupted: "Interrupted",
-};
-
-async function fetchHistory(
-  base: string,
-  input: NativeHistoryInput,
-  signal: AbortSignal,
-) {
-  const response = await fetch(`${base}/history`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(nativeHistoryInput.parse(input)),
-    signal,
-  });
-  if (response.status === 404) return null;
-  if (!response.ok) {
-    const result = await response.json().catch(() => null);
-    throw new Error(
-      typeof result?.error === "string"
-        ? result.error
-        : "The stored history could not be read.",
-    );
-  }
-  return nativeHistoryResponse.parse(await response.json());
-}
 
 export interface ConversationProps {
   /** API prefix, e.g. "/api" or a workspace session route. */
@@ -322,13 +180,16 @@ export function Conversation({
   const forwardCursor = useRef<number | null>(null);
   const scrollAnchor = useRef<{ top: number; height: number } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{
-    entries: SessionEntry[];
-    nextCursor: number | null;
-  } | null>(null);
-  const [searchBusy, setSearchBusy] = useState(false);
   const searchRequest = useRef<AbortController | null>(null);
+  const {
+    query,
+    results,
+    runSearch,
+    searchBusy,
+    setQuery,
+    setResults,
+    setSearchBusy,
+  } = useChatSearch({ base, scroller, searchRequest, setError });
   const previousSnapshot = useRef<SessionSnapshot | null>(null);
   const preferencesRef = useRef(preferences);
   const [notificationsEnabled, setNotificationsEnabled] = useState(
@@ -695,79 +556,14 @@ export function Conversation({
         )
       : imageInput);
 
-  async function addFiles(selected: File[]) {
-    if (!selected.length) return;
-    if (!canAttach) {
-      setError("This harness does not support file attachments.");
-      return;
-    }
-    if (
-      acceptsImages === false &&
-      selected.some((file) => file.type.startsWith("image/"))
-    ) {
-      setError(
-        "The selected model does not accept images. Enable Image input for the model or choose a vision-capable model.",
-      );
-      return;
-    }
-    if (attachments.length + selected.length > maxFiles) {
-      setError(`Attach at most ${maxFiles} files.`);
-      return;
-    }
-    if (selected.some((file) => file.size > maxFileBytes)) {
-      setError("Each attachment must be 2 MB or smaller.");
-      return;
-    }
-    try {
-      const next: Attachment[] = [];
-      for (const file of selected) {
-        const id = browserUuid();
-        next.push({
-          id,
-          file: {
-            id,
-            name: file.name,
-            mime: file.type || "application/octet-stream",
-            data: await readFile(file),
-          },
-        });
-      }
-      draftStore.update((current) => ({
-        ...current,
-        attachments: [...current.attachments, ...next].slice(0, maxFiles),
-      }));
-      setError(null);
-    } catch {
-      setError("The selected file could not be read.");
-    }
-  }
-
-  async function attach(event: ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
-    await addFiles(selected);
-  }
-
-  function pasteFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
-    const selected = Array.from(event.clipboardData.files).filter((file) =>
-      file.type.startsWith("image/"),
-    );
-    if (!selected.length) return;
-    event.preventDefault();
-    void addFiles(selected);
-  }
-
-  function fileDrag(event: DragEvent<HTMLElement>): boolean {
-    return Array.from(event.dataTransfer.types).includes("Files");
-  }
-
-  function dropFiles(event: DragEvent<HTMLElement>) {
-    if (!fileDrag(event)) return;
-    event.preventDefault();
-    setDragActive(false);
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length) void addFiles(files);
-  }
+  const { attach, dropFiles, fileDrag, pasteFiles } = useChatAttachments({
+    acceptsImages,
+    attachments,
+    canAttach,
+    draftStore,
+    setDragActive,
+    setError,
+  });
 
   async function action(path: string, body: object) {
     if (sending.current) return false;
@@ -846,41 +642,6 @@ export function Conversation({
     }
   }
 
-  async function runSearch(append = false) {
-    const trimmed = query.trim();
-    const cursor = append ? results?.nextCursor : undefined;
-    if (!trimmed || searchRequest.current || (append && cursor == null)) return;
-    const abort = new AbortController();
-    searchRequest.current = abort;
-    setSearchBusy(true);
-    setError(null);
-    try {
-      const page = await fetchHistory(
-        base,
-        { query: trimmed, limit: 50, cursor: cursor ?? undefined },
-        abort.signal,
-      );
-      if (abort.signal.aborted) return;
-      const entries = page?.entries ?? [];
-      setResults({
-        entries: append && results ? [...results.entries, ...entries] : entries,
-        nextCursor: page?.nextCursor ?? null,
-      });
-      if (!append && scroller.current) scroller.current.scrollTop = 0;
-    } catch (failure) {
-      if (!abort.signal.aborted)
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : "The stored history could not be searched.",
-        );
-    } finally {
-      if (searchRequest.current === abort) {
-        searchRequest.current = null;
-        setSearchBusy(false);
-      }
-    }
-  }
   async function compactContext(): Promise<boolean> {
     if (snapshot?.status !== "ready" || compacting) return false;
     if (!snapshot.commands.some(({ name }) => name === "compact")) return false;

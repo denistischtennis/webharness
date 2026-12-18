@@ -1,11 +1,13 @@
 # Refactor & Hardening Plan
 
-_Status: batches 0–16 complete (2026-12-18). Decision records from the
+_Status: batches 0–17 complete (2026-12-18). Decision records from the
 program live in [docs/adr/](adr/README.md). The one remaining file-size
-exception is `src/web/chat.tsx`: the `Conversation` component is a single
-cohesive stateful unit (~1,600 lines) whose split would need extensive prop
-drilling for little gain (see Batch 12). `src/web/account-home.tsx` is
-~815 lines — at the ~800 budget._
+exception is `src/web/chat.tsx` (~1,635 lines): the `Conversation`
+component's remaining state/effects/render are one cohesive unit; its
+detachable parts (drafts, attachment intake, history search) were extracted
+in Batch 17, and splitting the rest would need extensive prop drilling for
+little gain (see Batch 12). `src/web/account-home.tsx` is ~815 lines — at
+the ~800 budget._
 
 A batched engineering-quality program for webharness: keep the confirmed-good
 boundaries (browser → API → private runtime → runner → ACP; native harness
@@ -366,6 +368,18 @@ moved verbatim, verified by line-multiset comparison), and web modules
 → `extensions-global`, tree/viewer → `file-viewer`, runner prompt builders
 → `session-prompt`). One source-text test now reads all
 `DockerWorkspaceRuntime*` partials._
+
+## Batch 17 — Conversation detachable units (chat.tsx remainder) · size S–M (follow-up to Batch 16)
+
+_Status: done 2026-12-18. `chat.tsx` 1,874 → ~1,635 lines by extracting the
+units that don't need JSX prop drilling: draft store/types/notification
+preferences (`chat-drafts.ts`, also now the import source for
+`ConversationDrafts`/`createConversationDraft`), attachment intake as a
+`useChatAttachments` hook (`chat-attachments.ts`), and history fetch +
+search state/logic as `useChatSearch` (`chat-history.ts`; the abort ref
+stays component-owned and is passed in, so effect cleanup semantics and
+the exhaustive-deps lint are unchanged). The remaining `Conversation`
+state/effects/render stays as one cohesive component._
 
 ## Definition of done (whole program)
 
