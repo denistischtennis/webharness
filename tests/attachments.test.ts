@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promptRequestKey } from "../src/runner/attachment-key.ts";
-import { promptBlocks } from "../src/runner/session.ts";
+import { promptBlocks } from "../src/runner/session-prompt.ts";
 import { materializeAttachments } from "../src/shared/files.ts";
 import type { PromptInput } from "../src/shared/session.ts";
 

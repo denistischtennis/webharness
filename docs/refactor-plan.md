@@ -1,8 +1,11 @@
 # Refactor & Hardening Plan
 
-_Status: batches 0–13 complete (2026-12-17). Decision records from the
-program live in [docs/adr/](adr/README.md). Remaining known follow-up is a
-generated typed fetch client on top of the OpenAPI types (ADR 0006)._
+_Status: batches 0–16 complete (2026-12-18). Decision records from the
+program live in [docs/adr/](adr/README.md). The one remaining file-size
+exception is `src/web/chat.tsx`: the `Conversation` component is a single
+cohesive stateful unit (~1,600 lines) whose split would need extensive prop
+drilling for little gain (see Batch 12). `src/web/account-home.tsx` is
+~815 lines — at the ~800 budget._
 
 A batched engineering-quality program for webharness: keep the confirmed-good
 boundaries (browser → API → private runtime → runner → ACP; native harness
@@ -348,6 +351,21 @@ and stay out of the OpenAPI document. Enabling this required completing the
 Batch 13 metadata work: empty-body POSTs gained `Accepts<EmptyRequest>` and
 handlers now take typed `string` path parameters so generated operations
 carry real path parameters instead of `path?: never`._
+
+## Batch 16 — File-size budget: split remaining oversized files · size M (Definition-of-Done sweep)
+
+_Status: done 2026-12-18. Every file over the ~800-line budget except
+`chat.tsx` (documented exception above) is split along existing seams with
+no behavior change: C# partials (`DockerWorkspaceRuntime` →
+Vpn/Lifecycle/Internals/Types, `SbxWorkspaceRuntime` →
+Sandbox/Network/Lifecycle/Internals, `RuntimeEndpoints` → Chat/Bridge,
+`WorkspaceEndpoints` → Vpns/Lifecycle/Migration/Sessions — member text
+moved verbatim, verified by line-multiset comparison), and web modules
+(`portal.tsx` → `account-home`/`new-session-dialog`/`workspace-page`,
+`settings-page` providers → `settings-providers`, global extension editors
+→ `extensions-global`, tree/viewer → `file-viewer`, runner prompt builders
+→ `session-prompt`). One source-text test now reads all
+`DockerWorkspaceRuntime*` partials._
 
 ## Definition of done (whole program)
 

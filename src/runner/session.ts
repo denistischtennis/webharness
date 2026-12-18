@@ -5,23 +5,20 @@ import { basename, dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   type ClientConnection,
-  type ContentBlock,
   client,
   type McpServer,
   ndJsonStream,
   PROTOCOL_VERSION,
   type RequestPermissionResponse,
-  type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
-import { fileUri, materializeAttachments } from "../shared/files.ts";
-import {
-  isTextFile,
-  type PermissionInput,
-  type PromptInput,
-  type SessionConfigInput,
-  type SessionSnapshot,
-  type SteerInput,
-  type SubagentActionInput,
+import { materializeAttachments } from "../shared/files.ts";
+import type {
+  PermissionInput,
+  PromptInput,
+  SessionConfigInput,
+  SessionSnapshot,
+  SteerInput,
+  SubagentActionInput,
 } from "../shared/session.ts";
 import type {
   NativeHistoryInput,
@@ -31,6 +28,7 @@ import { promptRequestKey, rememberRequest } from "./attachment-key.ts";
 import type { HarnessSession, PromptAdmission } from "./harness-session.ts";
 import { deleteOmpSession, readOmpSessionPage } from "./native-session.ts";
 import { Projection } from "./projection.ts";
+import { commands, configOptions, promptBlocks } from "./session-prompt.ts";
 
 const DEFAULT_TURN_STALL_MS = 10 * 60_000;
 type Options = {
@@ -59,89 +57,6 @@ type SteeringResponse =
   | { outcome: "promptRequired"; queue: "steering" | "followUp" }
   | { outcome: "failed"; reason: string };
 
-function configOptions(
-  options: SessionConfigOption[] | null | undefined,
-): SessionSnapshot["configOptions"] {
-  return (options ?? []).map((option) =>
-    option.type === "boolean"
-      ? {
-          type: "boolean" as const,
-          id: option.id,
-          name: option.name,
-          category: option.category ?? null,
-          currentValue: option.currentValue,
-        }
-      : {
-          type: "select" as const,
-          id: option.id,
-          name: option.name,
-          category: option.category ?? null,
-          currentValue: option.currentValue,
-          options: option.options.flatMap((entry) =>
-            "options" in entry ? entry.options : [entry],
-          ),
-        },
-  );
-}
-
-function commands(
-  available: {
-    name: string;
-    description: string;
-    input?: { hint: string } | null;
-    _meta?: Record<string, unknown> | null;
-  }[],
-  categories: ReadonlyMap<string, string>,
-): SessionSnapshot["commands"] {
-  return available.map(({ name, description, input, _meta }) => {
-    const candidate = _meta?.category ?? _meta?.source ?? _meta?.kind;
-    return {
-      name,
-      description,
-      inputHint: input?.hint ?? null,
-      category:
-        (typeof candidate === "string" && candidate.trim()
-          ? candidate.trim()
-          : categories.get(name)) ?? "Commands",
-    };
-  });
-}
-
-/**
- * Builds ACP content for a prompt whose attachments were already written to
- * disk (one path per file, same order). Images stay inline for vision, text
- * files embed their content plus the real URI, other files become links.
- */
-export function promptBlocks(
-  input: PromptInput,
-  paths: readonly string[],
-): ContentBlock[] {
-  const blocks: ContentBlock[] = [];
-  if (input.text) blocks.push({ type: "text", text: input.text });
-  input.files.forEach((file, index) => {
-    const uri = fileUri(paths[index] ?? file.name);
-    if (file.mime.startsWith("image/")) {
-      blocks.push({ type: "image", data: file.data, mimeType: file.mime });
-    } else if (isTextFile(file)) {
-      blocks.push({
-        type: "resource",
-        resource: {
-          uri,
-          mimeType: file.mime || "text/plain",
-          text: Buffer.from(file.data, "base64").toString("utf8"),
-        },
-      });
-    } else {
-      blocks.push({
-        type: "resource_link",
-        name: basename(file.name),
-        uri,
-        mimeType: file.mime || "application/octet-stream",
-      });
-    }
-  });
-  return blocks;
-}
 export class Session implements HarnessSession {
   readonly #options: Options;
   readonly #projection: Projection;

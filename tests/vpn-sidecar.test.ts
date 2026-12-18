@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 const vpnCtl = readFileSync(
   new URL("../src/runner/vpn-ctl.sh", import.meta.url),
   "utf8",
 );
-const dockerRuntime = readFileSync(
-  new URL(
-    "../backend/src/WebHarness.Runtime/DockerWorkspaceRuntime.cs",
-    import.meta.url,
-  ),
-  "utf8",
+// The runtime class is split across partial files (Batch 16); assert over
+// the whole class, wherever the network creation now lives.
+const dockerRuntimeDir = new URL(
+  "../backend/src/WebHarness.Runtime/",
+  import.meta.url,
 );
+const dockerRuntime = readdirSync(dockerRuntimeDir)
+  .filter((name) => name.startsWith("DockerWorkspaceRuntime"))
+  .sort()
+  .map((name) => readFileSync(join(dockerRuntimeDir.pathname, name), "utf8"))
+  .join("\n");
 
 function occurrences(source: string, needle: string): number {
   return source.split(needle).length - 1;
