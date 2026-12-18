@@ -133,31 +133,91 @@ internal sealed partial class SbxWorkspaceRuntime : IWorkspaceRuntime, IDisposab
             throw new WorkspaceConflictException("Workspace is not registered.");
         }
 
-        var tempDirectory = Path.Combine(
-            Path.GetTempPath(), "wh-upgrade-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDirectory);
-        var archive = Path.Combine(tempDirectory, "home.tar.gz");
+        // The exported archive is the only copy of the home once the old
+        // sandbox is deleted, so it lives outside temp storage and is kept
+        // on failure for operator recovery or a retry (which resumes from
+        // it when the sandbox is already gone). It is removed only after
+        // import + start + runner verification all succeed.
+        var archiveDirectory = Path.Combine(
+            UpgradeArchiveRoot(), workspaceId.ToString("D"));
+        Directory.CreateDirectory(archiveDirectory);
+        var archive = Path.Combine(archiveDirectory, "home.tar.gz");
+        var preserved = false;
         try
         {
-            await ExportHomeAsync(workspaceId, archive, cancellationToken);
-            await DeleteAsync(workspaceId, cancellationToken);
+            var existing = await InspectAsync(workspaceId, cancellationToken);
+            if (existing is null && File.Exists(archive))
+            {
+                // A previous attempt already deleted the sandbox; the
+                // preserved archive is the home now — import from it.
+                preserved = true;
+            }
+            else
+            {
+                await ExportHomeAsync(workspaceId, archive, cancellationToken);
+                if (!File.Exists(archive) ||
+                    new FileInfo(archive).Length == 0)
+                {
+                    throw new WorkspaceConflictException(
+                        "Sandbox home export produced no archive; " +
+                        "the existing sandbox was left untouched.");
+                }
+
+                preserved = true;
+                await DeleteAsync(workspaceId, cancellationToken);
+            }
+
             _registry.Register(registration);
             _idle.SetAutoStop(workspaceId, registration.AutoStop);
-            await ImportHomeAsync(workspaceId, registration, archive, cancellationToken);
+            await ImportHomeAsync(
+                workspaceId, registration, archive, cancellationToken);
             await StartAsync(workspaceId, cancellationToken);
+            await WaitUntilRunnerReadyAsync(workspaceId, cancellationToken);
         }
-        finally
+        catch (Exception exception) when (
+            exception is not OperationCanceledException)
         {
-            try
+            if (preserved && File.Exists(archive))
             {
-                Directory.Delete(tempDirectory, recursive: true);
+                Console.Error.WriteLine(
+                    $"wh-upgrade: workspace {workspaceId:D} upgrade failed " +
+                    $"after export; preserved archive: {archive}");
+                throw new WorkspaceConflictException(
+                    $"Sandbox upgrade failed ({exception.Message}) after " +
+                    "the home was exported; the exported archive is " +
+                    "preserved on the host for recovery (see the runtime " +
+                    "log). Retrying the upgrade resumes from it.");
             }
-            catch (Exception exception) when (
-                exception is IOException or UnauthorizedAccessException)
-            {
-                // Temp cleanup is best-effort.
-            }
+
+            throw;
         }
+
+        try
+        {
+            Directory.Delete(archiveDirectory, recursive: true);
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException)
+        {
+            // Upgrade succeeded; archive cleanup is best-effort.
+        }
+    }
+
+    /// <summary>
+    /// Host directory for preserved upgrade archives: beside the runtime
+    /// socket (0700, runtime-owned), falling back to temp storage.
+    /// </summary>
+    private static string UpgradeArchiveRoot()
+    {
+        var socket = Environment.GetEnvironmentVariable("WH_RUNTIME_SOCKET");
+        var directory = string.IsNullOrWhiteSpace(socket)
+            ? null
+            : Path.GetDirectoryName(socket);
+        return Path.Combine(
+            string.IsNullOrWhiteSpace(directory)
+                ? Path.GetTempPath()
+                : directory,
+            "wh-upgrades");
     }
 
     public async Task<EnvironmentInfo> EnvironmentInfoAsync(

@@ -826,8 +826,7 @@ public sealed class LegacyMigration(
         return new Guid(hash.AsSpan(0, 16));
     }
 
-    private string SealSecret(string value) =>
-        value.Length == 0 ? value : box.Seal(value);
+    private string SealSecret(string value) => SealedSecrets.Seal(box, value);
 
     private static string? Truncate(string? value, int length)
     {

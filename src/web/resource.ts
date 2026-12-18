@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Minimal load-on-mount resource with manual refresh and stale-response
+ * Minimal load-on-change resource with manual refresh and stale-response
  * protection. Replaces the repeated useState/useEffect boilerplate in pages
- * that fetch once on mount (Diagnostics); pages with filters or partial
- * updates keep their bespoke logic.
+ * that fetch once on mount (Diagnostics); pass `depsKey` to reload when a
+ * filter value changes (Usage). Pages with partial updates keep their
+ * bespoke logic.
  */
 export function useResource<T>(
   load: () => Promise<T>,

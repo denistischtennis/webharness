@@ -31,7 +31,6 @@ var roots = new[]
     typeof(DiagnosticWorkspaceDto),
     typeof(DiagnosticReportDto),
     typeof(InviteResultDto),
-    typeof(AdminAccountRow),
     typeof(AuditEntryDto),
     typeof(GlobalSkillDto),
     typeof(GlobalSkillsDto),

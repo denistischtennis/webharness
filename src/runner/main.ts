@@ -10,11 +10,16 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import Fastify from "fastify";
+import Fastify, {
+  type FastifyError,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import { z } from "zod";
 import { socketPath, stateDir } from "../shared/config.ts";
 import { harnessId } from "../shared/harness.ts";
 import { prepareDefaultBundle } from "./defaults.ts";
+import { logAdapterFailure } from "./diagnostics.ts";
 import { registerExtensionRoutes } from "./extension-routes.ts";
 import { registerFileRoutes } from "./file-routes.ts";
 import { registerGitRoutes } from "./git-routes.ts";
@@ -114,6 +119,24 @@ const app = Fastify({
   bodyLimit: 12 * 1024 * 1024,
   forceCloseConnections: true,
 });
+
+// Never leak raw failure text (host paths, config snippets from JSON.parse,
+// Zod issue dumps) to the bridge/browser: 5xx get a generic message and are
+// logged by failure class/code only; validation failures are a plain 400.
+app.setErrorHandler(
+  (error: FastifyError, _request: FastifyRequest, reply: FastifyReply) => {
+    if (error instanceof z.ZodError)
+      return reply.code(400).send({ error: "Invalid request." });
+    const statusCode = error.statusCode ?? 500;
+    if (statusCode >= 500) {
+      logAdapterFailure("http", error);
+      return reply
+        .code(500)
+        .send({ error: "The runner could not complete the request." });
+    }
+    return reply.code(statusCode).send({ error: error.message });
+  },
+);
 
 const ctx: RunnerContext = {
   app,

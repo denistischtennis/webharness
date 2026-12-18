@@ -18,6 +18,7 @@ import {
   testDefaultBundle,
   upgradeDefaultBundle,
 } from "./defaults.ts";
+import { logAdapterFailure } from "./diagnostics.ts";
 import { mcpConfig, type RunnerContext, sendError } from "./route-context.ts";
 import { configureGlobalTools } from "./tools.ts";
 
@@ -76,15 +77,8 @@ export function registerExtensionRoutes(ctx: RunnerContext) {
       );
       return managedExtensions.parse(extensions);
     } catch (error) {
-      return reply
-        .code(400)
-        .send(
-          sendError(
-            error instanceof Error
-              ? error.message
-              : "Skill installation failed.",
-          ),
-        );
+      logAdapterFailure("skill-install", error);
+      return reply.code(400).send(sendError("Skill installation failed."));
     }
   });
   app.post("/api/custom-skill-remove", async (request, reply) => {
@@ -148,15 +142,10 @@ export function registerExtensionRoutes(ctx: RunnerContext) {
         await configureGlobalTools(stateDir, input.data.tools);
         return reply.code(204).send();
       } catch (error) {
+        logAdapterFailure("global-tools", error);
         return reply
           .code(400)
-          .send(
-            sendError(
-              error instanceof Error
-                ? error.message
-                : "Global Tool configuration failed.",
-            ),
-          );
+          .send(sendError("Global Tool configuration failed."));
       }
     },
   );

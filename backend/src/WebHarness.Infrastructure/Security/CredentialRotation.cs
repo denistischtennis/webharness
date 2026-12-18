@@ -41,13 +41,15 @@ public sealed class CredentialRotationService(
         {
             if (vpn.Config.Length > 0)
             {
-                vpn.Config = Reseal(vpn.Config, $"VPN config of {vpn.Name}");
+                vpn.Config = Reseal(
+                    vpn.Config, $"VPN config of {vpn.Name}", versioned: true);
                 vpnValues++;
             }
 
             if (vpn.Auth.Length > 0)
             {
-                vpn.Auth = Reseal(vpn.Auth, $"VPN auth of {vpn.Name}");
+                vpn.Auth = Reseal(
+                    vpn.Auth, $"VPN auth of {vpn.Name}", versioned: true);
                 vpnValues++;
             }
         }
@@ -57,12 +59,18 @@ public sealed class CredentialRotationService(
         return new Result(providers, vpnValues);
     }
 
-    private string Reseal(string sealedValue, string subject)
+    private string Reseal(
+        string sealedValue, string subject, bool versioned = false)
     {
+        // VPN values carry the SealedSecrets v1: prefix (never present in
+        // base64url ciphertext, so stripping is a no-op for the rest).
+        var candidate = sealedValue.StartsWith("v1:", StringComparison.Ordinal)
+            ? sealedValue[3..]
+            : sealedValue;
         string plaintext;
         try
         {
-            plaintext = oldBox.Open(sealedValue);
+            plaintext = oldBox.Open(candidate);
         }
         catch (Exception exception) when (
             exception is CryptographicException or FormatException or InvalidOperationException)
@@ -73,8 +81,13 @@ public sealed class CredentialRotationService(
                 exception);
         }
 
-        var resealed = newBox.Seal(plaintext);
-        if (!string.Equals(newBox.Open(resealed), plaintext, StringComparison.Ordinal))
+        var resealed = versioned
+            ? "v1:" + newBox.Seal(plaintext)
+            : newBox.Seal(plaintext);
+        if (!string.Equals(
+                newBox.Open(versioned ? resealed[3..] : resealed),
+                plaintext,
+                StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
                 $"Cannot rotate the {subject}: resealed value failed verification.");

@@ -47,7 +47,12 @@ type Exact<A, B> =
     : false;
 type SameKeys<A, B> = Exact<keyof A, keyof B>;
 
-export const contractShapeAssertions = {
+// The `Record<string, true>` annotation is load-bearing: each entry is
+// `true as SameKeys<A, B>`, and when a shape drifts SameKeys becomes
+// `false`, which is not assignable to `true` — so `pnpm typecheck` (CI)
+// fails on drift. Without the annotation the casts compile vacuously and
+// the runtime `every(Boolean)` check below can never fail.
+export const contractShapeAssertions: Record<string, true> = {
   portalState: true as SameKeys<PortalState, Gen.PortalStateDto>,
   publicAccount: true as SameKeys<PublicAccount, Gen.PublicAccountDto>,
   publicWorkspace: true as SameKeys<PublicWorkspace, Gen.PublicWorkspaceDto>,
@@ -75,7 +80,7 @@ export const contractShapeAssertions = {
   >,
   adminAccount: true as SameKeys<
     z.infer<typeof adminAccounts>[number],
-    Gen.AdminAccountRow
+    Gen.AdminAccountDto
   >,
   auditEntry: true as SameKeys<
     z.infer<typeof auditEntries>[number],

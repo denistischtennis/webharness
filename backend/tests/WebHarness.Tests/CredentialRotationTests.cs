@@ -93,10 +93,11 @@ public sealed class CredentialRotationTests : IAsyncLifetime
 
         var vpns = await _db.Vpns.ToListAsync();
         var edge = vpns.Single(vpn => vpn.Name == "edge");
-        Assert.Equal("client\nremote se.example.net 443\n", newBox.Open(edge.Config));
-        Assert.Equal("vpn-user\nvpn-pass", newBox.Open(edge.Auth));
+        Assert.StartsWith("v1:", edge.Config);
+        Assert.Equal("client\nremote se.example.net 443\n", newBox.Open(edge.Config[3..]));
+        Assert.Equal("vpn-user\nvpn-pass", newBox.Open(edge.Auth[3..]));
         var noAuth = vpns.Single(vpn => vpn.Name == "no-auth");
-        Assert.Equal("client\nremote ch.example.net 443\n", newBox.Open(noAuth.Config));
+        Assert.Equal("client\nremote ch.example.net 443\n", newBox.Open(noAuth.Config[3..]));
         Assert.Equal("", noAuth.Auth);
     }
 

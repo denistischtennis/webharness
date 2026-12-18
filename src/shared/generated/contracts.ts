@@ -21,15 +21,6 @@ export interface AdminAccountDto {
   workspaceCount: number;
 }
 
-export interface AdminAccountRow {
-  id: string;
-  username: string;
-  role: string;
-  disabled: boolean;
-  workspaceLimit: number | null;
-  workspaceCount: number;
-}
-
 export interface ApiMetricsDto {
   httpRequests: number;
   provisioningCompleted: number;

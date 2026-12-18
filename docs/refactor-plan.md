@@ -1,6 +1,6 @@
 # Refactor & Hardening Plan
 
-_Status: batches 0–17 complete (2026-12-18). Decision records from the
+_Status: batches 0–18 complete (2026-12-18). Decision records from the
 program live in [docs/adr/](adr/README.md). The one remaining file-size
 exception is `src/web/chat.tsx` (~1,635 lines): the `Conversation`
 component's remaining state/effects/render are one cohesive unit; its
@@ -380,6 +380,26 @@ search state/logic as `useChatSearch` (`chat-history.ts`; the abort ref
 stays component-owned and is passed in, so effect cleanup semantics and
 the exhaustive-deps lint are unchanged). The remaining `Conversation`
 state/effects/render stays as one cohesive component._
+
+## Batch 18 — Audit safety quick wins (Batch A of the 2026-12-18 full audit) · size M
+
+_Status: done 2026-12-18. Fixes from the five-slice audit: sbx in-place
+upgrade no longer destroys the only home copy (archive preserved beside
+the runtime socket on failure, retry resumes from it, runner readiness
+verified before success); VPN kill-switch conntrack accept scoped to
+`--ctdir REPLY` so tunnel-established flows cannot leak via the veth when
+the tunnel drops, and DNS allows pinned to port 53 (provider DNS also
+`-o tun0`); runner gains a global error handler (generic 5xx, Zod → 400)
+and extension/probe routes stop returning raw `error.message`;
+`SealedSecrets` fails closed (`v1:` prefix, strict open; legacy sealed and
+multiline plaintext accepted, other undecryptable values throw) with
+legacy-migration and credential-rotation writers aligned;
+`useResource` honors its deps key (Usage filters reload again); portal
+contract shape assertions are now enforceable (`Record<string, true>` —
+mutation-verified), which exposed and fixed a mis-paired assertion
+(`AdminAccountRow` → `AdminAccountDto`) and removed the dead
+`AdminAccountRow` contract-gen root. Remaining audit items are batched as
+19 (gateway/billing), 20 (tests/CI/ops), 21 (frontend polish)._
 
 ## Definition of done (whole program)
 

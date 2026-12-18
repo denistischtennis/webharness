@@ -39,6 +39,23 @@ allow_dst() {
   fi
 }
 
+# Single-destination, single-port accept, optionally pinned to an interface.
+# Used for DNS so a tunnel outage cannot turn a DNS allow into a cleartext
+# any-port egress path via the veth.
+allow_port() {
+  dst="$1"
+  proto="$2"
+  port="$3"
+  iface="${4:-}"
+  if [ -n "$iface" ]; then
+    iptables -C OUTPUT -o "$iface" -d "$dst" -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || \
+      iptables -A OUTPUT -o "$iface" -d "$dst" -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || true
+  else
+    iptables -C OUTPUT -d "$dst" -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || \
+      iptables -A OUTPUT -d "$dst" -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || true
+  fi
+}
+
 pin_veth() {
   dest="$1"
   gw="$2"
@@ -67,7 +84,10 @@ if [ "$mode" = "off" ]; then
   iptables -A OUTPUT -d 127.0.0.11 -p tcp --dport 53 -j DROP 2>/dev/null || true
   ip6tables -P OUTPUT DROP 2>/dev/null || true
   iptables -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
-  iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
+  # Replies to inbound-initiated flows only (published ports). --ctdir REPLY
+  # keeps ORIGINAL-direction packets of outbound flows on the explicit
+  # allows above instead of leaking them anywhere the default route points.
+  iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT 2>/dev/null || true
   for net in $(echo "$lan" | tr ',' ' '); do
     [ -n "$net" ] || continue
     allow_dst "$net"
@@ -103,7 +123,12 @@ iptables -A OUTPUT -d 127.0.0.11 -p tcp --dport 53 -j DROP 2>/dev/null || true
 ip6tables -P OUTPUT DROP 2>/dev/null || true
 iptables -A OUTPUT -o lo -j ACCEPT 2>/dev/null || true
 iptables -A OUTPUT -o tun0 -j ACCEPT 2>/dev/null || true
-iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
+# --ctdir REPLY: without it, flows established through tun0 stay ACCEPTed by
+# conntrack state alone after the tunnel drops, and their ORIGINAL-direction
+# packets egress in cleartext via the veth default route. Replies to
+# inbound-initiated flows (published ports) are the REPLY direction and keep
+# working; tunnel flows keep working via the explicit allows below/-o tun0.
+iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT 2>/dev/null || true
 for host in $(awk '$1 == "remote" { print $2 }' "$conf"); do
   for ip in $(getent ahostsv4 "$host" | awk '{ print $1 }'); do
     pin_veth "$ip/32" "$gw" "$dev"
@@ -122,16 +147,20 @@ done
 for ns in $(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf); do
   case "$ns" in 127.*) continue ;; esac
   pin_veth "$ns/32" "$gw" "$dev"
-  allow_dst "$ns" udp
+  # Bootstrap resolution (e.g. the OpenVPN remote hostname) goes via the
+  # veth before the tunnel exists — port 53 only, never any-port UDP.
+  allow_port "$ns" udp 53
+  allow_port "$ns" tcp 53
 done
 case "${WH_VPN_DNS:-}" in
   "") ;;
   *[!0-9.]*) ;;
   *)
-    # Provider DNS belongs to the tunnel, not the veth: allow its address but
-    # let OpenVPN's routes decide whether the query can leave tun0.
-    allow_dst "$WH_VPN_DNS" udp
-    allow_dst "$WH_VPN_DNS" tcp
+    # Provider DNS belongs to the tunnel, not the veth: port 53 via tun0
+    # only, so a tunnel outage drops the queries instead of leaking them
+    # (or any other port's traffic) in cleartext.
+    allow_port "$WH_VPN_DNS" udp 53 tun0
+    allow_port "$WH_VPN_DNS" tcp 53 tun0
     ;;
 esac
 allow_pin "$gw" "$dev"

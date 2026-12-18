@@ -21,6 +21,7 @@ import {
   managedExtension,
 } from "../shared/session.ts";
 import { inspectSkillArchive } from "../shared/skill-archive.ts";
+import { logAdapterFailure } from "./diagnostics.ts";
 
 const mcpEntry = z.object({ name: z.string().min(1).max(200) }).passthrough();
 const mcpEntries = z.array(mcpEntry);
@@ -610,13 +611,13 @@ export async function testDefaultBundle(
         await testMcpEntry(entry, timeoutMs);
         return { id, status: "connected" as const, error: null };
       } catch (error) {
+        logAdapterFailure("mcp-probe", error);
         return {
           id,
           status: "failed" as const,
-          error:
-            error instanceof Error
-              ? error.message.slice(0, 500)
-              : "Connection failed.",
+          // Probe errors embed URLs/paths from the entry config; keep the
+          // detail in the runner log (class/code only), not the UI payload.
+          error: "Connection failed.",
         };
       }
     }),

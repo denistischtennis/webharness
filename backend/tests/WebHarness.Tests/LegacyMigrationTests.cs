@@ -91,8 +91,9 @@ public sealed class LegacyMigrationTests(PostgresFixture postgres)
         // Sealed at rest; the plaintext is only available through the secret box.
         var box = new AesGcmSecretBox("test-credential-key-with-at-least-32-bytes");
         Assert.DoesNotContain("remote vpn.example.com 1194", derivedVpn.Config);
-        Assert.Contains("remote vpn.example.com 1194", box.Open(derivedVpn.Config));
-        Assert.Equal("certificate", box.Open(derivedVpn.Auth));
+        Assert.StartsWith("v1:", derivedVpn.Config);
+        Assert.Contains("remote vpn.example.com 1194", box.Open(derivedVpn.Config[3..]));
+        Assert.Equal("certificate", box.Open(derivedVpn.Auth[3..]));
         var session = Assert.Single(sandbox.Sessions);
         Assert.Equal("Imported session", session.Name);
         Assert.Equal(
